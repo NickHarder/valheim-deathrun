@@ -4,6 +4,39 @@ All notable changes to **ValheimDeathrun** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0]
+
+### Added
+- **Hardening & Multiplayer Reliability (DR-1 – DR-6)**:
+  - **DR-1 Deterministic Client Interactables**: Clients reconstruct course grapples, checkpoints, portals, and trap lever stations deterministically per course instance without listen-host duplication.
+  - **DR-2 Piece Removal & Deconstruction Firewall**: Added `Player.RemovePiece` and `WearNTear.RPC_Remove` Harmony guards protecting active sky-course pieces and Derby arenas from accidental hammer dismantling.
+  - **DR-3 Sky-Arena Pathfinding Patches**: Added `Pathfinding.GetTilePos` and `Pathfinding.IsUnderTerrain` patches plus NavMesh poking so AI runners, Einherjar guards, and Siege hordes navigate elevated sky-sector geometry reliably at `Y = 5600`.
+  - **DR-4 Zero-ZDO 363-Tile Knockback Derby Grid**: Replaced 363 networked tile ZDOs with a deterministic zero-ZDO local tile grid synchronized via a compact `46-byte` intact-tile bitmask (`ExportIntactBitmask` / `ApplyIntactBitmask`).
+  - **DR-5 Enhanced Catapult Basket Duel**: Widened `10m x 10m` elevated duel platforms (`dr_catapult_duel`), anchored catapult leg state (`ZDOVars.s_state = 1`), and peer ownership assignment for responsive launches.
+  - **DR-6 Near-Zero-GC IMGUI HUD**: Cached static `GUILayoutOption[]` arrays and dirty-checked HUD strings (timer, phase, wave, nails, checkpoint, bombs, hotkeys) in `DeathrunHudOverlay`.
+- **AI 2.0 (VisEquipment Bots, Tactical Predictors & Einherjar Guards)**:
+  - **VisEquipment Viking Bot Avatars (`DR_BotSync`)**: Replicated full Viking armor, weapon, shield, hair/beard hashes, and action flags across clients for AI Runners, AI Loki, Einherjar Guards, and Derby Skaters.
+  - **AI Loki TrapBot (`LokiTrapPredictor`)**: Velocity-leading interception (`reactionDelay + telegraph * 0.85`), anti-bait sudden-brake detection (`>= 3.2 m/s` deceleration hold), and single-use trap cluster conservation when `>= 3` runners are alive.
+  - **AI Derby Skaters (`DerbyBotBrain`)**: `11x11` blast-lane & void danger heatmap, 3-step `List<int>` BFS reachable-tile scoring (powerup priority, open safe neighbors, center bias), safe-escape verification before placing MelonBombs, sledge knockback swings, and `65%` clutch Tier-2 Basalt pad saves over the void.
+  - **AI Siege Einherjar Defender Guards**: Configurable `SiegeEinherjarCount` (`0–2`) allied Viking defenders holding the Meadhall alongside Survivors.
+- **Audio, 6-DOF Camera, Killcam, PB Ghost Wisp, Tactical Radar & Zero-JSON Course Builder**:
+  - **Dynamic Music & Indoor Audio (`AudioMan.SetIndoor`)**: Context-driven phase music stingers and Meadhall indoor reverb acoustics.
+  - **Tactical Minimap Radar (`Minimap.UpdateExplore`)**: Live arena minimap pins for players, traps, checkpoints, extraction portals, and Derby hazards.
+  - **Dual-Mode Spectator Camera (`GameCamera.UpdateCamera`)**: Smooth Target Orbit (`[LMB]` / `[;]` cycle, scroll zoom `2.5m–14m`) and 6-DOF Freecam (`[RMB]` toggle, `WASD`/`Shift`/`Space`/`Ctrl`) with parameterless Valheim 1.0 right-stick support and SE sky-sector clamping.
+  - **Multiplayer-Safe Slow-Mo Killcam (`DR_KillcamEvent`)**: `2.5s` client-side cinematic FOV zoom (`65° -> 42°`), dolly zoom (`8m -> 4.2m`), damped orbit pan, edge vignette, and attribution banner (`[Space]` skip) with **zero `Time.timeScale` mutation**.
+  - **PB Racing Ghost Wisp (`DeathrunGhostData` / `DeathrunGhostController`)**: `10 Hz` (capped at `3000` samples) Personal Best recording persisted under `BepInEx/config/ValheimDeathrun/Ghosts/<course>.ghost.json`, zero-ZDO translucent cyan Wisp racer playback, and color-coded checkpoint split badges (`#44FF88` ahead / `#FF6655` behind).
+  - **Zero-JSON Custom Course Capture (`/dr capture` & Host Menu UI)**: Build courses in-world with wooden marker signs (`#runner`, `#loki`, `#portal`, `#extract`, `#spectator`, `#lever:<id>:<Archetype>`, `#trap:<id>`, `#grapple`, `#cp:<n>`, `#wp:<n>`, `#siegespawn`, `#ice:<hx>:<hz>`), capture via `/dr capture` or the `[F8]` Host Menu **Capture Nearby Course** row, auto-discover in the Course Picker, and sync to clients via `DR_CustomCourseSync`.
+  - **RoundEnd Superlative Match Awards (`DR_MatchAwardsSync`)**: Displays post-round awards card alongside the scoreboard.
+- **Mythic Valheim 1.0 Twists & Balance Studio v2**:
+  - **5th Finale Duel — Asksvin Sky Joust (`DeathrunFinaleMode.AsksvinSkyJoust`)**: Saddled Asksvin mounts with `2.8x` charge knockback on a sky causeway, selectable from the Valhalla Finale Vote modal (`[1]-[5]`).
+  - **Asksvin Lava Rodeo Mutator**: Optional Knockback Derby twist (`EnableAsksvinLavaRodeoMutator`).
+  - **Siege Shield Generator Dome & Wave 4 Forsaken Herald**: Refuelable Meadhall shield dome (`EnableSiegeShieldGeneratorDome`, configurable nail cost & fuel amount) and Wave 4 Forsaken Herald boss (`Eikthyr` or `Abomination`).
+  - **Valkyrie Extraction & Munin Raven Cast**: Dramatic Valheim 1.0 Valkyrie/Raven cues (`EnableValkyrieExtractionAndRavenCast`).
+  - **Mistlands Demister Gauntlet**: Optional leader-lantern visibility mutator (`EnableMistlandsDemisterGauntlet`, configurable leader radius).
+  - **Balance Studio Schema v2**: Added 16 new configuration fields to `DeathrunBalance.json` with automatic v1 JSON migration and live toggles in `[F8]` Tab 2.
+- **ValheimPartyHub Integration (`PartyHubBridge`)**: Zero-dependency AppDomain bus bridge registering `"Deathrun"` under `"ValheimPartyMods.Providers"`, publishing round results to `"ValheimPartyMods.OnRoundCompleted"` with `"Steam_<id64>"` normalization, and unregistering cleanly on teardown.
+- **Expanded Verification Suite (`ExpansionsV11Tests` & `HookCheckTests`)**: Added unit tests for 46-byte Derby bitmasks, `LokiTrapPredictor`, `DerbyBotBrain`, `CourseSignTagParser`, `DeathrunGhostData`, Balance v2 migration, `PartyHubBridge`, v1.1.0 Harmony targets, and `Mono.Cecil` static invariants (zero `Queue<T>`, zero `ZNet.IsDedicated`, zero `Time.set_timeScale`, 3-method `Hoverable`, and 4-way `1.1.0` version parity).
+
 ## [1.0.0]
 
 ### Added

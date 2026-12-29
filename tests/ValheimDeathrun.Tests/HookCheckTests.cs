@@ -702,7 +702,7 @@ namespace ValheimDeathrun.Tests
                 string.Join("\n", violations));
         }
 
-        // 10. Version parity across ValheimDeathrun.csproj, Plugin.cs, packaging/manifest.json, packaging/thunderstore.toml (1.0.0)
+        // 10. Version parity across ValheimDeathrun.csproj, Plugin.cs, packaging/manifest.json, packaging/thunderstore.toml (1.1.0)
         [Fact]
         public void VersionMetadata_FourWayParity_AndPackagingInvariants()
         {
@@ -761,10 +761,10 @@ namespace ValheimDeathrun.Tests
             Assert.True(tomlMatch.Success, "Missing versionNumber in packaging/thunderstore.toml");
             string tomlVer = tomlMatch.Groups[1].Value.Trim();
 
-            Assert.Equal("1.0.0", csprojVer);
-            Assert.Equal("1.0.0", pluginVer);
-            Assert.Equal("1.0.0", manifestVer);
-            Assert.Equal("1.0.0", tomlVer);
+            Assert.Equal("1.1.0", csprojVer);
+            Assert.Equal("1.1.0", pluginVer);
+            Assert.Equal("1.1.0", manifestVer);
+            Assert.Equal("1.1.0", tomlVer);
 
             // Verify 256x256 PNG IHDR on packaging/icon.png
             byte[] png = File.ReadAllBytes(iconPath);
@@ -776,6 +776,90 @@ namespace ValheimDeathrun.Tests
             uint height = ((uint)png[20] << 24) | ((uint)png[21] << 16) | ((uint)png[22] << 8) | png[23];
             Assert.Equal(256u, width);
             Assert.Equal(256u, height);
+        }
+
+        // 11. Verify all v1.1.0 Harmony patch targets resolve cleanly in assembly_valheim.dll via Mono.Cecil 0.11.6
+        [Fact]
+        public void V110HarmonyPatchTargets_ResolveCleanlyInAssemblyValheim()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            var readerParams = new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false };
+
+            string valheimDllPath = Path.Combine(managedDir, "assembly_valheim.dll");
+            Assert.True(File.Exists(valheimDllPath), $"Missing {valheimDllPath}");
+
+            using var valheimAsm = AssemblyDefinition.ReadAssembly(valheimDllPath, readerParams);
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, readerParams);
+
+            var requiredTargets = new (string TypeName, string MethodName)[]
+            {
+                ("Player", "RemovePiece"),
+                ("WearNTear", "RPC_Remove"),
+                ("Minimap", "UpdateExplore"),
+                ("AudioMan", "SetIndoor"),
+                ("GameCamera", "UpdateCamera"),
+                ("Pathfinding", "GetTilePos"),
+                ("Pathfinding", "IsUnderTerrain")
+            };
+
+            var errors = new List<string>();
+            var patchedPairs = new HashSet<string>(StringComparer.Ordinal);
+
+            // Collect all HarmonyPatch (DeclaringType.Name, MethodName) pairs declared in ValheimDeathrun.dll
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                HarmonyPatchSpec? classSpec = MergeSpecs(GetHarmonyPatchSpecs(type.CustomAttributes));
+                if (classSpec != null && !string.IsNullOrEmpty(classSpec.MethodName))
+                {
+                    string declName = classSpec.DeclaringType?.Name ?? classSpec.DeclaringTypeName ?? string.Empty;
+                    if (!string.IsNullOrEmpty(declName))
+                    {
+                        patchedPairs.Add($"{declName}.{classSpec.MethodName}");
+                    }
+                }
+
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    HarmonyPatchSpec? methodSpec = MergeSpecs(GetHarmonyPatchSpecs(method.CustomAttributes));
+                    if (methodSpec == null)
+                    {
+                        continue;
+                    }
+
+                    HarmonyPatchSpec effective = classSpec?.Clone() ?? new HarmonyPatchSpec();
+                    effective.MergeFrom(methodSpec);
+                    string declName = effective.DeclaringType?.Name ?? effective.DeclaringTypeName ?? string.Empty;
+                    if (!string.IsNullOrEmpty(declName) && !string.IsNullOrEmpty(effective.MethodName))
+                    {
+                        patchedPairs.Add($"{declName}.{effective.MethodName}");
+                    }
+                }
+            }
+
+            foreach (var (typeName, methodName) in requiredTargets)
+            {
+                TypeDefinition? targetType = valheimAsm.MainModule.GetType(typeName);
+                if (targetType == null)
+                {
+                    errors.Add($"Valheim 1.0 assembly_valheim.dll is missing type '{typeName}'.");
+                    continue;
+                }
+
+                List<MethodDefinition> methods = FindMethodsInHierarchy(targetType, methodName);
+                if (methods.Count == 0)
+                {
+                    errors.Add($"Valheim 1.0 assembly_valheim.dll is missing method '{typeName}.{methodName}'.");
+                }
+
+                string key = $"{typeName}.{methodName}";
+                if (!patchedPairs.Contains(key))
+                {
+                    errors.Add($"ValheimDeathrun.dll does not declare a [HarmonyPatch] for v1.1.0 target '{key}'.");
+                }
+            }
+
+            Assert.True(errors.Count == 0, "v1.1.0 Harmony patch target audit failed:\n" + string.Join("\n", errors));
         }
 
         internal static (string ModPath, string ManagedDir) LocateArtifacts()
@@ -1030,7 +1114,11 @@ namespace ValheimDeathrun.Tests
                         return true;
                     }
                 }
-                current = current.BaseType?.Resolve();
+                if (current.BaseType == null || current.BaseType.Scope != current.Module)
+                {
+                    return false;
+                }
+                current = current.BaseType.Resolve();
             }
             return false;
         }
@@ -1047,7 +1135,11 @@ namespace ValheimDeathrun.Tests
                 {
                     return found;
                 }
-                current = current.BaseType?.Resolve();
+                if (current.BaseType == null || current.BaseType.Scope != current.Module)
+                {
+                    return null;
+                }
+                current = current.BaseType.Resolve();
             }
             return null;
         }

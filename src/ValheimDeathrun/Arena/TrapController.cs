@@ -8,6 +8,28 @@ using ValheimDeathrun.Core;
 namespace ValheimDeathrun.Arena
 {
     /// <summary>
+    /// Zero-allocation value snapshot describing a runtime trap station for AI 2.0
+    /// predictors (LokiTrapPredictor, AI Runner caution) and tactical radar rendering.
+    /// </summary>
+    public struct TrapStationInfo
+    {
+        public int TrapIndex;
+        public string TrapId;
+        public TrapArchetype Archetype;
+        public Vector3 Center;
+        public Vector3 LeverPos;
+        public float Radius;
+        public float TelegraphSec;
+        public float ActiveDurationSec;
+        public float CooldownRemaining;
+        public bool IsSingleUse;
+        public bool CanTrigger;
+        public bool IsTelegraphing;
+        public bool IsActive;
+        public bool IsSpent;
+    }
+
+    /// <summary>
     /// Physical glowing rune lever along Loki's elevated catwalk.
     /// Implements Valheim 1.0 3-method Hoverable + Interactable.
     /// </summary>
@@ -114,15 +136,34 @@ namespace ValheimDeathrun.Arena
     }
 
     /// <summary>
-    /// Server-authoritative controller for all 6 authentic Valheim 1.0 Deathrun trap archetypes:
-    /// DrawbridgeDrop, TrollSpringTrap, DvergrBallistaVolley, RollingCrushers (TreeLog &amp; SnowRoller),
-    /// ThorObliteratorStrike (Incinerator + lightning Aoe), and AshlandsFlameJet (Cinder + fire Aoe).
-    /// Never uses Queue&lt;T&gt; or ZNet.IsDedicated().
+    /// Server-authoritative &amp; client-synced controller for all 6 authentic Valheim 1.0 Deathrun
+    /// trap archetypes: DrawbridgeDrop, TrollSpringTrap, DvergrBallistaVolley, RollingCrushers
+    /// (TreeLog &amp; SnowRoller), ThorObliteratorStrike (Incinerator + lightning Aoe), and
+    /// AshlandsFlameJet (Cinder + fire Aoe).
+    /// Supports deterministic remote client stations/levers, client drawbridge collider toggling,
+    /// zero-ZDO lightning VFX, authoritative DR_TrapImpulse knockback, IDestructible bot avatar hits,
+    /// and AI 2.0 zero-allocation trap state queries. Never uses Queue&lt;T&gt; or ZNet.IsDedicated().
     /// </summary>
     public static class TrapController
     {
+        private const float BallistaVolleyIntervalSec = 0.45f;
+        private const float BallistaBoltSpeed = 34f;
+        private const float DrawbridgeDroppedPitchDeg = 82f;
+
         public static Action<int> OnLocalLeverActivated;
         public static Action<int, string, bool, bool, float, bool> OnTrapStateBroadcast;
+
+        /// <summary>
+        /// Raised on server when a trap deals authoritative knockback to a peer (peerUid, impulse, stunSec)
+        /// so DeathrunStateMachine can unicast DR_TrapImpulse via DeathrunRpcBus.
+        /// </summary>
+        public static event Action<long, Vector3, float> OnTrapImpulsePeerRequested;
+
+        /// <summary>
+        /// Raised on server when a trap delivers a lethal hit to a player (victimPeerId, trapPos, killerLabel, causeLabel)
+        /// so DeathrunStateMachine can drive the 2.5s killcam &amp; Hand of Loki award telemetry.
+        /// </summary>
+        public static event Action<string, Vector3, string, string> OnTrapKillAttributed;
 
         private sealed class TrapRuntimeStation
         {
@@ -133,8 +174,8 @@ namespace ValheimDeathrun.Arena
             public LokiTrapLever Lever;
             public GameObject TelegraphBeacon;
             public readonly List<GameObject> RigObjects = new List<GameObject>(4);
-            public readonly List<GameObject> ActiveProjectiles = new List<GameObject>(4);
-            public readonly List<ZDOID> SpawnedZdos = new List<ZDOID>(8);
+            public readonly List<GameObject> ActiveProjectiles = new List<GameObject>(8);
+            public readonly List<ZDOID> SpawnedZdos = new List<ZDOID>(12);
 
             public bool IsTelegraphing;
             public bool IsActive;
@@ -143,11 +184,25 @@ namespace ValheimDeathrun.Arena
             public float ActiveRemaining;
             public float CooldownRemaining;
             public float SubTickTimer;
+            public float LastLightningVfxTime = -10f;
+            public bool ClientRigCacheSearched;
         }
 
         private static readonly List<TrapRuntimeStation> Stations = new List<TrapRuntimeStation>(16);
         private static readonly Dictionary<int, TrapRuntimeStation> StationById = new Dictionary<int, TrapRuntimeStation>();
         private static readonly Dictionary<string, int> TrapIdByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly Collider[] OverlapHitBuffer = new Collider[64];
+        private static readonly List<IDestructible> HitDestructibleScratch = new List<IDestructible>(16);
+
+        private static readonly string[] BallistaBoltPrefabs =
+        {
+            "TurretBolt",
+            "TurretBoltWood",
+            "BoltBlackmetal",
+            "bow_projectile_needle",
+            "bow_projectile"
+        };
 
         private static bool _freeRunActive;
 
@@ -186,6 +241,78 @@ namespace ValheimDeathrun.Arena
             return trapId.ToString();
         }
 
+        // --------------------------------------------------------------------
+        // AI 2.0 Query API (Zero-Allocation)
+        // --------------------------------------------------------------------
+
+        public static bool CanTriggerTrap(string trapId, out float telegraphSec, out bool isSingleUse)
+        {
+            telegraphSec = 0f;
+            isSingleUse = false;
+
+            if (_freeRunActive || !TryResolveTrapIndex(trapId, out int index))
+            {
+                return false;
+            }
+
+            if (!StationById.TryGetValue(index, out TrapRuntimeStation station) || station.Def == null)
+            {
+                return false;
+            }
+
+            telegraphSec = ResolveEffectiveTelegraphSec(station, DeathrunBalanceConfig.Current);
+            isSingleUse = station.Def.SingleUsePerRound;
+
+            return !station.IsSpent &&
+                   !station.IsTelegraphing &&
+                   !station.IsActive &&
+                   station.CooldownRemaining <= 0.01f;
+        }
+
+        public static void CopyStationInfos(List<TrapStationInfo> dest)
+        {
+            if (dest == null)
+            {
+                return;
+            }
+
+            dest.Clear();
+            DeathrunBalanceData balance = DeathrunBalanceConfig.Current;
+
+            for (int i = 0; i < Stations.Count; i++)
+            {
+                TrapRuntimeStation st = Stations[i];
+                if (st == null || st.Def == null)
+                {
+                    continue;
+                }
+
+                bool canTrigger = !_freeRunActive &&
+                                  !st.IsSpent &&
+                                  !st.IsTelegraphing &&
+                                  !st.IsActive &&
+                                  st.CooldownRemaining <= 0.01f;
+
+                dest.Add(new TrapStationInfo
+                {
+                    TrapIndex = st.TrapId,
+                    TrapId = st.Def.TrapId ?? st.TrapId.ToString(),
+                    Archetype = st.Def.Archetype,
+                    Center = st.EffectWorldPos,
+                    LeverPos = st.LeverWorldPos,
+                    Radius = st.Def.TriggerRadius,
+                    TelegraphSec = ResolveEffectiveTelegraphSec(st, balance),
+                    ActiveDurationSec = st.Def.ActiveDurationSec,
+                    CooldownRemaining = st.CooldownRemaining,
+                    IsSingleUse = st.Def.SingleUsePerRound,
+                    CanTrigger = canTrigger,
+                    IsTelegraphing = st.IsTelegraphing,
+                    IsActive = st.IsActive,
+                    IsSpent = st.IsSpent
+                });
+            }
+        }
+
         public static void SetFreeRunActive(bool freeRun)
         {
             _freeRunActive = freeRun;
@@ -201,6 +328,10 @@ namespace ValheimDeathrun.Arena
                 }
             }
         }
+
+        // --------------------------------------------------------------------
+        // Server & Deterministic Client Station Initialization (DR-1)
+        // --------------------------------------------------------------------
 
         public static void InitializeTrapsServer(CourseSidecarData course, Vector3 origin)
         {
@@ -242,6 +373,51 @@ namespace ValheimDeathrun.Arena
                 }
             }
         }
+
+        public static void InitializeClientStationsFromSidecar(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (sidecar == null || sidecar.Traps == null)
+            {
+                return;
+            }
+
+            // Never duplicate stations/levers on listen-server host when InitializeTrapsServer already built them.
+            if (ZNet.instance != null && ZNet.instance.IsServer() && Stations.Count > 0)
+            {
+                return;
+            }
+
+            ClearTraps();
+
+            for (int i = 0; i < sidecar.Traps.Count; i++)
+            {
+                TrapStationDef def = sidecar.Traps[i];
+                if (def == null)
+                {
+                    continue;
+                }
+
+                var station = new TrapRuntimeStation
+                {
+                    TrapId = i,
+                    Def = def,
+                    LeverWorldPos = origin + new Vector3(def.LeverOffset.X, def.LeverOffset.Y, def.LeverOffset.Z),
+                    EffectWorldPos = origin + new Vector3(def.EffectOffset.X, def.EffectOffset.Y, def.EffectOffset.Z)
+                };
+
+                station.Lever = SpawnLeverObject(station);
+                Stations.Add(station);
+                StationById[station.TrapId] = station;
+                if (!string.IsNullOrWhiteSpace(def.TrapId))
+                {
+                    TrapIdByKey[def.TrapId.Trim()] = station.TrapId;
+                }
+            }
+        }
+
+        // --------------------------------------------------------------------
+        // Server Trigger & Tick Loop
+        // --------------------------------------------------------------------
 
         public static bool TryTriggerTrapServer(string trapKey, DeathrunBalanceData balance, out string reason)
         {
@@ -294,11 +470,7 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
-            float telegraph = station.Def.TelegraphSec;
-            if (station.Def.Archetype == TrapArchetype.ThorObliteratorStrike && balance != null && balance.ThorTelegraphSec > 0f)
-            {
-                telegraph = balance.ThorTelegraphSec;
-            }
+            float telegraph = ResolveEffectiveTelegraphSec(station, balance);
 
             station.IsTelegraphing = true;
             station.IsActive = false;
@@ -373,11 +545,20 @@ namespace ValheimDeathrun.Arena
 
                     if (station.CooldownRemaining <= 0f)
                     {
+                        if (station.Def.Archetype == TrapArchetype.TrollSpringTrap)
+                        {
+                            SetTrollTrapRigStateServer(station, Trap.TrapState.Unarmed, 0);
+                        }
+
                         NotifyStationState(station);
                     }
                 }
             }
         }
+
+        // --------------------------------------------------------------------
+        // Client State Sync, Drawbridge Collider/Hinge & Zero-ZDO VFX (DR-5)
+        // --------------------------------------------------------------------
 
         public static void ApplySyncedTrapStateClient(
             int trapId,
@@ -390,6 +571,8 @@ namespace ValheimDeathrun.Arena
             {
                 return;
             }
+
+            bool wasActive = station.IsActive;
 
             station.IsTelegraphing = isTelegraphing;
             station.IsActive = isActive;
@@ -408,6 +591,20 @@ namespace ValheimDeathrun.Arena
             else if (!isTelegraphing && station.TelegraphBeacon != null)
             {
                 ClearTelegraphVisual(station);
+            }
+
+            if (station.Def != null)
+            {
+                if (station.Def.Archetype == TrapArchetype.DrawbridgeDrop)
+                {
+                    ApplyDrawbridgeClientVisualAndColliders(station, isActive);
+                }
+                else if (station.Def.Archetype == TrapArchetype.ThorObliteratorStrike &&
+                         !wasActive &&
+                         isActive)
+                {
+                    SpawnThorLightningVfxLocal(station);
+                }
             }
         }
 
@@ -434,7 +631,7 @@ namespace ValheimDeathrun.Arena
             }
 
             float limit = maxRange > 0f ? maxRange : 14f;
-            Camera cam = Utils.GetMainCamera();
+            UnityEngine.Camera cam = Utils.GetMainCamera();
             Vector3 eyePos = cam != null ? cam.transform.position : localPlayer.transform.position + Vector3.up * 1.6f;
             Vector3 lookDir = cam != null ? cam.transform.forward : localPlayer.GetLookDir();
 
@@ -482,6 +679,8 @@ namespace ValheimDeathrun.Arena
 
         public static void ClearTraps()
         {
+            bool isServer = ZNet.instance != null && ZNet.instance.IsServer();
+
             for (int i = 0; i < Stations.Count; i++)
             {
                 TrapRuntimeStation st = Stations[i];
@@ -492,43 +691,46 @@ namespace ValheimDeathrun.Arena
                     UnityEngine.Object.Destroy(st.Lever.gameObject);
                 }
 
-                for (int j = 0; j < st.RigObjects.Count; j++)
+                if (isServer)
                 {
-                    if (st.RigObjects[j] != null)
+                    for (int j = 0; j < st.RigObjects.Count; j++)
                     {
-                        UnityEngine.Object.Destroy(st.RigObjects[j]);
-                    }
-                }
-
-                for (int j = 0; j < st.ActiveProjectiles.Count; j++)
-                {
-                    if (st.ActiveProjectiles[j] != null)
-                    {
-                        UnityEngine.Object.Destroy(st.ActiveProjectiles[j]);
-                    }
-                }
-
-                if (ZNet.instance != null && ZNet.instance.IsServer() && ZDOMan.instance != null)
-                {
-                    long myUid = ZDOMan.GetSessionID();
-                    for (int j = 0; j < st.SpawnedZdos.Count; j++)
-                    {
-                        ZDOID id = st.SpawnedZdos[j];
-                        if (id.IsNone())
+                        if (st.RigObjects[j] != null)
                         {
-                            continue;
+                            UnityEngine.Object.Destroy(st.RigObjects[j]);
                         }
+                    }
 
-                        ZDO zdo = ZDOMan.instance.GetZDO(id);
-                        if (zdo != null && zdo.IsValid())
+                    for (int j = 0; j < st.ActiveProjectiles.Count; j++)
+                    {
+                        if (st.ActiveProjectiles[j] != null)
                         {
-                            if (!zdo.IsOwner())
+                            UnityEngine.Object.Destroy(st.ActiveProjectiles[j]);
+                        }
+                    }
+
+                    if (ZDOMan.instance != null)
+                    {
+                        long myUid = ZDOMan.GetSessionID();
+                        for (int j = 0; j < st.SpawnedZdos.Count; j++)
+                        {
+                            ZDOID id = st.SpawnedZdos[j];
+                            if (id.IsNone())
                             {
-                                zdo.SetOwner(myUid);
+                                continue;
                             }
 
-                            zdo.Set(DeathrunZdoKeys.CoursePiece, false);
-                            ZDOMan.instance.DestroyZDO(zdo);
+                            ZDO zdo = ZDOMan.instance.GetZDO(id);
+                            if (zdo != null && zdo.IsValid())
+                            {
+                                if (!zdo.IsOwner())
+                                {
+                                    zdo.SetOwner(myUid);
+                                }
+
+                                zdo.Set(DeathrunZdoKeys.CoursePiece, false);
+                                ZDOMan.instance.DestroyZDO(zdo);
+                            }
                         }
                     }
                 }
@@ -732,23 +934,14 @@ namespace ValheimDeathrun.Arena
                     door.SetState(dropped ? 1 : 0);
                 }
 
-                Collider[] cols = obj.GetComponentsInChildren<Collider>(true);
-                for (int c = 0; c < cols.Length; c++)
-                {
-                    if (cols[c] != null)
-                    {
-                        cols[c].enabled = !dropped;
-                    }
-                }
-
-                obj.transform.rotation = dropped
-                    ? Quaternion.Euler(78f, 0f, 0f)
-                    : Quaternion.identity;
+                ApplyDrawbridgeTransformAndColliders(obj, dropped);
             }
         }
 
         private static void ExecuteTrollSpringTrap(TrapRuntimeStation station)
         {
+            SetTrollTrapRigStateServer(station, Trap.TrapState.Armed, 1);
+
             for (int i = 0; i < station.RigObjects.Count; i++)
             {
                 GameObject obj = station.RigObjects[i];
@@ -762,44 +955,105 @@ namespace ValheimDeathrun.Arena
                 {
                     trap.m_triggeredByPlayers = true;
                     trap.m_forceStagger = true;
-                    trap.RequestStateChange(Trap.TrapState.Armed);
                     trap.TriggerTrap();
                 }
             }
 
-            ApplyTrapRadiusImpact(station.EffectWorldPos, station.Def.TriggerRadius, 45f, 14f, applyStagger: true, isFire: false, isLightning: false);
+            ApplyTrapRadiusImpact(
+                station,
+                station.EffectWorldPos,
+                station.Def.TriggerRadius,
+                45f,
+                16f,
+                applyStagger: true,
+                isFire: false,
+                isLightning: false,
+                isPierce: false,
+                upwardBoost: 0.65f);
         }
 
         private static void ExecuteBallistaVolley(TrapRuntimeStation station, bool armed)
         {
-            long serverId = ZNet.instance != null ? ZNet.GetUID() : 0L;
-
-            for (int i = 0; i < station.RigObjects.Count; i++)
+            if (armed)
             {
-                GameObject obj = station.RigObjects[i];
-                if (obj == null)
-                {
-                    continue;
-                }
+                FireServerBallistaVolley(station);
+            }
+            else
+            {
+                CleanupStationDynamicProjectiles(station);
+            }
+        }
 
-                Turret turret = obj.GetComponent<Turret>();
-                if (turret == null)
-                {
-                    continue;
-                }
+        private static void FireServerBallistaVolley(TrapRuntimeStation station)
+        {
+            if (ZNetScene.instance == null)
+            {
+                return;
+            }
 
-                turret.m_targetPlayers = armed;
-                turret.m_targetEnemies = false;
-                turret.m_targetTamed = false;
+            GameObject boltPrefab = ResolveBallistaBoltProjectilePrefab();
+            Vector3[] origins =
+            {
+                station.EffectWorldPos + new Vector3(-4.0f, 1.05f, 0f),
+                station.EffectWorldPos + new Vector3(4.0f, 1.05f, 0f)
+            };
 
-                if (armed)
+            Vector3[] baseDirs =
+            {
+                Vector3.right,
+                Vector3.left
+            };
+
+            for (int i = 0; i < origins.Length; i++)
+            {
+                Vector3 spawnPos = origins[i];
+                Vector3 aimDir = ResolveBallistaAimDirection(station, spawnPos, baseDirs[i]);
+                Quaternion rot = Quaternion.LookRotation(aimDir);
+
+                if (boltPrefab != null)
                 {
-                    for (int ammo = 0; ammo < 6; ammo++)
+                    GameObject boltObj = UnityEngine.Object.Instantiate(boltPrefab, spawnPos, rot);
+                    if (boltObj != null)
                     {
-                        turret.RPC_AddAmmo(serverId, "TurretBoltWood");
+                        TagDynamicProjectile(boltObj, station);
+
+                        Projectile proj = boltObj.GetComponent<Projectile>();
+                        if (proj != null)
+                        {
+                            var hitData = new HitData();
+                            hitData.m_damage.m_pierce = 42f;
+                            hitData.m_pushForce = 12f;
+                            hitData.m_dir = aimDir;
+                            hitData.m_point = spawnPos;
+                            proj.Setup(null, aimDir * BallistaBoltSpeed, 0f, hitData, null, null);
+                        }
+                        else
+                        {
+                            Rigidbody rb = boltObj.GetComponent<Rigidbody>();
+                            if (rb != null)
+                            {
+                                rb.linearVelocity = aimDir * BallistaBoltSpeed;
+                            }
+                        }
+
+                        UnityEngine.Object.Destroy(boltObj, 2.2f);
                     }
                 }
             }
+
+            // Authoritative corridor crossfire impact so players & bots inside the volley corridor
+            // take reliable pierce damage and knockback independent of Turret ZDO ownership.
+            ApplyTrapRadiusImpact(
+                station,
+                station.EffectWorldPos,
+                Mathf.Max(2.5f, station.Def.TriggerRadius * 0.72f),
+                32f,
+                10f,
+                applyStagger: false,
+                isFire: false,
+                isLightning: false,
+                isPierce: true,
+                upwardBoost: 0.2f);
         }
 
         private static void ExecuteRollingCrushers(TrapRuntimeStation station)
@@ -890,19 +1144,19 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
-            if (ZNetScene.instance != null)
-            {
-                GameObject vfx = DeathrunCourseManager.SpawnVisualOnlyPrefab(
-                    "fx_Lightning",
-                    station.EffectWorldPos,
-                    Quaternion.identity);
-                if (vfx != null)
-                {
-                    UnityEngine.Object.Destroy(vfx, 2.5f);
-                }
-            }
+            SpawnThorLightningVfxLocal(station);
 
-            ApplyTrapRadiusImpact(station.EffectWorldPos, station.Def.TriggerRadius, 140f, 16f, applyStagger: true, isFire: false, isLightning: true);
+            ApplyTrapRadiusImpact(
+                station,
+                station.EffectWorldPos,
+                station.Def.TriggerRadius,
+                140f,
+                18f,
+                applyStagger: true,
+                isFire: false,
+                isLightning: true,
+                isPierce: false,
+                upwardBoost: 0.45f);
         }
 
         private static void ExecuteAshlandsFlameJet(TrapRuntimeStation station)
@@ -938,14 +1192,32 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
-            ApplyTrapRadiusImpact(station.EffectWorldPos, station.Def.TriggerRadius, 32f, 8f, applyStagger: false, isFire: true, isLightning: false);
+            ApplyTrapRadiusImpact(
+                station,
+                station.EffectWorldPos,
+                station.Def.TriggerRadius,
+                32f,
+                8f,
+                applyStagger: false,
+                isFire: true,
+                isLightning: false,
+                isPierce: false,
+                upwardBoost: 0.25f);
         }
 
         private static void TickActiveTrapServer(TrapRuntimeStation station, float dt)
         {
             station.SubTickTimer += dt;
 
-            if (station.Def.Archetype == TrapArchetype.RollingCrushers)
+            if (station.Def.Archetype == TrapArchetype.DvergrBallistaVolley)
+            {
+                if (station.SubTickTimer >= BallistaVolleyIntervalSec)
+                {
+                    station.SubTickTimer = 0f;
+                    FireServerBallistaVolley(station);
+                }
+            }
+            else if (station.Def.Archetype == TrapArchetype.RollingCrushers)
             {
                 if (station.SubTickTimer >= 0.35f)
                 {
@@ -967,7 +1239,17 @@ namespace ValheimDeathrun.Arena
                             }
                         }
 
-                        ApplyTrapRadiusImpact(proj.transform.position, 2.8f, 65f, 22f, applyStagger: true, isFire: false, isLightning: false);
+                        ApplyTrapRadiusImpact(
+                            station,
+                            proj.transform.position,
+                            2.8f,
+                            65f,
+                            22f,
+                            applyStagger: true,
+                            isFire: false,
+                            isLightning: false,
+                            isPierce: false,
+                            upwardBoost: 0.4f);
                     }
                 }
             }
@@ -976,7 +1258,17 @@ namespace ValheimDeathrun.Arena
                 if (station.SubTickTimer >= 0.55f)
                 {
                     station.SubTickTimer = 0f;
-                    ApplyTrapRadiusImpact(station.EffectWorldPos, station.Def.TriggerRadius, 22f, 6f, applyStagger: false, isFire: true, isLightning: false);
+                    ApplyTrapRadiusImpact(
+                        station,
+                        station.EffectWorldPos,
+                        station.Def.TriggerRadius,
+                        22f,
+                        6f,
+                        applyStagger: false,
+                        isFire: true,
+                        isLightning: false,
+                        isPierce: false,
+                        upwardBoost: 0.25f);
                 }
             }
         }
@@ -1022,40 +1314,14 @@ namespace ValheimDeathrun.Arena
 
                 case TrapArchetype.TrollSpringTrap:
                 {
-                    for (int i = 0; i < station.RigObjects.Count; i++)
-                    {
-                        Trap trap = station.RigObjects[i] != null ? station.RigObjects[i].GetComponent<Trap>() : null;
-                        if (trap != null)
-                        {
-                            trap.UpdateState(Trap.TrapState.Unarmed);
-                        }
-                    }
+                    SetTrollTrapRigStateServer(station, Trap.TrapState.Unarmed, 0);
                     break;
                 }
 
                 case TrapArchetype.RollingCrushers:
                 case TrapArchetype.AshlandsFlameJet:
                 {
-                    for (int i = 0; i < station.ActiveProjectiles.Count; i++)
-                    {
-                        GameObject proj = station.ActiveProjectiles[i];
-                        if (proj == null)
-                        {
-                            continue;
-                        }
-
-                        Cinder cinder = proj.GetComponent<Cinder>();
-                        if (cinder != null)
-                        {
-                            cinder.DestroyNow();
-                        }
-                        else
-                        {
-                            UnityEngine.Object.Destroy(proj);
-                        }
-                    }
-
-                    station.ActiveProjectiles.Clear();
+                    CleanupStationDynamicProjectiles(station);
                     break;
                 }
             }
@@ -1066,6 +1332,233 @@ namespace ValheimDeathrun.Arena
         // --------------------------------------------------------------------
         // Helpers
         // --------------------------------------------------------------------
+
+        private static float ResolveEffectiveTelegraphSec(TrapRuntimeStation station, DeathrunBalanceData balance)
+        {
+            if (station == null || station.Def == null)
+            {
+                return 0.5f;
+            }
+
+            float telegraph = station.Def.TelegraphSec;
+            if (station.Def.Archetype == TrapArchetype.ThorObliteratorStrike &&
+                balance != null &&
+                balance.ThorTelegraphSec > 0f)
+            {
+                telegraph = balance.ThorTelegraphSec;
+            }
+
+            return Mathf.Max(0.1f, telegraph);
+        }
+
+        private static void SetTrollTrapRigStateServer(TrapRuntimeStation station, Trap.TrapState trapState, int zdoState)
+        {
+            for (int i = 0; i < station.RigObjects.Count; i++)
+            {
+                GameObject obj = station.RigObjects[i];
+                if (obj == null)
+                {
+                    continue;
+                }
+
+                ZNetView nview = obj.GetComponent<ZNetView>();
+                if (nview != null && nview.IsValid())
+                {
+                    ZDO zdo = nview.GetZDO();
+                    if (zdo != null)
+                    {
+                        zdo.Persistent = false;
+                        zdo.Set(ZDOVars.s_state, zdoState);
+                    }
+                }
+
+                Trap trap = obj.GetComponent<Trap>();
+                if (trap != null)
+                {
+                    trap.UpdateState(trapState);
+                }
+            }
+        }
+
+        private static void CleanupStationDynamicProjectiles(TrapRuntimeStation station)
+        {
+            for (int i = 0; i < station.ActiveProjectiles.Count; i++)
+            {
+                GameObject proj = station.ActiveProjectiles[i];
+                if (proj == null)
+                {
+                    continue;
+                }
+
+                Cinder cinder = proj.GetComponent<Cinder>();
+                if (cinder != null)
+                {
+                    cinder.DestroyNow();
+                }
+                else
+                {
+                    UnityEngine.Object.Destroy(proj);
+                }
+            }
+
+            station.ActiveProjectiles.Clear();
+        }
+
+        private static void ApplyDrawbridgeClientVisualAndColliders(TrapRuntimeStation station, bool dropped)
+        {
+            // Prune destroyed entries
+            for (int i = station.RigObjects.Count - 1; i >= 0; i--)
+            {
+                if (station.RigObjects[i] == null)
+                {
+                    station.RigObjects.RemoveAt(i);
+                }
+            }
+
+            // On remote clients, lazily locate replicated dr_trap_id == trapId pieces once
+            if (station.RigObjects.Count == 0 && !station.ClientRigCacheSearched)
+            {
+                station.ClientRigCacheSearched = true;
+                ZNetView[] allViews = UnityEngine.Object.FindObjectsByType<ZNetView>(FindObjectsSortMode.None);
+                float maxDistSq = 18f * 18f;
+                for (int i = 0; i < allViews.Length; i++)
+                {
+                    ZNetView nv = allViews[i];
+                    if (nv == null || !nv.IsValid())
+                    {
+                        continue;
+                    }
+
+                    ZDO zdo = nv.GetZDO();
+                    if (zdo == null)
+                    {
+                        continue;
+                    }
+
+                    if (zdo.GetInt(DeathrunZdoKeys.TrapId, -1) == station.TrapId &&
+                        (nv.transform.position - station.EffectWorldPos).sqrMagnitude <= maxDistSq)
+                    {
+                        station.RigObjects.Add(nv.gameObject);
+                    }
+                }
+            }
+
+            for (int i = 0; i < station.RigObjects.Count; i++)
+            {
+                GameObject obj = station.RigObjects[i];
+                if (obj != null)
+                {
+                    ApplyDrawbridgeTransformAndColliders(obj, dropped);
+                }
+            }
+        }
+
+        private static void ApplyDrawbridgeTransformAndColliders(GameObject obj, bool dropped)
+        {
+            Collider[] cols = obj.GetComponentsInChildren<Collider>(true);
+            for (int c = 0; c < cols.Length; c++)
+            {
+                if (cols[c] != null)
+                {
+                    cols[c].enabled = !dropped;
+                }
+            }
+
+            obj.transform.rotation = dropped
+                ? Quaternion.Euler(DrawbridgeDroppedPitchDeg, 0f, 0f)
+                : Quaternion.identity;
+        }
+
+        private static void SpawnThorLightningVfxLocal(TrapRuntimeStation station)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null || station == null)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if ((now - station.LastLightningVfxTime) < 0.35f)
+            {
+                return;
+            }
+
+            station.LastLightningVfxTime = now;
+            GameObject vfx = DeathrunCourseManager.SpawnVisualOnlyPrefab(
+                "fx_Lightning",
+                station.EffectWorldPos,
+                Quaternion.identity);
+            if (vfx != null)
+            {
+                UnityEngine.Object.Destroy(vfx, 2.5f);
+            }
+        }
+
+        private static GameObject ResolveBallistaBoltProjectilePrefab()
+        {
+            if (ZNetScene.instance == null)
+            {
+                return null;
+            }
+
+            for (int i = 0; i < BallistaBoltPrefabs.Length; i++)
+            {
+                GameObject candidate = ZNetScene.instance.GetPrefab(BallistaBoltPrefabs[i]);
+                if (candidate == null)
+                {
+                    continue;
+                }
+
+                if (candidate.GetComponent<Projectile>() != null)
+                {
+                    return candidate;
+                }
+
+                ItemDrop itemDrop = candidate.GetComponent<ItemDrop>();
+                if (itemDrop != null &&
+                    itemDrop.m_itemData != null &&
+                    itemDrop.m_itemData.m_shared != null &&
+                    itemDrop.m_itemData.m_shared.m_attack != null &&
+                    itemDrop.m_itemData.m_shared.m_attack.m_attackProjectile != null)
+                {
+                    return itemDrop.m_itemData.m_shared.m_attack.m_attackProjectile;
+                }
+            }
+
+            return null;
+        }
+
+        private static Vector3 ResolveBallistaAimDirection(TrapRuntimeStation station, Vector3 spawnPos, Vector3 fallbackDir)
+        {
+            Vector3 bestDir = fallbackDir;
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
+            {
+                float maxDistSq = (station.Def.TriggerRadius + 4f) * (station.Def.TriggerRadius + 4f);
+                float bestDistSq = maxDistSq;
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player p = players[i];
+                    if (p == null || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    Vector3 targetPos = p.transform.position + (Vector3.up * 1.0f);
+                    float distFromCenterSq = (targetPos - station.EffectWorldPos).sqrMagnitude;
+                    if (distFromCenterSq < bestDistSq)
+                    {
+                        Vector3 toTarget = targetPos - spawnPos;
+                        if (toTarget.sqrMagnitude > 0.25f)
+                        {
+                            bestDistSq = distFromCenterSq;
+                            bestDir = toTarget.normalized;
+                        }
+                    }
+                }
+            }
+
+            return bestDir.sqrMagnitude > 0.001f ? bestDir.normalized : Vector3.right;
+        }
 
         private static GameObject SpawnTaggedTrapPrefab(
             string primaryPrefab,
@@ -1186,71 +1679,216 @@ namespace ValheimDeathrun.Arena
         }
 
         private static void ApplyTrapRadiusImpact(
+            TrapRuntimeStation station,
             Vector3 center,
             float radius,
             float damage,
             float pushForce,
             bool applyStagger,
             bool isFire,
-            bool isLightning)
+            bool isLightning,
+            bool isPierce,
+            float upwardBoost)
         {
+            string causeLabel = station != null && station.Def != null
+                ? (string.IsNullOrEmpty(station.Def.DisplayName) ? station.Def.Archetype.ToString() : station.Def.DisplayName)
+                : "Loki Trap";
+
             List<Player> players = Player.GetAllPlayers();
-            if (players == null)
+            float radSq = radius * radius;
+
+            if (players != null)
             {
-                return;
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player p = players[i];
+                    if (p == null || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    Vector3 delta = p.transform.position - center;
+                    if (delta.sqrMagnitude > radSq)
+                    {
+                        continue;
+                    }
+
+                    Vector3 pushDir = delta.sqrMagnitude > 0.001f ? delta.normalized : Vector3.back;
+                    pushDir.y = upwardBoost;
+                    pushDir.Normalize();
+
+                    bool likelyLethal = damage > 0f && p.GetHealth() <= damage;
+
+                    if (damage > 0f)
+                    {
+                        HitData hit = BuildTrapHitData(p.transform.position, pushDir, damage, pushForce, isFire, isLightning, isPierce);
+                        p.Damage(hit);
+                    }
+
+                    if (likelyLethal || p.IsDead())
+                    {
+                        string victimPeerId = ResolvePeerIdForPlayer(p);
+                        OnTrapKillAttributed?.Invoke(victimPeerId, center, "Loki", causeLabel);
+                    }
+
+                    if (pushForce > 0f)
+                    {
+                        p.ApplyPushback(pushDir, pushForce);
+                        long peerUid = ResolvePeerUidForPlayer(p);
+                        OnTrapImpulsePeerRequested?.Invoke(peerUid, pushDir * pushForce, applyStagger ? 0.6f : 0f);
+                    }
+
+                    if (applyStagger)
+                    {
+                        p.Stagger(pushDir);
+                    }
+                }
             }
 
-            float radSq = radius * radius;
-            for (int i = 0; i < players.Count; i++)
+            // Also damage physical AI bot avatars (IDestructible non-Player, non-WearNTear targets)
+            HitDestructibleScratch.Clear();
+            int hitCount = Physics.OverlapSphereNonAlloc(center, radius, OverlapHitBuffer);
+            for (int i = 0; i < hitCount; i++)
             {
-                Player p = players[i];
-                if (p == null || p.IsDead())
+                Collider col = OverlapHitBuffer[i];
+                if (col == null)
                 {
                     continue;
                 }
 
-                Vector3 delta = p.transform.position - center;
-                if (delta.sqrMagnitude > radSq)
+                if (col.GetComponentInParent<Player>() != null ||
+                    col.GetComponentInParent<WearNTear>() != null)
                 {
                     continue;
                 }
 
+                IDestructible destructible = col.GetComponentInParent<IDestructible>();
+                if (destructible == null || HitDestructibleScratch.Contains(destructible))
+                {
+                    continue;
+                }
+
+                if (destructible.GetDestructibleType() != DestructibleType.Character &&
+                    !destructible.GetType().Name.Contains("BotAvatar"))
+                {
+                    continue;
+                }
+
+                HitDestructibleScratch.Add(destructible);
+                Component comp = destructible as Component;
+                Vector3 targetPos = comp != null ? comp.transform.position : center;
+                Vector3 delta = targetPos - center;
                 Vector3 pushDir = delta.sqrMagnitude > 0.001f ? delta.normalized : Vector3.back;
-                pushDir.y = 0.25f;
+                pushDir.y = upwardBoost;
                 pushDir.Normalize();
 
-                if (damage > 0f)
-                {
-                    var hit = new HitData();
-                    if (isLightning)
-                    {
-                        hit.m_damage.m_lightning = damage;
-                    }
-                    else if (isFire)
-                    {
-                        hit.m_damage.m_fire = damage;
-                    }
-                    else
-                    {
-                        hit.m_damage.m_blunt = damage;
-                    }
+                HitData botHit = BuildTrapHitData(targetPos, pushDir, Mathf.Max(1f, damage), pushForce, isFire, isLightning, isPierce);
+                destructible.Damage(botHit);
+            }
 
-                    hit.m_point = p.transform.position;
-                    hit.m_dir = pushDir;
-                    hit.m_pushForce = pushForce;
-                    p.Damage(hit);
-                }
+            HitDestructibleScratch.Clear();
+        }
 
-                if (pushForce > 0f)
-                {
-                    p.ApplyPushback(pushDir, pushForce);
-                }
+        private static HitData BuildTrapHitData(
+            Vector3 point,
+            Vector3 pushDir,
+            float damage,
+            float pushForce,
+            bool isFire,
+            bool isLightning,
+            bool isPierce)
+        {
+            var hit = new HitData();
+            if (isLightning)
+            {
+                hit.m_damage.m_lightning = damage;
+            }
+            else if (isFire)
+            {
+                hit.m_damage.m_fire = damage;
+            }
+            else if (isPierce)
+            {
+                hit.m_damage.m_pierce = damage;
+            }
+            else
+            {
+                hit.m_damage.m_blunt = damage;
+            }
 
-                if (applyStagger)
+            hit.m_point = point;
+            hit.m_dir = pushDir;
+            hit.m_pushForce = pushForce;
+            return hit;
+        }
+
+        private static long ResolvePeerUidForPlayer(Player player)
+        {
+            if (player == null)
+            {
+                return 0L;
+            }
+
+            ZDOID charZdoId = player.GetZDOID();
+            if (ZNet.instance != null)
+            {
+                List<ZNetPeer> peers = ZNet.instance.GetPeers();
+                if (peers != null)
                 {
-                    p.Stagger(pushDir);
+                    for (int i = 0; i < peers.Count; i++)
+                    {
+                        ZNetPeer peer = peers[i];
+                        if (peer != null && !charZdoId.IsNone() && peer.m_characterID == charZdoId)
+                        {
+                            return peer.m_uid;
+                        }
+                    }
                 }
             }
+
+            ZNetView nv = player.GetComponent<ZNetView>();
+            if (nv != null && nv.IsValid())
+            {
+                ZDO zdo = nv.GetZDO();
+                if (zdo != null)
+                {
+                    return zdo.GetOwner();
+                }
+            }
+
+            return ZDOMan.instance != null ? ZDOMan.GetSessionID() : 0L;
+        }
+
+        private static string ResolvePeerIdForPlayer(Player player)
+        {
+            if (player == null)
+            {
+                return string.Empty;
+            }
+
+            ZDOID charZdoId = player.GetZDOID();
+            if (ZNet.instance != null)
+            {
+                List<ZNetPeer> peers = ZNet.instance.GetPeers();
+                if (peers != null)
+                {
+                    for (int i = 0; i < peers.Count; i++)
+                    {
+                        ZNetPeer peer = peers[i];
+                        if (peer != null && !charZdoId.IsNone() && peer.m_characterID == charZdoId && peer.m_socket != null)
+                        {
+                            string norm = DeathrunPeerIdHelper.NormalizePeerId(peer.m_socket.GetHostName());
+                            if (!string.IsNullOrEmpty(norm))
+                            {
+                                return norm;
+                            }
+                        }
+                    }
+                }
+            }
+
+            long playerId = player.GetPlayerID();
+            return playerId != 0L ? "local_" + playerId : "local_host";
         }
 
         private static void SpawnTelegraphVisual(TrapRuntimeStation station)

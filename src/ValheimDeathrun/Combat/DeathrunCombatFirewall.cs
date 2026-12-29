@@ -4,6 +4,7 @@ using HarmonyLib;
 using UnityEngine;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
+using ValheimDeathrun.Match;
 
 namespace ValheimDeathrun.Combat
 {
@@ -27,6 +28,8 @@ namespace ValheimDeathrun.Combat
         private static Vector3 _pendingBarricadeTagPos;
         private static float _pendingBarricadeMaxHp;
         private static int _pendingBarricadeBeforeCount;
+        private static string _pendingBarricadePrefabName = string.Empty;
+        private static bool _pendingBarricadeIsRemote;
 
         public static bool IsMatchActive { get; set; }
         public static DeathrunGameMode ActiveMode { get; set; } = DeathrunGameMode.LokisGauntlet;
@@ -47,6 +50,8 @@ namespace ValheimDeathrun.Combat
             _pendingBarricadeTagActive = false;
             _pendingBarricadeTagPos = Vector3.zero;
             _pendingBarricadeMaxHp = 0f;
+            _pendingBarricadePrefabName = string.Empty;
+            _pendingBarricadeIsRemote = false;
             LastEliminationTimeByPeer.Clear();
         }
 
@@ -413,6 +418,21 @@ namespace ValheimDeathrun.Combat
 
                 if (!(__instance is Player victim))
                 {
+                    if (__instance.m_nview != null && __instance.m_nview.IsValid())
+                    {
+                        ZDO mountZdo = __instance.m_nview.GetZDO();
+                        if (mountZdo != null && mountZdo.GetBool(DeathrunZdoKeys.RodeoMount, false))
+                        {
+                            DeathrunBalanceData mountCfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+                            float chargeMult = Mathf.Clamp(mountCfg.AsksvinChargeKnockbackMultiplier, 0.5f, 8.0f);
+                            float baseMountPush = hit.m_pushForce > 0.5f ? hit.m_pushForce : 8.0f;
+                            Vector3 pushDir = ComputeHorizontalPushDirection(__instance, hit.GetAttacker(), hit);
+                            ZeroDamageTypes(ref hit.m_damage);
+                            __instance.ApplyPushback(pushDir, Mathf.Clamp(baseMountPush * chargeMult, 12f, 65f));
+                            return false;
+                        }
+                    }
+
                     return true;
                 }
 
@@ -473,6 +493,16 @@ namespace ValheimDeathrun.Combat
                             {
                                 ZeroDamageTypes(ref hit.m_damage);
                                 hit.m_damage.m_pierce = 999f;
+                            }
+
+                            if (ActiveFinaleMode == DeathrunFinaleMode.AsksvinSkyJoust)
+                            {
+                                float joustMult = Mathf.Clamp(cfg.AsksvinChargeKnockbackMultiplier, 0.5f, 8.0f);
+                                float basePush = hit.m_pushForce > 0.5f ? hit.m_pushForce : 8.0f;
+                                Vector3 joustDir = ComputeHorizontalPushDirection(victim, attacker, hit);
+                                hit.m_pushForce = basePush * joustMult;
+                                victim.ApplyPushback(joustDir, Mathf.Clamp(basePush * joustMult, 14f, 65f));
+                                victim.Stagger(joustDir);
                             }
                         }
 
@@ -558,6 +588,8 @@ namespace ValheimDeathrun.Combat
             private static bool Prefix(Player __instance, Piece piece, Vector3 pos)
             {
                 _pendingBarricadeTagActive = false;
+                _pendingBarricadePrefabName = string.Empty;
+                _pendingBarricadeIsRemote = false;
 
                 if (!IsMatchActive || __instance == null)
                 {
@@ -593,10 +625,31 @@ namespace ValheimDeathrun.Combat
                     return false;
                 }
 
-                if (ZNet.instance != null && ZNet.instance.IsServer() && TrySpendSiegeNailsServer != null)
+                bool isServer = ZNet.instance != null && ZNet.instance.IsServer();
+                if (isServer)
                 {
-                    string peerId = ResolveNormalizedPeerId(__instance);
-                    if (!TrySpendSiegeNailsServer(peerId, prefabName))
+                    if (TrySpendSiegeNailsServer != null)
+                    {
+                        string peerId = ResolveNormalizedPeerId(__instance);
+                        if (!TrySpendSiegeNailsServer(peerId, prefabName))
+                        {
+                            if (__instance == Player.m_localPlayer)
+                            {
+                                __instance.Message(
+                                    MessageHud.MessageType.Center,
+                                    $"Not enough Siege Nails ({spec.NailCost} required)!",
+                                    0,
+                                    null,
+                                    false);
+                            }
+
+                            return false;
+                        }
+                    }
+                }
+                else
+                {
+                    if (DeathrunStateMachine.LocalNailsRemaining < spec.NailCost)
                     {
                         if (__instance == Player.m_localPlayer)
                         {
@@ -610,12 +663,15 @@ namespace ValheimDeathrun.Combat
 
                         return false;
                     }
+
+                    _pendingBarricadeIsRemote = true;
                 }
 
                 List<WearNTear> existing = WearNTear.GetAllInstances();
                 _pendingBarricadeBeforeCount = existing != null ? existing.Count : 0;
                 _pendingBarricadeTagPos = pos;
                 _pendingBarricadeMaxHp = spec.MaxHp;
+                _pendingBarricadePrefabName = prefabName;
                 _pendingBarricadeTagActive = true;
                 return true;
             }
@@ -628,7 +684,14 @@ namespace ValheimDeathrun.Combat
                     return;
                 }
 
+                bool isRemotePlacement = _pendingBarricadeIsRemote;
+                string placedPrefab = _pendingBarricadePrefabName;
+                Vector3 placedPos = _pendingBarricadeTagPos;
+                float placedMaxHp = _pendingBarricadeMaxHp;
+
                 _pendingBarricadeTagActive = false;
+                _pendingBarricadeIsRemote = false;
+                _pendingBarricadePrefabName = string.Empty;
 
                 List<WearNTear> all = WearNTear.GetAllInstances();
                 if (all == null || all.Count <= _pendingBarricadeBeforeCount)
@@ -636,7 +699,7 @@ namespace ValheimDeathrun.Combat
                     return;
                 }
 
-                WearNTear nearest = FindNearestUntaggedWearNTear(all, _pendingBarricadeTagPos, 2.5f);
+                WearNTear nearest = FindNearestUntaggedWearNTear(all, placedPos, 2.5f);
                 if (nearest == null)
                 {
                     return;
@@ -644,9 +707,9 @@ namespace ValheimDeathrun.Combat
 
                 nearest.m_noSupportWear = true;
                 nearest.m_noRoofWear = true;
-                if (_pendingBarricadeMaxHp > 0f)
+                if (placedMaxHp > 0f)
                 {
-                    nearest.m_health = _pendingBarricadeMaxHp;
+                    nearest.m_health = placedMaxHp;
                 }
 
                 if (nearest.m_nview != null && nearest.m_nview.IsValid())
@@ -654,11 +717,21 @@ namespace ValheimDeathrun.Combat
                     ZDO zdo = nearest.m_nview.GetZDO();
                     if (zdo != null)
                     {
+                        zdo.Persistent = false;
                         zdo.Set(DeathrunZdoKeys.BarricadePiece, true);
                         zdo.Set(DeathrunZdoKeys.CoursePiece, true);
-                        if (_pendingBarricadeMaxHp > 0f)
+                        if (placedMaxHp > 0f)
                         {
-                            zdo.Set(ZDOVars.s_health, _pendingBarricadeMaxHp);
+                            zdo.Set(ZDOVars.s_health, placedMaxHp);
+                        }
+
+                        if (isRemotePlacement && (ZNet.instance == null || !ZNet.instance.IsServer()))
+                        {
+                            DeathrunRpcBus.SendBarricadeActionReq(
+                                DeathrunRpcBus.BarricadeOpPlace,
+                                placedPrefab,
+                                zdo.m_uid,
+                                nearest.transform.position);
                         }
                     }
                 }
@@ -703,7 +776,153 @@ namespace ValheimDeathrun.Combat
         }
 
         // -----------------------------------------------------------------
-        // 5. Player.IsPVPEnabled — Auto-enable PvP during active Deathrun combat phases
+        // 5. Player.RemovePiece — DR-2 Hammer deconstruct firewall & barricade refund
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(Player), nameof(Player.RemovePiece), new Type[0])]
+        private static class PlayerRemovePiecePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(Player __instance, ref bool __result)
+            {
+                if (!IsMatchActive || __instance == null)
+                {
+                    return true;
+                }
+
+                Piece hovered = __instance.GetHoveringPiece();
+                if (hovered == null)
+                {
+                    return true;
+                }
+
+                ZNetView nview = hovered.m_nview != null ? hovered.m_nview : hovered.GetComponent<ZNetView>();
+                if (nview == null || !nview.IsValid())
+                {
+                    return true;
+                }
+
+                ZDO zdo = nview.GetZDO();
+                if (zdo == null)
+                {
+                    return true;
+                }
+
+                bool isCoursePiece = zdo.GetBool(DeathrunZdoKeys.CoursePiece, false);
+                bool isBarricade = zdo.GetBool(DeathrunZdoKeys.BarricadePiece, false);
+                bool isCatapultDuel = zdo.GetBool(DeathrunZdoKeys.CatapultDuel, false);
+                bool isSiegeWard = zdo.GetBool(DeathrunZdoKeys.SiegeWard, false);
+
+                if ((isCoursePiece && !isBarricade) || isCatapultDuel || isSiegeWard)
+                {
+                    if (__instance == Player.m_localPlayer)
+                    {
+                        __instance.Message(
+                            MessageHud.MessageType.Center,
+                            "Course structures cannot be dismantled!",
+                            0,
+                            null,
+                            false);
+                    }
+
+                    __result = false;
+                    return false;
+                }
+
+                if (isBarricade)
+                {
+                    bool isSiegeBuildPhase = ActiveMode == DeathrunGameMode.DraugrSiege &&
+                                             (ActivePhase == DeathrunPhase.Fortify || ActivePhase == DeathrunPhase.Siege);
+                    bool isLivingSurvivor = !__instance.IsDead() &&
+                                            ResolveRoleForPlayer(__instance) == DeathrunRole.Survivor;
+
+                    if (!isSiegeBuildPhase || !isLivingSurvivor)
+                    {
+                        if (__instance == Player.m_localPlayer)
+                        {
+                            __instance.Message(
+                                MessageHud.MessageType.Center,
+                                "Course structures cannot be dismantled!",
+                                0,
+                                null,
+                                false);
+                        }
+
+                        __result = false;
+                        return false;
+                    }
+
+                    string prefabName = Utils.GetPrefabName(hovered.gameObject);
+                    DeathrunRpcBus.SendBarricadeActionReq(
+                        DeathrunRpcBus.BarricadeOpRefund,
+                        prefabName,
+                        zdo.m_uid,
+                        hovered.transform.position);
+                    return true;
+                }
+
+                return true;
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 6. WearNTear.RPC_Remove — DR-2 Server-side defense-in-depth removal firewall
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(WearNTear), nameof(WearNTear.RPC_Remove), new[] { typeof(long), typeof(bool) })]
+        private static class WearNTearRpcRemovePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(WearNTear __instance, long sender, bool blockDrop)
+            {
+                if (!IsMatchActive || __instance == null || __instance.m_nview == null || !__instance.m_nview.IsValid())
+                {
+                    return true;
+                }
+
+                ZDO zdo = __instance.m_nview.GetZDO();
+                if (zdo == null)
+                {
+                    return true;
+                }
+
+                bool isCoursePiece = zdo.GetBool(DeathrunZdoKeys.CoursePiece, false);
+                bool isBarricade = zdo.GetBool(DeathrunZdoKeys.BarricadePiece, false);
+                bool isCatapultDuel = zdo.GetBool(DeathrunZdoKeys.CatapultDuel, false);
+                bool isSiegeWard = zdo.GetBool(DeathrunZdoKeys.SiegeWard, false);
+
+                if ((isCoursePiece && !isBarricade) || isCatapultDuel || isSiegeWard)
+                {
+                    return false;
+                }
+
+                if (isBarricade &&
+                    (ActiveMode != DeathrunGameMode.DraugrSiege ||
+                     (ActivePhase != DeathrunPhase.Fortify && ActivePhase != DeathrunPhase.Siege)))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 7. Minimap.UpdateExplore — DR-6 Block survival map fog-of-war in sky arenas
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.UpdateExplore), new[] { typeof(float), typeof(Player) })]
+        private static class MinimapUpdateExplorePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix()
+            {
+                return !IsMatchActive;
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 8. Player.IsPVPEnabled — Auto-enable PvP during active Deathrun combat phases
         // -----------------------------------------------------------------
 
         [HarmonyPatch(typeof(Player), nameof(Player.IsPVPEnabled), new Type[0])]

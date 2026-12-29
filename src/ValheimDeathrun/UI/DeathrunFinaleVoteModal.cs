@@ -1,6 +1,7 @@
 using System;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
 
@@ -8,7 +9,8 @@ namespace ValheimDeathrun.UI
 {
     /// <summary>
     /// Valhalla End-Portal 1v1 Finale Selector modal for Loki's Gauntlet.
-    /// Presents all 4 authentic Valheim 1.0 duel arenas with live countdown and 1-click selection.
+    /// Presents all 4 core duel arenas plus the 5th Valheim 1.0 Asksvin Sky Joust arena
+    /// when <see cref="DeathrunBalanceData.EnableAsksvinSkyJoustFinale"/> is enabled.
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
     public static class DeathrunFinaleVoteModal
@@ -21,7 +23,7 @@ namespace ValheimDeathrun.UI
             public string Details;
         }
 
-        private static readonly FinaleOptionInfo[] Options =
+        private static readonly FinaleOptionInfo[] AllOptions =
         {
             new FinaleOptionInfo
             {
@@ -50,10 +52,18 @@ namespace ValheimDeathrun.UI
                 Title = "4. Viking Knife Pit",
                 Tagline = "Octagon Melee Pit • Silver Knives • 100 HP",
                 Details = "Pure close-quarters melee with matched Silver Knives, 100 HP, and boosted sprint & dodge mobility."
+            },
+            new FinaleOptionInfo
+            {
+                Mode = DeathrunFinaleMode.AsksvinSkyJoust,
+                Title = "5. Asksvin Sky Joust",
+                Tagline = "Saddled Asksvin Mounts • 2.8x Charge Knockback • Sky Causeway",
+                Details = "Ride armored Ashlands Asksvins across a floating sky causeway and unseat or charge your rival into the abyss!"
             }
         };
 
         private static bool _isBlockingInput;
+        private static Vector2 _cardsScroll;
         private static GUIStyle _windowStyle;
         private static GUIStyle _titleStyle;
         private static GUIStyle _timerStyle;
@@ -124,11 +134,14 @@ namespace ValheimDeathrun.UI
                 RemainingSec = DeathrunStateMachine.PhaseRemainingSec;
             }
 
-            HandleKeyboardShortcuts();
+            bool includeAsksvinJoust = DeathrunBalanceConfig.Current.EnableAsksvinSkyJoustFinale;
+            int optionCount = includeAsksvinJoust ? AllOptions.Length : AllOptions.Length - 1;
+
+            HandleKeyboardShortcuts(includeAsksvinJoust);
             EnsureStyles();
 
             float width = Mathf.Min(720f, Screen.width - 40f);
-            float height = Mathf.Min(540f, Screen.height - 40f);
+            float height = Mathf.Min(includeAsksvinJoust ? 640f : 540f, Screen.height - 32f);
             Rect panelRect = new Rect(
                 (Screen.width - width) * 0.5f,
                 (Screen.height - height) * 0.5f,
@@ -140,15 +153,17 @@ namespace ValheimDeathrun.UI
             GUILayout.BeginArea(new Rect(panelRect.x + 20f, panelRect.y + 16f, panelRect.width - 40f, panelRect.height - 32f));
 
             GUILayout.Label("VALHALLA END-PORTAL — SELECT 1v1 FINALE DUEL", _titleStyle);
+            string keyRange = includeAsksvinJoust ? "[1]-[5]" : "[1]-[4]";
             GUILayout.Label(
-                $"Choose Loki's fate within {RemainingSec:0.0}s (keys [1]-[4] or click) — auto-picks random on timeout",
+                $"Choose Loki's fate within {RemainingSec:0.0}s (keys {keyRange} or click) — auto-picks random on timeout",
                 _timerStyle);
 
             GUILayout.Space(10f);
 
-            for (int i = 0; i < Options.Length; i++)
+            _cardsScroll = GUILayout.BeginScrollView(_cardsScroll, GUILayout.ExpandHeight(true));
+            for (int i = 0; i < optionCount; i++)
             {
-                FinaleOptionInfo opt = Options[i];
+                FinaleOptionInfo opt = AllOptions[i];
                 GUILayout.BeginVertical(_cardBoxStyle);
                 GUILayout.BeginHorizontal();
 
@@ -169,15 +184,16 @@ namespace ValheimDeathrun.UI
                 GUILayout.EndVertical();
                 GUILayout.Space(8f);
             }
+            GUILayout.EndScrollView();
 
-            GUILayout.FlexibleSpace();
+            GUILayout.Space(6f);
 
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Randomize Now", GUILayout.Width(150f), GUILayout.Height(28f)))
             {
-                int pick = UnityEngine.Random.Range(0, Options.Length);
-                SelectOption(Options[pick].Mode);
+                int pick = UnityEngine.Random.Range(0, optionCount);
+                SelectOption(AllOptions[pick].Mode);
             }
             GUILayout.Space(12f);
             if (GUILayout.Button("Close [Esc]", GUILayout.Width(120f), GUILayout.Height(28f)))
@@ -190,7 +206,7 @@ namespace ValheimDeathrun.UI
             GUILayout.EndArea();
         }
 
-        private static void HandleKeyboardShortcuts()
+        private static void HandleKeyboardShortcuts(bool includeAsksvinJoust)
         {
             if (Event.current == null || Event.current.type != EventType.KeyDown)
             {
@@ -219,6 +235,14 @@ namespace ValheimDeathrun.UI
                     SelectOption(DeathrunFinaleMode.VikingKnifePit);
                     Event.current.Use();
                     break;
+                case KeyCode.Alpha5:
+                case KeyCode.Keypad5:
+                    if (includeAsksvinJoust)
+                    {
+                        SelectOption(DeathrunFinaleMode.AsksvinSkyJoust);
+                        Event.current.Use();
+                    }
+                    break;
                 case KeyCode.Escape:
                     Close();
                     Event.current.Use();
@@ -229,7 +253,7 @@ namespace ValheimDeathrun.UI
         private static void SelectOption(DeathrunFinaleMode mode)
         {
             SelectedMode = mode;
-            DeathrunRpcBus.SendFinaleSelectRequest(mode);
+            DeathrunStateMachine.RequestSelectFinaleMode(mode);
             Close();
         }
 

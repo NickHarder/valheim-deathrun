@@ -11,9 +11,106 @@ using ValheimDeathrun.Core;
 namespace ValheimDeathrun.Arena
 {
     /// <summary>
-    /// Server-authoritative embedded course loader, sky-arena spawner, Derby grid spawner,
-    /// Finale duel arena spawner, environment controller, and ownership-claiming ZDO sweeper
-    /// for ValheimDeathrun v1.0.0 in the SE sky quadrant (4096, 5600, -4096).
+    /// Lightweight client-side rope visual keeping a GrapplingPoint's LineRenderer endpoints
+    /// smoothly synced between the sky anchor and the actively swinging player.
+    /// </summary>
+    public sealed class GrappleRopeVisual : MonoBehaviour
+    {
+        private GrapplingPoint _point;
+        private LineRenderer _line;
+        private Material _ropeMaterial;
+        private Vector3 _smoothedEnd;
+        private bool _hasSmoothedEnd;
+
+        public void Initialize(GrapplingPoint point, LineRenderer line, Material ropeMaterial)
+        {
+            _point = point;
+            _line = line;
+            _ropeMaterial = ropeMaterial;
+            _hasSmoothedEnd = false;
+        }
+
+        private void LateUpdate()
+        {
+            if (GUIManager.IsHeadless() || _point == null || _line == null)
+            {
+                return;
+            }
+
+            Vector3 anchorPos = _point.m_attachPoint != null ? _point.m_attachPoint.position : transform.position;
+            float maxRange = (_point.m_maxLength > 0.5f ? _point.m_maxLength : 24f) + 3.0f;
+
+            Player attachedPlayer = FindActiveGrapplingPlayer(anchorPos, maxRange);
+            bool active = _line.enabled || attachedPlayer != null;
+
+            if (!active)
+            {
+                _hasSmoothedEnd = false;
+                return;
+            }
+
+            if (attachedPlayer != null)
+            {
+                Vector3 targetEnd = attachedPlayer.transform.position + (Vector3.up * 1.15f);
+                if (!_hasSmoothedEnd)
+                {
+                    _smoothedEnd = targetEnd;
+                    _hasSmoothedEnd = true;
+                }
+                else
+                {
+                    float blend = Mathf.Clamp01(Time.deltaTime * 28f);
+                    _smoothedEnd = Vector3.Lerp(_smoothedEnd, targetEnd, blend);
+                }
+
+                if (!_line.enabled)
+                {
+                    _line.enabled = true;
+                }
+
+                if (_line.positionCount != 2)
+                {
+                    _line.positionCount = 2;
+                }
+
+                _line.SetPosition(0, anchorPos);
+                _line.SetPosition(1, _smoothedEnd);
+            }
+            else if (_line.enabled && _line.positionCount >= 2)
+            {
+                _line.SetPosition(0, anchorPos);
+            }
+        }
+
+        private static Player FindActiveGrapplingPlayer(Vector3 anchorPos, float maxRange)
+        {
+            Player local = Player.m_localPlayer;
+            if (local != null && !local.IsDead() && local.IsAttached())
+            {
+                if ((local.transform.position - anchorPos).sqrMagnitude <= maxRange * maxRange)
+                {
+                    return local;
+                }
+            }
+
+            return null;
+        }
+
+        private void OnDestroy()
+        {
+            if (_ropeMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_ropeMaterial);
+                _ropeMaterial = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Server-authoritative embedded &amp; custom course loader, sky-arena spawner,
+    /// deterministic zero-ZDO 363-tile Derby grid spawner, Finale duel arena spawner,
+    /// environment controller, and ownership-claiming ZDO sweeper for ValheimDeathrun v1.1.0
+    /// in the SE sky quadrant (4096, 5600, -4096).
     /// </summary>
     public static class DeathrunCourseManager
     {
@@ -36,6 +133,15 @@ namespace ValheimDeathrun.Arena
             "DeepNorthGlacierRun"
         };
 
+        private sealed class RemoteCustomCourseEntry
+        {
+            public string BlueprintText = string.Empty;
+            public string SidecarJson = string.Empty;
+        }
+
+        public static string CustomCoursesDirectory =>
+            Path.Combine(BepInEx.Paths.ConfigPath, "ValheimDeathrun", "CustomCourses");
+
         public static Vector3 CourseOrigin => new Vector3(
             DeathrunConfig.CourseCenterX != null ? DeathrunConfig.CourseCenterX.Value : DeathrunConstants.CourseCenterX,
             DeathrunConfig.CourseAltitudeY != null ? DeathrunConfig.CourseAltitudeY.Value : DeathrunConstants.CourseAltitudeY,
@@ -55,9 +161,15 @@ namespace ValheimDeathrun.Arena
         private static readonly Dictionary<int, ZDOID> DerbyTileZdos = new Dictionary<int, ZDOID>(384);
         private static readonly Dictionary<int, GameObject> DerbyTileObjects = new Dictionary<int, GameObject>(384);
         private static readonly Dictionary<int, GameObject> DerbyPowerupObjects = new Dictionary<int, GameObject>(64);
+        private static readonly Dictionary<string, RemoteCustomCourseEntry> RemoteCustomCourses =
+            new Dictionary<string, RemoteCustomCourseEntry>(StringComparer.OrdinalIgnoreCase);
 
         private static int _nextCourseInstanceId = 1;
         private static bool _hasForcedEnvironment;
+        private static string _spawnedInteractablesCourseKey = string.Empty;
+        private static Vector3 _lastDerbyOrigin;
+        private static GameObject _stagingHolder;
+        private static GameObject _derbyGridRoot;
 
         public static IReadOnlyList<GrapplingPoint> ActiveGrapples => ActiveGrapplePoints;
 
@@ -70,6 +182,195 @@ namespace ValheimDeathrun.Arena
                 origin.z + localOffset.Z);
         }
 
+        // --------------------------------------------------------------------
+        // Custom & Remote Course Discovery
+        // --------------------------------------------------------------------
+
+        public static void RegisterRemoteCustomCourse(string name, string blueprintText, string sidecarJson)
+        {
+            if (string.IsNullOrWhiteSpace(name) ||
+                string.IsNullOrWhiteSpace(blueprintText) ||
+                string.IsNullOrWhiteSpace(sidecarJson))
+            {
+                return;
+            }
+
+            string key = SanitizeCourseFileKey(name);
+            var entry = new RemoteCustomCourseEntry
+            {
+                BlueprintText = blueprintText,
+                SidecarJson = sidecarJson
+            };
+
+            RemoteCustomCourses[key] = entry;
+            string trimmed = name.Trim();
+            if (!string.Equals(trimmed, key, StringComparison.OrdinalIgnoreCase))
+            {
+                RemoteCustomCourses[trimmed] = entry;
+            }
+        }
+
+        public static void ClearRemoteCustomCourses()
+        {
+            RemoteCustomCourses.Clear();
+        }
+
+        public static string[] ListAvailableCourses()
+        {
+            var result = new List<string>(BuiltInCourseNames.Length + RemoteCustomCourses.Count + 8);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < BuiltInCourseNames.Length; i++)
+            {
+                if (seen.Add(BuiltInCourseNames[i]))
+                {
+                    result.Add(BuiltInCourseNames[i]);
+                }
+            }
+
+            try
+            {
+                string customDir = CustomCoursesDirectory;
+                if (Directory.Exists(customDir))
+                {
+                    string[] bpFiles = Directory.GetFiles(customDir, "*.blueprint", SearchOption.TopDirectoryOnly);
+                    Array.Sort(bpFiles, StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < bpFiles.Length; i++)
+                    {
+                        string baseName = Path.GetFileNameWithoutExtension(bpFiles[i]);
+                        if (string.IsNullOrWhiteSpace(baseName))
+                        {
+                            continue;
+                        }
+
+                        string sidecarPath = Path.Combine(customDir, baseName + ".traps.json");
+                        if (File.Exists(sidecarPath) && seen.Add(baseName))
+                        {
+                            result.Add(baseName);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.Course] Error scanning custom courses directory: {ex.Message}");
+            }
+
+            if (RemoteCustomCourses.Count > 0)
+            {
+                var remoteNames = new List<string>(RemoteCustomCourses.Keys);
+                remoteNames.Sort(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < remoteNames.Count; i++)
+                {
+                    if (seen.Add(remoteNames[i]))
+                    {
+                        result.Add(remoteNames[i]);
+                    }
+                }
+            }
+
+            return result.ToArray();
+        }
+
+        public static bool TryGetRawCourseFiles(string courseName, out string blueprintText, out string sidecarJson)
+        {
+            blueprintText = string.Empty;
+            sidecarJson = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            string trimmed = courseName.Trim();
+            string sanitized = SanitizeCourseFileKey(trimmed);
+
+            // 1. Remote synced custom course cache (DR_CustomCourseSync)
+            if (RemoteCustomCourses.TryGetValue(trimmed, out RemoteCustomCourseEntry remoteDirect) &&
+                !string.IsNullOrWhiteSpace(remoteDirect.BlueprintText) &&
+                !string.IsNullOrWhiteSpace(remoteDirect.SidecarJson))
+            {
+                blueprintText = remoteDirect.BlueprintText;
+                sidecarJson = remoteDirect.SidecarJson;
+                return true;
+            }
+
+            if (!string.Equals(sanitized, trimmed, StringComparison.OrdinalIgnoreCase) &&
+                RemoteCustomCourses.TryGetValue(sanitized, out RemoteCustomCourseEntry remoteSanitized) &&
+                !string.IsNullOrWhiteSpace(remoteSanitized.BlueprintText) &&
+                !string.IsNullOrWhiteSpace(remoteSanitized.SidecarJson))
+            {
+                blueprintText = remoteSanitized.BlueprintText;
+                sidecarJson = remoteSanitized.SidecarJson;
+                return true;
+            }
+
+            // 2. External BepInEx/config/ValheimDeathrun/CustomCourses/*.blueprint + *.traps.json
+            try
+            {
+                string customDir = CustomCoursesDirectory;
+                if (Directory.Exists(customDir))
+                {
+                    string directBp = Path.Combine(customDir, trimmed + ".blueprint");
+                    string directJson = Path.Combine(customDir, trimmed + ".traps.json");
+                    if (File.Exists(directBp) && File.Exists(directJson))
+                    {
+                        blueprintText = File.ReadAllText(directBp, Encoding.UTF8);
+                        sidecarJson = File.ReadAllText(directJson, Encoding.UTF8);
+                        if (!string.IsNullOrWhiteSpace(blueprintText) && !string.IsNullOrWhiteSpace(sidecarJson))
+                        {
+                            return true;
+                        }
+                    }
+
+                    string[] bpFiles = Directory.GetFiles(customDir, "*.blueprint", SearchOption.TopDirectoryOnly);
+                    for (int i = 0; i < bpFiles.Length; i++)
+                    {
+                        string fileBase = Path.GetFileNameWithoutExtension(bpFiles[i]);
+                        if (string.Equals(fileBase, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(fileBase, sanitized, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string matchedJson = Path.Combine(customDir, fileBase + ".traps.json");
+                            if (File.Exists(matchedJson))
+                            {
+                                blueprintText = File.ReadAllText(bpFiles[i], Encoding.UTF8);
+                                sidecarJson = File.ReadAllText(matchedJson, Encoding.UTF8);
+                                if (!string.IsNullOrWhiteSpace(blueprintText) && !string.IsNullOrWhiteSpace(sidecarJson))
+                                {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.Course] Failed reading custom course '{trimmed}': {ex.Message}");
+            }
+
+            // 3. Embedded built-in course resources
+            string resolved = ResolveCourseName(trimmed);
+            string embeddedBp = ReadEmbeddedResourceText(resolved + ".blueprint");
+            string embeddedJson = ReadEmbeddedResourceText(resolved + ".traps.json");
+            if (!string.IsNullOrWhiteSpace(embeddedBp) && !string.IsNullOrWhiteSpace(embeddedJson))
+            {
+                blueprintText = embeddedBp;
+                sidecarJson = embeddedJson;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool LoadCourse(
+            string courseName,
+            out ParsedBlueprint blueprint,
+            out CourseSidecarData sidecar)
+        {
+            return LoadEmbeddedCourse(courseName, out blueprint, out sidecar);
+        }
+
         public static bool LoadEmbeddedCourse(
             string courseName,
             out ParsedBlueprint blueprint,
@@ -79,12 +380,9 @@ namespace ValheimDeathrun.Arena
             sidecar = null;
 
             string resolved = ResolveCourseName(courseName);
-            string bpText = ReadEmbeddedResourceText(resolved + ".blueprint");
-            string jsonText = ReadEmbeddedResourceText(resolved + ".traps.json");
-
-            if (string.IsNullOrWhiteSpace(bpText) || string.IsNullOrWhiteSpace(jsonText))
+            if (!TryGetRawCourseFiles(resolved, out string bpText, out string jsonText))
             {
-                Jotunn.Logger.LogWarning($"[ValheimDeathrun.Course] Embedded course resources not found for '{resolved}'.");
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.Course] Course resources not found for '{resolved}'.");
                 return false;
             }
 
@@ -100,6 +398,10 @@ namespace ValheimDeathrun.Arena
 
             return true;
         }
+
+        // --------------------------------------------------------------------
+        // Server Course Spawning & Deterministic Client Interactables (DR-1)
+        // --------------------------------------------------------------------
 
         public static bool LoadAndSpawnCourseServer(string courseName, out CourseSidecarData loadedSidecar)
         {
@@ -146,14 +448,14 @@ namespace ValheimDeathrun.Arena
 
             if (sidecar.Mode == DeathrunGameMode.LokisGauntlet)
             {
-                SpawnValhallaFinalePortal(ToWorld(sidecar.PortalOffset));
+                SpawnValhallaFinalePortal(origin + new Vector3(sidecar.PortalOffset.X, sidecar.PortalOffset.Y, sidecar.PortalOffset.Z));
                 TrapController.InitializeTrapsServer(sidecar, origin);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
             {
-                SpawnValkyrieExtractionPortal(ToWorld(sidecar.ExtractionOffset));
-                SpawnArsenalResupplyCrate(ToWorld(new Vec3Data(0f, 1.0f, 2.0f)));
+                SpawnValkyrieExtractionPortal(origin + new Vector3(sidecar.ExtractionOffset.X, sidecar.ExtractionOffset.Y, sidecar.ExtractionOffset.Z));
+                SpawnArsenalResupplyCrate(origin + new Vector3(0f, 1.0f, 2.0f));
                 SetArenaEnvironment("Clear");
             }
             else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby)
@@ -161,15 +463,103 @@ namespace ValheimDeathrun.Arena
                 SetArenaEnvironment("Ashlands_ashrain");
             }
 
+            _spawnedInteractablesCourseKey = BuildCourseKey(sidecar.CourseName, ActiveCourseInstanceId);
+            SkyArenaPathfindingPatches.PokeArenaNavMesh(origin);
+
             Jotunn.Logger.LogInfo(
                 $"[ValheimDeathrun.Course] Spawned course '{sidecar.CourseName}' (Mode={sidecar.Mode}, Instance={ActiveCourseInstanceId}, Pieces={spawnedCount}).");
             return true;
         }
 
+        public static void SpawnClientCourseInteractables(CourseSidecarData sidecar, Vector3 origin)
+        {
+            string fallbackKey = sidecar != null ? (sidecar.CourseName ?? string.Empty) : string.Empty;
+            SpawnClientCourseInteractables(sidecar, origin, fallbackKey);
+        }
+
+        public static void SpawnClientCourseInteractables(CourseSidecarData sidecar, Vector3 origin, string courseKey)
+        {
+            if (sidecar == null)
+            {
+                return;
+            }
+
+            string normalizedKey = string.IsNullOrWhiteSpace(courseKey)
+                ? (sidecar.CourseName ?? string.Empty).Trim()
+                : courseKey.Trim();
+
+            // Idempotent per courseKey and never duplicates on listen-host if already spawned by server.
+            if (!string.IsNullOrEmpty(_spawnedInteractablesCourseKey) &&
+                string.Equals(_spawnedInteractablesCourseKey, normalizedKey, StringComparison.OrdinalIgnoreCase) &&
+                ActiveLocalObjects.Count > 0)
+            {
+                return;
+            }
+
+            bool isListenHost = ZNet.instance != null && ZNet.instance.IsServer();
+            if (isListenHost &&
+                ActiveCourse != null &&
+                string.Equals(ActiveCourse.CourseName, sidecar.CourseName, StringComparison.OrdinalIgnoreCase) &&
+                ActiveLocalObjects.Count > 0)
+            {
+                _spawnedInteractablesCourseKey = normalizedKey;
+                return;
+            }
+
+            ClearLocalSceneObjects();
+            ActiveCourse = sidecar;
+            _spawnedInteractablesCourseKey = normalizedKey;
+
+            SpawnGrappleAnchors(sidecar, origin);
+            SpawnCheckpointMarkers(sidecar, origin);
+
+            if (sidecar.Mode == DeathrunGameMode.LokisGauntlet)
+            {
+                SpawnValhallaFinalePortal(origin + new Vector3(sidecar.PortalOffset.X, sidecar.PortalOffset.Y, sidecar.PortalOffset.Z));
+                TrapController.InitializeClientStationsFromSidecar(sidecar, origin);
+                ApplyCourseBiomeEnvironment(sidecar.CourseName);
+            }
+            else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
+            {
+                SpawnValkyrieExtractionPortal(origin + new Vector3(sidecar.ExtractionOffset.X, sidecar.ExtractionOffset.Y, sidecar.ExtractionOffset.Z));
+                SpawnArsenalResupplyCrate(origin + new Vector3(0f, 1.0f, 2.0f));
+                SetArenaEnvironment("Clear");
+            }
+            else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby)
+            {
+                SetArenaEnvironment("Ashlands_ashrain");
+            }
+        }
+
+        public static void ClearClientCourseInteractables()
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer())
+            {
+                TrapController.ClearTraps();
+            }
+
+            ClearLocalSceneObjects();
+            ClearDerbyTracking();
+        }
+
+        // --------------------------------------------------------------------
+        // Finale Duel Arenas & CatapultBasketDuel (DR-5)
+        // --------------------------------------------------------------------
+
         public static void SpawnFinaleArenaServer(
             DeathrunFinaleMode mode,
             out Vector3 runnerPos,
             out Vector3 lokiPos)
+        {
+            SpawnFinaleArenaServer(mode, out runnerPos, out lokiPos, 0L, 0L);
+        }
+
+        public static void SpawnFinaleArenaServer(
+            DeathrunFinaleMode mode,
+            out Vector3 runnerPos,
+            out Vector3 lokiPos,
+            long runnerPeerUid,
+            long lokiPeerUid)
         {
             Vector3 origin = CourseOrigin;
             Vector3 finaleCenter = origin + new Vector3(0f, 22f, 0f);
@@ -209,28 +599,28 @@ namespace ValheimDeathrun.Arena
 
                 case DeathrunFinaleMode.CatapultBasketDuel:
                 {
-                    // Twin elevated catapult platforms + opposing Valheim 1.0 Catapult rigs tagged dr_catapult_duel
-                    SpawnFinalePad(finaleCenter + new Vector3(0f, 0f, -14f), 2, "grausten_floor_2x2", instanceId);
-                    SpawnFinalePad(finaleCenter + new Vector3(0f, 0f, 14f), 2, "grausten_floor_2x2", instanceId);
+                    // Twin widened 10m x 10m (5x5 2m tiles) elevated platforms tagged dr_catapult_duel = true
+                    SpawnFinalePad(finaleCenter + new Vector3(0f, 0f, -14f), 4, "grausten_floor_2x2", instanceId, tagCatapultDuel: true);
+                    SpawnFinalePad(finaleCenter + new Vector3(0f, 0f, 14f), 4, "grausten_floor_2x2", instanceId, tagCatapultDuel: true);
 
                     SpawnDuelCatapult(
-                        finaleCenter + new Vector3(0f, 0.8f, -13f),
+                        finaleCenter + new Vector3(0f, 0.8f, -12.5f),
                         Quaternion.identity,
-                        instanceId);
+                        runnerPeerUid);
                     SpawnDuelCatapult(
-                        finaleCenter + new Vector3(0f, 0.8f, 13f),
+                        finaleCenter + new Vector3(0f, 0.8f, 12.5f),
                         Quaternion.Euler(0f, 180f, 0f),
-                        instanceId);
+                        lokiPeerUid);
 
-                    runnerPos = finaleCenter + new Vector3(0f, 1.6f, -16f);
-                    lokiPos = finaleCenter + new Vector3(0f, 1.6f, 16f);
+                    runnerPos = finaleCenter + new Vector3(0f, 1.6f, -16.5f);
+                    lokiPos = finaleCenter + new Vector3(0f, 1.6f, 16.5f);
                     break;
                 }
 
                 case DeathrunFinaleMode.InstagibArbalest:
                 {
                     // Arena floor with staggered low-cover stone pillars
-                    SpawnFinalePad(finaleCenter, 6, "stone_floor", instanceId);
+                    SpawnFinalePad(finaleCenter, 6, "stone_floor", instanceId, tagCatapultDuel: false);
 
                     Vector3[] pillarOffsets =
                     {
@@ -264,7 +654,7 @@ namespace ValheimDeathrun.Arena
                 default:
                 {
                     // Compact octagon timber & marble melee pit
-                    SpawnFinalePad(finaleCenter, 4, "wood_floor", instanceId);
+                    SpawnFinalePad(finaleCenter, 4, "wood_floor", instanceId, tagCatapultDuel: false);
 
                     for (int i = 0; i < 8; i++)
                     {
@@ -289,84 +679,187 @@ namespace ValheimDeathrun.Arena
                     break;
                 }
             }
+
+            SkyArenaPathfindingPatches.PokeArenaNavMesh(finaleCenter);
         }
+
+        public static void SpawnDuelCatapult(Vector3 pos, Quaternion rot, long duelistPeerUid = 0L)
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer() || ZNetScene.instance == null)
+            {
+                return;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab("Catapult");
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject obj = UnityEngine.Object.Instantiate(prefab, pos, rot);
+            if (obj == null)
+            {
+                return;
+            }
+
+            int instanceId = ActiveCourseInstanceId > 0 ? ActiveCourseInstanceId : _nextCourseInstanceId;
+
+            Catapult catapult = obj.GetComponent<Catapult>();
+            if (catapult != null)
+            {
+                catapult.m_launchForce = Mathf.Max(catapult.m_launchForce, 28f);
+                catapult.m_defaultIncludeAndListExclude = true;
+            }
+
+            ZNetView nview = obj.GetComponent<ZNetView>();
+            if (nview != null)
+            {
+                ZDO zdo = nview.GetZDO();
+                if (zdo != null && zdo.IsValid())
+                {
+                    zdo.Persistent = false;
+                    // Anchor catapult legs down (ZDOVars.s_state = 1) so duelists can load & fire smoothly.
+                    zdo.Set(ZDOVars.s_state, 1);
+                    zdo.Set(DeathrunZdoKeys.CoursePiece, true);
+                    zdo.Set(DeathrunZdoKeys.CourseInstanceId, instanceId);
+                    zdo.Set(DeathrunZdoKeys.CatapultDuel, true);
+                    if (duelistPeerUid != 0L)
+                    {
+                        zdo.SetOwner(duelistPeerUid);
+                    }
+
+                    ActiveCourseZdoIds.Add(zdo.m_uid);
+                }
+            }
+        }
+
+        // --------------------------------------------------------------------
+        // DR-4 Zero-ZDO Deterministic 363-Tile Derby Grid (1.5x Flush Scale)
+        // --------------------------------------------------------------------
 
         public static void SpawnDerbyGridServer(DerbyGridSimulation sim)
         {
-            if (sim == null || ZNet.instance == null || !ZNet.instance.IsServer())
+            SpawnDerbyGridLocalDeterministic(sim, CourseOrigin);
+        }
+
+        public static void SpawnDerbyGridLocalDeterministic(DerbyGridSimulation sim, Vector3 origin)
+        {
+            if (sim == null || ZNetScene.instance == null)
             {
                 return;
             }
 
             ClearDerbyTracking();
-            int instanceId = ActiveCourseInstanceId > 0 ? ActiveCourseInstanceId : _nextCourseInstanceId++;
+            _lastDerbyOrigin = origin;
 
-            IReadOnlyList<DerbyGridCell> cells = sim.AllCells;
-            for (int i = 0; i < cells.Count; i++)
-            {
-                DerbyGridCell cell = cells[i];
-                if (cell == null || cell.IsDestroyed)
-                {
-                    continue;
-                }
+            _derbyGridRoot = new GameObject("Deathrun_DerbyGridRoot");
+            _derbyGridRoot.transform.position = origin;
 
-                string prefabName = cell.IsAshstone ? "grausten_floor_2x2" : "stone_floor";
-                Vector3 pos = new Vector3(cell.WorldX, cell.WorldY, cell.WorldZ);
-                GameObject tileObj = SpawnCoursePieceServer(prefabName, pos, Quaternion.identity, instanceId, out ZDOID zdoId);
-                if (tileObj == null)
-                {
-                    continue;
-                }
+            GameObject ashstonePrefab = ZNetScene.instance.GetPrefab("grausten_floor_2x2")
+                                        ?? ZNetScene.instance.GetPrefab("stone_floor")
+                                        ?? ZNetScene.instance.GetPrefab("wood_floor");
+            GameObject icePrefab = ZNetScene.instance.GetPrefab("stone_floor")
+                                   ?? ZNetScene.instance.GetPrefab("wood_floor");
 
-                tileObj.transform.localScale = new Vector3(1.45f, 1.0f, 1.45f);
-
-                WearNTear wnt = tileObj.GetComponent<WearNTear>();
-                if (wnt != null)
-                {
-                    wnt.m_noSupportWear = true;
-                    wnt.m_noRoofWear = true;
-                    wnt.m_materialType = cell.IsAshstone
-                        ? WearNTear.MaterialType.Ashstone
-                        : WearNTear.MaterialType.Ice;
-                    wnt.m_health = cell.IsAshstone ? 120f : 60f;
-                }
-
-                ZNetView nview = tileObj.GetComponent<ZNetView>();
-                ZDO zdo = nview != null ? nview.GetZDO() : null;
-                if (zdo != null && zdo.IsValid())
-                {
-                    zdo.Set(DeathrunZdoKeys.CoursePiece, true);
-                    zdo.Set(DeathrunZdoKeys.CourseInstanceId, instanceId);
-                    zdo.Set(DeathrunZdoKeys.DerbyTile, PackDerbyTileKey(cell.Tier, cell.Row, cell.Col));
-                    zdo.Set(DeathrunZdoKeys.DerbyTileHp, cell.Hp);
-                }
-
-                int key = PackDerbyTileKey(cell.Tier, cell.Row, cell.Col);
-                if (!zdoId.IsNone())
-                {
-                    ActiveCourseZdoIds.Add(zdoId);
-                    DerbyTileZdos[key] = zdoId;
-                }
-
-                DerbyTileObjects[key] = tileObj;
-            }
-        }
-
-        public static void DestroyDerbyTileVisualServer(int tier, int row, int col)
-        {
-            if (ZNet.instance == null || !ZNet.instance.IsServer())
+            if (ashstonePrefab == null && icePrefab == null)
             {
                 return;
             }
 
-            int key = PackDerbyTileKey(tier, row, col);
+            Transform staging = EnsureStagingHolder();
+            float halfRow = (sim.Rows - 1) * 0.5f;
+            float halfCol = (sim.Cols - 1) * 0.5f;
 
-            if (DerbyTileZdos.TryGetValue(key, out ZDOID zdoId))
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
             {
-                DerbyTileZdos.Remove(key);
-                DestroyZdoByIdServer(zdoId);
+                IReadOnlyList<DerbyGridCell> cells = sim.AllCells;
+                for (int i = 0; i < cells.Count; i++)
+                {
+                    DerbyGridCell cell = cells[i];
+                    if (cell == null || cell.IsDestroyed)
+                    {
+                        continue;
+                    }
+
+                    GameObject chosenPrefab = cell.IsAshstone
+                        ? (ashstonePrefab ?? icePrefab)
+                        : (icePrefab ?? ashstonePrefab);
+                    if (chosenPrefab == null)
+                    {
+                        continue;
+                    }
+
+                    Vector3 worldPos = new Vector3(
+                        origin.x + ((cell.Col - halfCol) * DerbyGridSimulation.DefaultTileSpacing),
+                        origin.y + ((sim.Tiers - 1 - cell.Tier) * DerbyGridSimulation.DefaultTierSpacingY),
+                        origin.z + ((cell.Row - halfRow) * DerbyGridSimulation.DefaultTileSpacing));
+
+                    GameObject tileObj = InstantiateZeroZdoTileCore(chosenPrefab, worldPos, staging, _derbyGridRoot.transform);
+                    if (tileObj != null)
+                    {
+                        int key = PackDerbyTileKey(cell.Tier, cell.Row, cell.Col);
+                        DerbyTileObjects[key] = tileObj;
+                    }
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
             }
 
+            SkyArenaPathfindingPatches.PokeArenaNavMesh(origin);
+        }
+
+        public static void ApplyDerbyIntactBitmaskClient(byte[] mask)
+        {
+            if (mask == null || mask.Length < 46)
+            {
+                return;
+            }
+
+            const int tiers = DerbyGridSimulation.DefaultTiers;
+            const int rows = DerbyGridSimulation.DefaultRows;
+            const int cols = DerbyGridSimulation.DefaultCols;
+
+            for (int t = 0; t < tiers; t++)
+            {
+                for (int r = 0; r < rows; r++)
+                {
+                    for (int c = 0; c < cols; c++)
+                    {
+                        int idx = ((t * rows) + r) * cols + c;
+                        int byteIdx = idx >> 3;
+                        int bitMask = 1 << (idx & 7);
+                        bool intact = (mask[byteIdx] & bitMask) != 0;
+
+                        int key = PackDerbyTileKey(t, r, c);
+                        if (!intact)
+                        {
+                            if (DerbyTileObjects.TryGetValue(key, out GameObject obj))
+                            {
+                                DerbyTileObjects.Remove(key);
+                                if (obj != null)
+                                {
+                                    UnityEngine.Object.Destroy(obj);
+                                }
+                            }
+                        }
+                        else if ((!DerbyTileObjects.TryGetValue(key, out GameObject existing) || existing == null) &&
+                                 _derbyGridRoot != null &&
+                                 ZNetScene.instance != null)
+                        {
+                            SpawnSingleDerbyTileLocal(t, r, c, _lastDerbyOrigin);
+                        }
+                    }
+                }
+            }
+        }
+
+        public static void DestroyDerbyTileVisualLocal(int tier, int row, int col)
+        {
+            int key = PackDerbyTileKey(tier, row, col);
             if (DerbyTileObjects.TryGetValue(key, out GameObject obj))
             {
                 DerbyTileObjects.Remove(key);
@@ -375,6 +868,19 @@ namespace ValheimDeathrun.Arena
                     UnityEngine.Object.Destroy(obj);
                 }
             }
+        }
+
+        public static void DestroyDerbyTileVisualServer(int tier, int row, int col)
+        {
+            int key = PackDerbyTileKey(tier, row, col);
+
+            if (ZNet.instance != null && ZNet.instance.IsServer() && DerbyTileZdos.TryGetValue(key, out ZDOID zdoId))
+            {
+                DerbyTileZdos.Remove(key);
+                DestroyZdoByIdServer(zdoId);
+            }
+
+            DestroyDerbyTileVisualLocal(tier, row, col);
         }
 
         public static void SpawnDerbyPowerupPickupServer(DerbyGridCell cell)
@@ -418,6 +924,10 @@ namespace ValheimDeathrun.Arena
                 }
             }
         }
+
+        // --------------------------------------------------------------------
+        // Cleanup & Orphan Sweeper
+        // --------------------------------------------------------------------
 
         public static int CleanupAllCourseZdosServer()
         {
@@ -588,11 +1098,7 @@ namespace ValheimDeathrun.Arena
 
         public static void ResetArenaEnvironment()
         {
-            if (EnvMan.instance != null && _hasForcedEnvironment)
-            {
-                EnvMan.instance.SetForceEnvironment(string.Empty);
-            }
-            else if (EnvMan.instance != null)
+            if (EnvMan.instance != null)
             {
                 EnvMan.instance.SetForceEnvironment(string.Empty);
             }
@@ -621,18 +1127,153 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
+            Transform staging = EnsureStagingHolder();
             GameObject clone = null;
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
             ZNetView.m_forceDisableInit = true;
             try
             {
-                clone = UnityEngine.Object.Instantiate(prefab, pos, rot);
+                clone = UnityEngine.Object.Instantiate(prefab, pos, rot, staging);
+                if (clone != null)
+                {
+                    StripNetworkAndStructureComponents(clone);
+                    clone.transform.SetParent(null, true);
+                    clone.SetActive(true);
+                }
             }
             finally
             {
-                ZNetView.m_forceDisableInit = false;
+                ZNetView.m_forceDisableInit = prevForceDisable;
             }
 
             return clone;
+        }
+
+        // --------------------------------------------------------------------
+        // Private Helpers
+        // --------------------------------------------------------------------
+
+        private static Transform EnsureStagingHolder()
+        {
+            if (_stagingHolder == null)
+            {
+                _stagingHolder = new GameObject("ValheimDeathrun_InactiveStagingHolder");
+                _stagingHolder.hideFlags = HideFlags.HideAndDontSave;
+                _stagingHolder.SetActive(false);
+                UnityEngine.Object.DontDestroyOnLoad(_stagingHolder);
+            }
+            else if (_stagingHolder.activeSelf)
+            {
+                _stagingHolder.SetActive(false);
+            }
+
+            return _stagingHolder.transform;
+        }
+
+        private static void StripNetworkAndStructureComponents(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            // Reverse dependency order: WearNTear -> Piece -> ZSyncTransform -> ZNetView
+            WearNTear[] wnts = root.GetComponentsInChildren<WearNTear>(true);
+            for (int i = 0; i < wnts.Length; i++)
+            {
+                if (wnts[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(wnts[i]);
+                }
+            }
+
+            Piece[] pieces = root.GetComponentsInChildren<Piece>(true);
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                if (pieces[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(pieces[i]);
+                }
+            }
+
+            ZSyncTransform[] syncs = root.GetComponentsInChildren<ZSyncTransform>(true);
+            for (int i = 0; i < syncs.Length; i++)
+            {
+                if (syncs[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(syncs[i]);
+                }
+            }
+
+            ZNetView[] nviews = root.GetComponentsInChildren<ZNetView>(true);
+            for (int i = 0; i < nviews.Length; i++)
+            {
+                if (nviews[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(nviews[i]);
+                }
+            }
+        }
+
+        private static GameObject InstantiateZeroZdoTileCore(
+            GameObject prefab,
+            Vector3 worldPos,
+            Transform stagingParent,
+            Transform gridParent)
+        {
+            GameObject tileObj = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity, stagingParent);
+            if (tileObj == null)
+            {
+                return null;
+            }
+
+            StripNetworkAndStructureComponents(tileObj);
+            tileObj.transform.SetParent(gridParent, true);
+            // Exact flush 3.0m x 3.0m coverage for 2.0m base floor tiles — zero snag seams!
+            tileObj.transform.localScale = new Vector3(1.5f, 1.0f, 1.5f);
+            tileObj.SetActive(true);
+            return tileObj;
+        }
+
+        private static void SpawnSingleDerbyTileLocal(int tier, int row, int col, Vector3 origin)
+        {
+            if (ZNetScene.instance == null || _derbyGridRoot == null)
+            {
+                return;
+            }
+
+            bool isAshstone = ((row + col + tier) % 2) == 1;
+            string prefabName = isAshstone ? "grausten_floor_2x2" : "stone_floor";
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabName)
+                                ?? ZNetScene.instance.GetPrefab("stone_floor")
+                                ?? ZNetScene.instance.GetPrefab("wood_floor");
+            if (prefab == null)
+            {
+                return;
+            }
+
+            float halfRow = (DerbyGridSimulation.DefaultRows - 1) * 0.5f;
+            float halfCol = (DerbyGridSimulation.DefaultCols - 1) * 0.5f;
+            Vector3 worldPos = new Vector3(
+                origin.x + ((col - halfCol) * DerbyGridSimulation.DefaultTileSpacing),
+                origin.y + ((DerbyGridSimulation.DefaultTiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY),
+                origin.z + ((row - halfRow) * DerbyGridSimulation.DefaultTileSpacing));
+
+            Transform staging = EnsureStagingHolder();
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                GameObject tileObj = InstantiateZeroZdoTileCore(prefab, worldPos, staging, _derbyGridRoot.transform);
+                if (tileObj != null)
+                {
+                    DerbyTileObjects[PackDerbyTileKey(tier, row, col)] = tileObj;
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
+            }
         }
 
         private static GameObject SpawnCoursePieceServer(
@@ -640,7 +1281,8 @@ namespace ValheimDeathrun.Arena
             Vector3 pos,
             Quaternion rot,
             int instanceId,
-            out ZDOID zdoId)
+            out ZDOID zdoId,
+            bool tagCatapultDuel = false)
         {
             zdoId = ZDOID.None;
             if (string.IsNullOrWhiteSpace(prefabName) || ZNetScene.instance == null)
@@ -680,6 +1322,11 @@ namespace ValheimDeathrun.Arena
                     zdo.Persistent = false;
                     zdo.Set(DeathrunZdoKeys.CoursePiece, true);
                     zdo.Set(DeathrunZdoKeys.CourseInstanceId, instanceId);
+                    if (tagCatapultDuel)
+                    {
+                        zdo.Set(DeathrunZdoKeys.CatapultDuel, true);
+                    }
+
                     zdoId = zdo.m_uid;
                 }
             }
@@ -687,7 +1334,12 @@ namespace ValheimDeathrun.Arena
             return obj;
         }
 
-        private static void SpawnFinalePad(Vector3 center, int halfExtentMeters, string prefabName, int instanceId)
+        private static void SpawnFinalePad(
+            Vector3 center,
+            int halfExtentMeters,
+            string prefabName,
+            int instanceId,
+            bool tagCatapultDuel)
         {
             for (int x = -halfExtentMeters; x <= halfExtentMeters; x += 2)
             {
@@ -698,51 +1350,12 @@ namespace ValheimDeathrun.Arena
                         center + new Vector3(x, 0f, z),
                         Quaternion.identity,
                         instanceId,
-                        out ZDOID zdoId);
+                        out ZDOID zdoId,
+                        tagCatapultDuel);
                     if (!zdoId.IsNone())
                     {
                         ActiveCourseZdoIds.Add(zdoId);
                     }
-                }
-            }
-        }
-
-        private static void SpawnDuelCatapult(Vector3 pos, Quaternion rot, int instanceId)
-        {
-            if (ZNetScene.instance == null)
-            {
-                return;
-            }
-
-            GameObject prefab = ZNetScene.instance.GetPrefab("Catapult");
-            if (prefab == null)
-            {
-                return;
-            }
-
-            GameObject obj = UnityEngine.Object.Instantiate(prefab, pos, rot);
-            if (obj == null)
-            {
-                return;
-            }
-
-            Catapult catapult = obj.GetComponent<Catapult>();
-            if (catapult != null)
-            {
-                catapult.m_launchForce = Mathf.Max(catapult.m_launchForce, 28f);
-            }
-
-            ZNetView nview = obj.GetComponent<ZNetView>();
-            if (nview != null)
-            {
-                ZDO zdo = nview.GetZDO();
-                if (zdo != null && zdo.IsValid())
-                {
-                    zdo.Persistent = false;
-                    zdo.Set(DeathrunZdoKeys.CoursePiece, true);
-                    zdo.Set(DeathrunZdoKeys.CourseInstanceId, instanceId);
-                    zdo.Set(DeathrunZdoKeys.CatapultDuel, true);
-                    ActiveCourseZdoIds.Add(zdo.m_uid);
                 }
             }
         }
@@ -782,6 +1395,33 @@ namespace ValheimDeathrun.Arena
                 gp.m_jumpOnDone = 8f;
                 gp.m_repellingAirControl = 0.7f;
                 gp.m_attachPoint = anchorObj.transform;
+
+                if (!GUIManager.IsHeadless())
+                {
+                    LineRenderer line = anchorObj.AddComponent<LineRenderer>();
+                    line.useWorldSpace = true;
+                    line.positionCount = 2;
+                    line.startWidth = 0.08f;
+                    line.endWidth = 0.08f;
+                    line.startColor = new Color(1.0f, 0.86f, 0.28f, 0.95f);
+                    line.endColor = new Color(0.95f, 0.68f, 0.14f, 0.95f);
+                    line.SetPosition(0, worldPos);
+                    line.SetPosition(1, worldPos);
+
+                    Shader ropeShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+                    Material ropeMat = ropeShader != null ? new Material(ropeShader) : null;
+                    if (ropeMat != null)
+                    {
+                        ropeMat.color = new Color(1.0f, 0.84f, 0.25f, 0.95f);
+                        line.material = ropeMat;
+                    }
+
+                    line.enabled = false;
+                    gp.m_lineRenderer = line;
+
+                    GrappleRopeVisual ropeVisual = anchorObj.AddComponent<GrappleRopeVisual>();
+                    ropeVisual.Initialize(gp, line, ropeMat);
+                }
 
                 ActiveGrapplePoints.Add(gp);
                 ActiveLocalObjects.Add(anchorObj);
@@ -908,6 +1548,7 @@ namespace ValheimDeathrun.Arena
         private static void ClearLocalSceneObjects()
         {
             ActiveGrapplePoints.Clear();
+            _spawnedInteractablesCourseKey = string.Empty;
             for (int i = 0; i < ActiveLocalObjects.Count; i++)
             {
                 if (ActiveLocalObjects[i] != null)
@@ -922,7 +1563,22 @@ namespace ValheimDeathrun.Arena
         private static void ClearDerbyTracking()
         {
             DerbyTileZdos.Clear();
+            foreach (KeyValuePair<int, GameObject> kv in DerbyTileObjects)
+            {
+                if (kv.Value != null)
+                {
+                    UnityEngine.Object.Destroy(kv.Value);
+                }
+            }
+
             DerbyTileObjects.Clear();
+
+            if (_derbyGridRoot != null)
+            {
+                UnityEngine.Object.Destroy(_derbyGridRoot);
+                _derbyGridRoot = null;
+            }
+
             foreach (KeyValuePair<int, GameObject> kv in DerbyPowerupObjects)
             {
                 if (kv.Value != null)
@@ -981,6 +1637,41 @@ namespace ValheimDeathrun.Arena
         private static int PackDerbyTileKey(int tier, int row, int col)
         {
             return (tier * 10000) + (row * 100) + col;
+        }
+
+        private static string BuildCourseKey(string courseName, int instanceId)
+        {
+            return (courseName ?? string.Empty).Trim() + "#" + instanceId;
+        }
+
+        internal static string SanitizeCourseFileKey(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return "CustomCourse";
+            }
+
+            string trimmed = raw.Trim();
+            var sb = new StringBuilder(Math.Min(trimmed.Length, 48));
+            for (int i = 0; i < trimmed.Length && sb.Length < 48; i++)
+            {
+                char c = trimmed[i];
+                if ((c >= 'a' && c <= 'z') ||
+                    (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') ||
+                    c == '_' ||
+                    c == '-')
+                {
+                    sb.Append(c);
+                }
+                else if (c == ' ')
+                {
+                    sb.Append('_');
+                }
+            }
+
+            string clean = sb.ToString().Trim('_', '-');
+            return string.IsNullOrEmpty(clean) ? "CustomCourse" : clean;
         }
 
         private static string ResolveCourseName(string requested)

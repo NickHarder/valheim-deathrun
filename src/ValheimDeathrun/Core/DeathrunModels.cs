@@ -345,6 +345,7 @@ namespace ValheimDeathrun.Core
         public const int DefaultTiers = 3;
         public const int DefaultRows = 11;
         public const int DefaultCols = 11;
+        public const int BitmaskByteLength = 46;
         public const float DefaultTileSpacing = 3.0f;
         public const float DefaultTierSpacingY = 12.0f;
 
@@ -711,6 +712,86 @@ namespace ValheimDeathrun.Core
             return alive;
         }
 
+        /// <summary>
+        /// Exports a compact bitmask of intact tiles across all tiers (1 = intact, 0 = destroyed).
+        /// Deterministic index: idx = (tier * Rows + row) * Cols + col.
+        /// For the default 3x11x11 grid (363 tiles), emits exactly BitmaskByteLength (46) bytes.
+        /// </summary>
+        public byte[] ExportIntactBitmask()
+        {
+            int totalCells = Tiers * Rows * Cols;
+            int byteLength = totalCells == (DefaultTiers * DefaultRows * DefaultCols)
+                ? BitmaskByteLength
+                : (totalCells + 7) / 8;
+
+            var mask = new byte[byteLength];
+            for (int t = 0; t < Tiers; t++)
+            {
+                for (int r = 0; r < Rows; r++)
+                {
+                    for (int c = 0; c < Cols; c++)
+                    {
+                        if (!_grid[t, r, c].IsDestroyed)
+                        {
+                            int idx = ((t * Rows) + r) * Cols + c;
+                            mask[idx >> 3] |= (byte)(1 << (idx & 7));
+                        }
+                    }
+                }
+            }
+
+            return mask;
+        }
+
+        /// <summary>
+        /// Reconciles local grid tile intact/destroyed states against a server-replicated bitmask.
+        /// Deterministic index: idx = (tier * Rows + row) * Cols + col (1 = intact, 0 = destroyed).
+        /// </summary>
+        public void ApplyIntactBitmask(byte[] mask)
+        {
+            if (mask == null || mask.Length == 0)
+            {
+                return;
+            }
+
+            for (int t = 0; t < Tiers; t++)
+            {
+                for (int r = 0; r < Rows; r++)
+                {
+                    for (int c = 0; c < Cols; c++)
+                    {
+                        int idx = ((t * Rows) + r) * Cols + c;
+                        int byteIdx = idx >> 3;
+                        if (byteIdx >= mask.Length)
+                        {
+                            return;
+                        }
+
+                        bool isIntact = (mask[byteIdx] & (1 << (idx & 7))) != 0;
+                        DerbyGridCell cell = _grid[t, r, c];
+                        if (isIntact)
+                        {
+                            if (cell.IsDestroyed)
+                            {
+                                cell.IsDestroyed = false;
+                                cell.Hp = cell.IsAshstone ? 2 : 1;
+                            }
+                            else if (cell.Hp <= 0)
+                            {
+                                cell.Hp = 1;
+                            }
+                        }
+                        else
+                        {
+                            cell.IsDestroyed = true;
+                            cell.Hp = 0;
+                            cell.Powerup = null;
+                        }
+                    }
+                }
+            }
+        }
+
         private static float Clamp01(float v)
         {
             if (float.IsNaN(v) || v < 0f)
@@ -1020,5 +1101,88 @@ namespace ValheimDeathrun.Core
                 return false;
             }
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // v1.1.0 Pure-C# Multiplayer Sync, Killcam, Awards & Telemetry DTOs
+    // ------------------------------------------------------------------------
+
+    /// <summary>
+    /// Compact bot avatar snapshot replicated over DR_BotSync for VisEquipment Viking clones.
+    /// Role: 1=Runner, 2=Loki, 4=EinherjarGuard, 6=DerbySkater.
+    /// ActionFlags: bit0=jumping, bit1=attacking, bit2=grappling, bit3=repairing,
+    /// bit4=emoteLaugh, bit5=emoteChallenge, bit6=bombThrow.
+    /// </summary>
+    public sealed class DeathrunBotSyncEntry
+    {
+        public int BotId { get; set; }
+        public byte Role { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+        public float PosX { get; set; }
+        public float PosY { get; set; }
+        public float PosZ { get; set; }
+        public float YawDeg { get; set; }
+        public float Speed { get; set; }
+        public byte ActionFlags { get; set; }
+        public int WeaponHash { get; set; }
+        public int ChestHash { get; set; }
+        public int LegHash { get; set; }
+        public int HelmetHash { get; set; }
+        public int CapeHash { get; set; }
+        public int ShieldHash { get; set; }
+        public int HairHash { get; set; }
+        public int BeardHash { get; set; }
+        public float Hp { get; set; }
+        public float MaxHp { get; set; }
+        public bool IsAlive { get; set; }
+    }
+
+    /// <summary>
+    /// Server-attributed elimination focus payload delivered over DR_KillcamEvent.
+    /// </summary>
+    public sealed class DeathrunKillcamData
+    {
+        public float FocusX { get; set; }
+        public float FocusY { get; set; }
+        public float FocusZ { get; set; }
+        public string KillerLabel { get; set; } = string.Empty;
+        public string CauseLabel { get; set; } = string.Empty;
+        public bool IsTrap { get; set; }
+        public float DurationSec { get; set; } = 2.5f;
+    }
+
+    /// <summary>
+    /// Single superlative award row shown during RoundEnd.
+    /// </summary>
+    public sealed class DeathrunMatchAwardEntry
+    {
+        public string AwardTitle { get; set; } = string.Empty;
+        public string WinnerName { get; set; } = string.Empty;
+        public string MetricText { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// RoundEnd superlative awards payload broadcast over DR_MatchAwardsSync.
+    /// </summary>
+    public sealed class DeathrunMatchAwardsData
+    {
+        public string WinnerSummary { get; set; } = string.Empty;
+        public List<DeathrunMatchAwardEntry> Awards { get; set; } = new List<DeathrunMatchAwardEntry>();
+    }
+
+    /// <summary>
+    /// Per-player server telemetry counters used to compute RoundEnd superlatives and PartyHub summaries.
+    /// </summary>
+    public sealed class DeathrunPlayerTelemetry
+    {
+        public string PeerId { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public int TrapsSurvived { get; set; }
+        public int TrapKills { get; set; }
+        public int BarricadesRepaired { get; set; }
+        public int DerbyKnockouts { get; set; }
+        public float BestFinishSec { get; set; }
+        public int RoundWins { get; set; }
+        public bool IsBot { get; set; }
     }
 }

@@ -65,7 +65,8 @@ namespace ValheimDeathrun.Core
         CrowbarShoveBridge = 0,
         CatapultBasketDuel = 1,
         InstagibArbalest = 2,
-        VikingKnifePit = 3
+        VikingKnifePit = 3,
+        AsksvinSkyJoust = 4
     }
 
     /// <summary>
@@ -96,7 +97,7 @@ namespace ValheimDeathrun.Core
     {
         public const string PluginGuid = "com.nharder.valheimdeathrun";
         public const string PluginName = "ValheimDeathrun";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.1.0";
 
         public const string CrossModMutexKey = "ValheimPartyMods.ActiveGamemode";
         public const string CrossModMutexToken = "Deathrun";
@@ -130,6 +131,8 @@ namespace ValheimDeathrun.Core
         public const string BasaltPad = "dr_basalt_pad";
         public const string CatapultDuel = "dr_catapult_duel";
         public const string CheckpointId = "dr_checkpoint_id";
+        public const string SiegeWard = "dr_siege_ward";
+        public const string RodeoMount = "dr_rodeo_mount";
 
         public static readonly string[] AllAllowedKeys =
         {
@@ -142,7 +145,9 @@ namespace ValheimDeathrun.Core
             DerbyTileHp,
             BasaltPad,
             CatapultDuel,
-            CheckpointId
+            CheckpointId,
+            SiegeWard,
+            RodeoMount
         };
     }
 
@@ -165,6 +170,13 @@ namespace ValheimDeathrun.Core
         public const string ScoreboardSync = "DR_ScoreboardSync";
         public const string BalanceSync = "DR_BalanceSync";
         public const string PersonalBestSync = "DR_PersonalBestSync";
+        public const string TeleportPeer = "DR_TeleportPeer";
+        public const string TrapImpulse = "DR_TrapImpulse";
+        public const string BotSync = "DR_BotSync";
+        public const string CustomCourseSync = "DR_CustomCourseSync";
+        public const string KillcamEvent = "DR_KillcamEvent";
+        public const string ForceDismount = "DR_ForceDismount";
+        public const string MatchAwardsSync = "DR_MatchAwardsSync";
 
         public static readonly string[] AllRpcNames =
         {
@@ -181,7 +193,14 @@ namespace ValheimDeathrun.Core
             HostCommandReq,
             ScoreboardSync,
             BalanceSync,
-            PersonalBestSync
+            PersonalBestSync,
+            TeleportPeer,
+            TrapImpulse,
+            BotSync,
+            CustomCourseSync,
+            KillcamEvent,
+            ForceDismount,
+            MatchAwardsSync
         };
     }
 

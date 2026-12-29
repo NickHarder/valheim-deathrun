@@ -25,6 +25,11 @@
   <ItemGroup>
     <Compile Include="../../src/ValheimDeathrun/Core/DeathrunEnums.cs" Link="Linked/DeathrunEnums.cs" />
     <Compile Include="../../src/ValheimDeathrun/Core/DeathrunModels.cs" Link="Linked/DeathrunModels.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/PartyHubBridge.cs" Link="Linked/PartyHubBridge.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/LokiTrapPredictor.cs" Link="Linked/LokiTrapPredictor.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/DerbyBotBrain.cs" Link="Linked/DerbyBotBrain.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/CourseSignTagParser.cs" Link="Linked/CourseSignTagParser.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/DeathrunGhostData.cs" Link="Linked/DeathrunGhostData.cs" />
     <Compile Include="../../src/ValheimDeathrun/Core/CourseValidationEngine.cs" Link="Linked/CourseValidationEngine.cs" />
     <Compile Include="../../src/ValheimDeathrun/Config/DeathrunBalanceConfig.cs" Link="Linked/DeathrunBalanceConfig.cs" />
     <Compile Include="../../src/ValheimDeathrun/Config/DeathrunProfileManager.cs" Link="Linked/DeathrunProfileManager.cs" />

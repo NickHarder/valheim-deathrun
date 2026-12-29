@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -6,6 +7,8 @@ using System.Text;
 using Jotunn.Managers;
 using UnityEngine;
 using ValheimDeathrun.Arena;
+using ValheimDeathrun.Audio;
+using ValheimDeathrun.Camera;
 using ValheimDeathrun.Combat;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
@@ -15,11 +18,11 @@ namespace ValheimDeathrun.Match
 {
     /// <summary>
     /// Server-authoritative match state machine and client runtime controller for all 3
-    /// ValheimDeathrun v1.0.0 game modes:
-    /// 1. Loki's Gauntlet (Deathrun + 6 traps + checkpoints + Free-Run + PB splits + 4 Finale Duels)
-    /// 2. Draugr Barricade Siege (60s Daylight Fortify -> 180s Midnight Storm 4-Wave + Playable Undead -> 25s Extraction)
-    /// 3. Ice-Skate &amp; Basalt Knockback Derby (90s 3-tier grid + MelonBombs + Powerups + Clutch Basalt + Sudden Death)
-    /// Never uses Queue&lt;T&gt; or ZNet.IsDedicated(); gates all UI/HUD behind !GUIManager.IsHeadless().
+    /// ValheimDeathrun v1.1.0 game modes:
+    /// 1. Loki's Gauntlet (Deathrun + 6 traps + checkpoints + Free-Run + PB ghost + 5 Finale Duels + Mistlands Demister)
+    /// 2. Draugr Barricade Siege (Fortify -> 4-Wave Midnight Storm + Dome Ward + Wave 4 Herald + Einherjar + Valkyrie Extraction)
+    /// 3. Ice-Skate &amp; Basalt Knockback Derby (zero-ZDO 363-tile grid + 46-byte bitmask + MelonBombs + Asksvin Rodeo + Sudden Death)
+    /// Never uses <c>Queue&lt;T&gt;</c> or <c>ZNet.IsDedicated()</c>; gates all UI/HUD/camera/audio behind <c>!GUIManager.IsHeadless()</c>.
     /// </summary>
     public static class DeathrunStateMachine
     {
@@ -28,6 +31,15 @@ namespace ValheimDeathrun.Match
         private const float SuddenDeathRingIntervalSec = 2.5f;
         private const float BalanceMutationDebounceSec = 0.25f;
         private const float DefaultDerbyBlastForce = 18.0f;
+        private const float MaxBasaltPadDistanceMeters = 6.0f;
+        private const float MaxDerbyBombDropDistanceMeters = 4.5f;
+        private const float DemisterLeaderRefreshSec = 0.5f;
+
+        private const byte TeleportReasonCourseStart = 0;
+        private const byte TeleportReasonCheckpoint = 1;
+        private const byte TeleportReasonFinaleDuel = 2;
+        private const byte TeleportReasonSiegeSpawn = 3;
+        private const byte TeleportReasonSpectator = 4;
 
         private sealed class PendingUndeadRespawn
         {
@@ -37,11 +49,21 @@ namespace ValheimDeathrun.Match
 
         private static readonly Dictionary<string, PlayerRecord> ServerPlayers =
             new Dictionary<string, PlayerRecord>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, DeathrunPlayerTelemetry> RoundTelemetry =
+            new Dictionary<string, DeathrunPlayerTelemetry>(StringComparer.OrdinalIgnoreCase);
         private static readonly List<string> AntiRepeatLokiHistory = new List<string>(16);
         private static readonly List<PendingUndeadRespawn> PendingUndeadRespawns = new List<PendingUndeadRespawn>(8);
         private static readonly PersonalBestStore PersonalBests = new PersonalBestStore();
         private static readonly SiegeNailBudgetTracker SiegeNails = new SiegeNailBudgetTracker();
         private static readonly System.Random MatchRng = new System.Random();
+
+        // Pre-allocated zero-GC scratch lists for radar, spectator targets, traps, and Demister leaders
+        private static readonly List<DeathrunRadarBlip> RadarBlipsScratch = new List<DeathrunRadarBlip>(64);
+        private static readonly List<TrapStationInfo> RadarTrapsScratch = new List<TrapStationInfo>(16);
+        private static readonly List<(Vector3 Pos, string Label)> SpectatorTargetsScratch = new List<(Vector3 Pos, string Label)>(24);
+        private static readonly List<string> ServerDemisterLeaders = new List<string>(4);
+        private static readonly List<string> ClientDemisterLeaders = new List<string>(4);
+        private static readonly List<(string PeerId, float Progress)> LeaderSortScratch = new List<(string PeerId, float Progress)>(16);
 
         private static bool _initialized;
         private static CourseSidecarData _activeCourse;
@@ -54,20 +76,29 @@ namespace ValheimDeathrun.Match
         private static float _stateSyncTimerSec;
         private static float _scoreboardSyncTimerSec;
         private static float _suddenDeathRingTimerSec;
+        private static float _demisterLeaderTimerSec;
         private static bool _hostBalanceDirty;
         private static float _hostBalanceDebounceSec;
+
+        // PartyHub leg orchestration state
+        private static bool _partyHubLegActive;
+        private static int _partyHubCurrentRound = 1;
+        private static int _partyHubTargetRounds = 1;
+        private static bool _publishedRoundSummaryForCurrentRound;
+        private static DeathrunRole _roundWinningRole = DeathrunRole.None;
+        private static string _roundWinnerSummary = string.Empty;
 
         // Client-side tracking
         private static DeathrunPhase _lastAppliedClientPhase = DeathrunPhase.Idle;
         private static DeathrunRole _lastAppliedClientRole = DeathrunRole.None;
         private static UndeadClass _lastAppliedClientUndead = UndeadClass.FastDraugr;
-        private static int _spectatorTargetIndex;
-        private static float _spectatorOrbitYaw;
-        private static float _spectatorOrbitPitch = 20f;
+        private static string _clientLoadedCourseKey = string.Empty;
+        private static bool _clientDerbyGridSpawned;
         private static float _localKillFloorCooldownSec;
+        private static int _localCheckpointReached;
 
         // --------------------------------------------------------------------
-        // Synced Client-Visible Public State
+        // Synced Client-Visible Public State & Pinned UI API (DR2-5b)
         // --------------------------------------------------------------------
 
         public static DeathrunGameMode CurrentMode { get; private set; } = DeathrunGameMode.LokisGauntlet;
@@ -90,11 +121,124 @@ namespace ValheimDeathrun.Match
         public static float LocalCoursePersonalBestSec { get; private set; }
         public static string SpectatingTargetName { get; private set; } = string.Empty;
 
+        public static DeathrunMatchAwardsData LatestMatchAwards { get; private set; }
+
         public static bool IsMatchActive =>
             CurrentPhase != DeathrunPhase.Idle && CurrentPhase != DeathrunPhase.Lobby;
 
         private static string PersonalBestsFilePath =>
             Path.Combine(DeathrunBalanceConfig.GetModConfigDirectory(), "PersonalBests.json");
+
+        // --------------------------------------------------------------------
+        // Pinned Public UI Entrypoints (DR2-5b)
+        // --------------------------------------------------------------------
+
+        public static string ExecuteCaptureFromUi(string courseName, string modeToken)
+        {
+            DeathrunCourseCaptureService.TryCaptureNearbyCourse(
+                courseName,
+                modeToken,
+                out _,
+                out _,
+                out string statusMessage);
+            return statusMessage;
+        }
+
+        public static void ApplyBalanceToggleFromHostMenu(Action<DeathrunBalanceData> mutator)
+        {
+            if (mutator == null)
+            {
+                return;
+            }
+
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            DeathrunBalanceData current = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+            mutator(current);
+            DeathrunBalanceConfig.SaveToDisk(current);
+            DeathrunRpcBus.BroadcastBalanceJson(DeathrunBalanceConfig.SerializeToJson(DeathrunBalanceConfig.Current));
+        }
+
+        public static void RequestSelectFinaleMode(DeathrunFinaleMode mode)
+        {
+            DeathrunRpcBus.SendFinaleSelectRequest(mode);
+        }
+
+        // --------------------------------------------------------------------
+        // Track 5 — ValheimPartyHub Leg Start / Stop Entrypoints
+        // --------------------------------------------------------------------
+
+        public static bool StartLegFromPartyHub(IDictionary<string, object> options)
+        {
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return false;
+            }
+
+            string subModeStr = ReadOptionString(options, "SubMode", "LokisGauntlet");
+            string arenaStr = ReadOptionString(options, "Arena", string.Empty);
+            if (string.Equals(arenaStr, "Random", StringComparison.OrdinalIgnoreCase))
+            {
+                arenaStr = string.Empty;
+            }
+
+            int rounds = Mathf.Clamp(ReadOptionInt(options, "Rounds", 2), 1, 10);
+            int bots = Mathf.Clamp(ReadOptionInt(options, "Bots", 0), 0, 11);
+            string twistPreset = ReadOptionString(options, "TwistPreset", string.Empty);
+
+            DeathrunGameMode mode = ParseGameMode(subModeStr, DeathrunGameMode.LokisGauntlet);
+
+            // Apply optional twist preset before round launch
+            DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+            bool applyFreeRun = false;
+            if (!string.IsNullOrWhiteSpace(twistPreset))
+            {
+                string normTwist = twistPreset.Trim().ToLowerInvariant();
+                if (normTwist.Contains("freerun"))
+                {
+                    applyFreeRun = true;
+                }
+                else if (normTwist.Contains("rodeo") || normTwist.Contains("asksvin"))
+                {
+                    bal.EnableAsksvinLavaRodeoMutator = true;
+                }
+                else if (normTwist.Contains("mist") || normTwist.Contains("demister") || normTwist.Contains("fog"))
+                {
+                    bal.EnableMistlandsDemisterGauntlet = true;
+                }
+            }
+
+            _partyHubLegActive = true;
+            _partyHubCurrentRound = 1;
+            _partyHubTargetRounds = rounds;
+
+            bool started = StartMatchServer(mode, arenaStr, bots, practiceSoloLoki: false, out _);
+            if (!started)
+            {
+                _partyHubLegActive = false;
+                return false;
+            }
+
+            if (applyFreeRun && mode == DeathrunGameMode.LokisGauntlet)
+            {
+                IsFreeRunActive = true;
+                TrapController.SetFreeRunActive(true);
+                BroadcastCurrentMatchState();
+            }
+
+            return true;
+        }
+
+        public static void StopLegFromPartyHub(string reason)
+        {
+            _partyHubLegActive = false;
+            _partyHubCurrentRound = 1;
+            _partyHubTargetRounds = 1;
+            StopMatchServer(string.IsNullOrWhiteSpace(reason) ? "Stopped by PartyHub" : reason);
+        }
 
         // --------------------------------------------------------------------
         // Lifecycle & Callback Wiring
@@ -116,6 +260,8 @@ namespace ValheimDeathrun.Match
 
             TrapController.OnLocalLeverActivated = HandleLocalLeverActivated;
             TrapController.OnTrapStateBroadcast = HandleTrapStateBroadcast;
+            TrapController.OnTrapImpulsePeerRequested += HandleTrapImpulsePeerRequestedServer;
+            TrapController.OnTrapKillAttributed += HandleTrapKillAttributedServer;
 
             DeathrunCombatFirewall.ResolvePlayerRole = ResolvePlayerRoleByPeerId;
             DeathrunCombatFirewall.ResolveUndeadClass = ResolveUndeadClassByPeerId;
@@ -130,24 +276,83 @@ namespace ValheimDeathrun.Match
             DeathrunBotController.OnRunnerBotReachedPortal = HandleRunnerBotReachedPortalServer;
             DeathrunBotController.OnBotEliminated = HandleBotEliminatedServer;
             DeathrunBotController.OnSiegeWaveAdvanced = HandleSiegeWaveAdvancedServer;
+            DeathrunBotController.GetActiveFinaleModeCallback = () => ActiveFinaleMode;
+            DeathrunBotController.OnBotPushPlayerPeer = HandleTrapImpulsePeerRequestedServer;
+            DeathrunBotController.OnSiegeBarricadeRepairedByBot = HandleBarricadeRepairedTelemetryServer;
+
+            // Wire v1.1.0 DeathrunRpcBus client events
+            DeathrunRpcBus.OnDerbyBitmaskSyncClient += HandleDerbyBitmaskSyncClient;
+            DeathrunRpcBus.OnDemisterLeadersSyncClient += HandleDemisterLeadersSyncClient;
+            DeathrunRpcBus.OnTeleportPeerClient += HandleTeleportPeerClient;
+            DeathrunRpcBus.OnTrapImpulseClient += HandleTrapImpulseClient;
+            DeathrunRpcBus.OnBotSyncClient += DeathrunBotController.OnBotSyncReceivedClient;
+            DeathrunRpcBus.OnCustomCourseClient += HandleCustomCourseSyncClient;
+            DeathrunRpcBus.OnKillcamEventClient += HandleKillcamEventClient;
+            DeathrunRpcBus.OnForceDismountClient += HandleForceDismountClient;
+            DeathrunRpcBus.OnMatchAwardsClient += HandleMatchAwardsClient;
+
+            string menuKeyLabel = DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value.ToString() : "F8";
+            PartyHubBridge.Register(
+                "Valheim Deathrun",
+                DeathrunConstants.PluginVersion,
+                menuKeyLabel,
+                new[] { "LokisGauntlet", "DraugrSiege", "KnockbackDerby" },
+                DeathrunCourseManager.ListAvailableCourses,
+                StartLegFromPartyHub,
+                StopLegFromPartyHub,
+                () => IsMatchActive);
 
             _initialized = true;
         }
 
         public static void OnShutdown()
         {
+            if (_initialized)
+            {
+                TrapController.OnTrapImpulsePeerRequested -= HandleTrapImpulsePeerRequestedServer;
+                TrapController.OnTrapKillAttributed -= HandleTrapKillAttributedServer;
+
+                DeathrunRpcBus.OnDerbyBitmaskSyncClient -= HandleDerbyBitmaskSyncClient;
+                DeathrunRpcBus.OnDemisterLeadersSyncClient -= HandleDemisterLeadersSyncClient;
+                DeathrunRpcBus.OnTeleportPeerClient -= HandleTeleportPeerClient;
+                DeathrunRpcBus.OnTrapImpulseClient -= HandleTrapImpulseClient;
+                DeathrunRpcBus.OnBotSyncClient -= DeathrunBotController.OnBotSyncReceivedClient;
+                DeathrunRpcBus.OnCustomCourseClient -= HandleCustomCourseSyncClient;
+                DeathrunRpcBus.OnKillcamEventClient -= HandleKillcamEventClient;
+                DeathrunRpcBus.OnForceDismountClient -= HandleForceDismountClient;
+                DeathrunRpcBus.OnMatchAwardsClient -= HandleMatchAwardsClient;
+
+                PartyHubBridge.Unregister();
+                _initialized = false;
+            }
+
+            if (ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                DeathrunMythicTwistsController.DespawnAsksvinMountsSafeServer(DeathrunRpcBus.BroadcastForceDismount);
+            }
+
+            DeathrunMythicTwistsController.ResetAll();
+            DeathrunMythicTwistsController.ClearClientVisuals();
             DeathrunBotController.ClearBotsServer();
             DeathrunMovementAndGadgets.ClearAllServerBasaltPads();
             DeathrunCombatFirewall.ResetFirewallState();
             TrapController.ClearTraps();
+            DeathrunCourseManager.ClearClientCourseInteractables();
             SiegeNails.Clear();
             ServerPlayers.Clear();
+            RoundTelemetry.Clear();
             PendingUndeadRespawns.Clear();
             CachedScoreboard.Clear();
+            ServerDemisterLeaders.Clear();
+            ClientDemisterLeaders.Clear();
 
             _activeCourse = null;
             _derbyGrid = null;
             _hostBalanceDirty = false;
+            _partyHubLegActive = false;
+            _clientLoadedCourseKey = string.Empty;
+            _clientDerbyGridSpawned = false;
+            LatestMatchAwards = null;
             CurrentPhase = DeathrunPhase.Idle;
             LocalRole = DeathrunRole.None;
             IsFreeRunActive = false;
@@ -160,6 +365,11 @@ namespace ValheimDeathrun.Match
 
             if (!GUIManager.IsHeadless())
             {
+                DeathrunGhostController.StopAndCleanup();
+                DeathrunKillcamController.CancelKillcam();
+                DeathrunSpectatorCameraPatches.ExitSpectator();
+                DeathrunAtmosphereController.Reset();
+                DeathrunTacticalRadar.Dispose();
                 DeathrunHostMenuModal.Close();
                 DeathrunFinaleVoteModal.Close();
             }
@@ -202,6 +412,14 @@ namespace ValheimDeathrun.Match
             }
 
             string resolvedCourse = ResolveCourseForMode(mode, courseName);
+
+            // Sync custom captured courses to all remote peers before loading (DR_CustomCourseSync)
+            TryBroadcastCustomCourseIfNeededServer(resolvedCourse);
+
+            // Safe dismount & reset any prior round mythic entities before spawning new course
+            DeathrunMythicTwistsController.DespawnAsksvinMountsSafeServer(DeathrunRpcBus.BroadcastForceDismount);
+            DeathrunMythicTwistsController.ResetAll();
+
             if (!DeathrunCourseManager.LoadAndSpawnCourseServer(resolvedCourse, out CourseSidecarData sidecar))
             {
                 DeathrunCrossModMutex.ReleaseIfOwned();
@@ -220,10 +438,18 @@ namespace ValheimDeathrun.Match
             ActiveWaveNumber = 1;
             _finaleWinnerPeerId = string.Empty;
             _finaleLokiPeerId = string.Empty;
+            _publishedRoundSummaryForCurrentRound = false;
+            _roundWinningRole = DeathrunRole.None;
+            _roundWinnerSummary = string.Empty;
+            LatestMatchAwards = null;
             PendingUndeadRespawns.Clear();
+            ServerDemisterLeaders.Clear();
             DeathrunMovementAndGadgets.ClearAllServerBasaltPads();
 
             BuildServerRoster(mode, bal, practiceSoloLoki);
+            ResetRoundTelemetryServer();
+
+            Vector3 origin = DeathrunCourseManager.CourseOrigin;
 
             if (mode == DeathrunGameMode.DraugrSiege)
             {
@@ -236,10 +462,14 @@ namespace ValheimDeathrun.Match
                     SiegeNails.InitializePlayer(rec.PeerId, bal.SiegeStartingNails);
                     rec.NailsRemaining = bal.SiegeStartingNails;
                 }
+
+                if (bal.EnableSiegeShieldGeneratorDome)
+                {
+                    DeathrunMythicTwistsController.SpawnSiegeDomeWardServer(origin + new Vector3(0f, 0.5f, 0f), 5f);
+                }
             }
             else if (mode == DeathrunGameMode.KnockbackDerby)
             {
-                Vector3 origin = DeathrunCourseManager.CourseOrigin;
                 _derbyGrid = new DerbyGridSimulation(
                     DerbyGridSimulation.DefaultTiers,
                     DerbyGridSimulation.DefaultRows,
@@ -249,8 +479,14 @@ namespace ValheimDeathrun.Match
                     origin.z,
                     bal.DerbyPowerupDropChance,
                     Environment.TickCount);
-                DeathrunCourseManager.SpawnDerbyGridServer(_derbyGrid);
+                DeathrunCourseManager.SpawnDerbyGridLocalDeterministic(_derbyGrid, origin);
                 _suddenDeathRingTimerSec = SuddenDeathRingIntervalSec;
+
+                if (bal.EnableAsksvinLavaRodeoMutator)
+                {
+                    var mountPositions = BuildDerbyMountSpawnPositions(origin, Math.Max(2, ServerPlayers.Count));
+                    DeathrunMythicTwistsController.SpawnAsksvinRodeoMountsServer(mountPositions, 800f);
+                }
             }
             else
             {
@@ -259,7 +495,7 @@ namespace ValheimDeathrun.Match
 
             bool aiLoki = mode == DeathrunGameMode.LokisGauntlet && !HasHumanLoki();
             int effectiveBots = ComputeEffectiveBotCount(mode, _configuredBotCount, practiceSoloLoki);
-            DeathrunBotController.SetCourseOrigin(DeathrunCourseManager.CourseOrigin);
+            DeathrunBotController.SetCourseOrigin(origin);
             DeathrunBotController.InitializeForRound(mode, sidecar, effectiveBots, aiLoki);
             MergeBotRecordsIntoRoster();
 
@@ -280,6 +516,9 @@ namespace ValheimDeathrun.Match
                 EnterPhaseServer(DeathrunPhase.Prep, bal.PrepDurationSec);
             }
 
+            // DR-1: Authoritatively teleport all human peers to their role spawn pads
+            TeleportAllHumanPeersToRoleSpawnsServer(TeleportReasonCourseStart);
+
             DeathrunRpcBus.BroadcastBalanceJson(DeathrunBalanceConfig.SerializeToJson(bal));
             BroadcastCurrentMatchState();
             BroadcastCurrentScoreboard();
@@ -296,6 +535,11 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
+            // Mandatory safe Asksvin dismount BEFORE destroying ZDOs
+            DeathrunMythicTwistsController.DespawnAsksvinMountsSafeServer(DeathrunRpcBus.BroadcastForceDismount);
+            DeathrunMythicTwistsController.ResetAll();
+            DeathrunMythicTwistsController.ClearClientVisuals();
+
             DeathrunBotController.ClearBotsServer();
             DeathrunMovementAndGadgets.ClearAllServerBasaltPads();
             DeathrunCourseManager.CleanupAllCourseZdosServer();
@@ -310,16 +554,34 @@ namespace ValheimDeathrun.Match
             ActiveWaveNumber = 1;
             _activeCourse = null;
             _derbyGrid = null;
+            _clientLoadedCourseKey = string.Empty;
+            _clientDerbyGridSpawned = false;
+            _partyHubLegActive = false;
             PendingUndeadRespawns.Clear();
+            ServerDemisterLeaders.Clear();
+            ClientDemisterLeaders.Clear();
             SiegeNails.Clear();
 
-            if (!GUIManager.IsHeadless() && Player.m_localPlayer != null)
+            if (!GUIManager.IsHeadless())
             {
-                DeathrunMovementAndGadgets.RestorePhysicsDefaults(Player.m_localPlayer);
-                if (CharacterSnapshotService.HasActiveSnapshot)
+                DeathrunGhostController.StopAndCleanup();
+                DeathrunKillcamController.CancelKillcam();
+                DeathrunSpectatorCameraPatches.ExitSpectator();
+                DeathrunAtmosphereController.Reset();
+                DeathrunTacticalRadar.RestoreOriginalMap();
+                DeathrunMythicTwistsController.ApplyMistlandsDemisterClient(false, false, false);
+
+                if (Player.m_localPlayer != null)
                 {
-                    CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer, saveAfterRestore: false);
+                    DeathrunMovementAndGadgets.ForceDetachAllGrapples(Player.m_localPlayer);
+                    DeathrunMovementAndGadgets.ForceLocalDismount(Player.m_localPlayer);
+                    DeathrunMovementAndGadgets.RestorePhysicsDefaults(Player.m_localPlayer);
+                    if (CharacterSnapshotService.HasActiveSnapshot)
+                    {
+                        CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer, saveAfterRestore: false);
+                    }
                 }
+
                 DeathrunFinaleVoteModal.Close();
                 DeathrunHudOverlay.SetTransientBanner($"Match ended: {reason}", 3.5f);
             }
@@ -442,6 +704,20 @@ namespace ValheimDeathrun.Match
             if (CurrentPhase == DeathrunPhase.Running)
             {
                 TrapController.TickServer(dt, bal);
+
+                if (bal.EnableMistlandsDemisterGauntlet)
+                {
+                    _demisterLeaderTimerSec -= dt;
+                    if (_demisterLeaderTimerSec <= 0f)
+                    {
+                        _demisterLeaderTimerSec = DemisterLeaderRefreshSec;
+                        RefreshMistlandsDemisterLeadersServer();
+                    }
+                }
+                else if (ServerDemisterLeaders.Count > 0)
+                {
+                    ServerDemisterLeaders.Clear();
+                }
             }
 
             if (CurrentPhase == DeathrunPhase.Prep && PhaseRemainingSec <= 0f)
@@ -457,7 +733,7 @@ namespace ValheimDeathrun.Match
                 if (CountAliveByRole(DeathrunRole.Runner) == 0 && ServerPlayers.Count > 0)
                 {
                     AwardRoleWins(DeathrunRole.Loki);
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                    EnterRoundEndServer(DeathrunRole.Loki, "Loki Eliminated All Runners", bal);
                     NotifyLocalBannerAndToast("ALL RUNNERS ELIMINATED — LOKI WINS THE ROUND!");
                     return;
                 }
@@ -465,16 +741,17 @@ namespace ValheimDeathrun.Match
                 if (PhaseRemainingSec <= 0f)
                 {
                     AwardRoleWins(DeathrunRole.Loki);
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                    EnterRoundEndServer(DeathrunRole.Loki, "Time Expired — Loki Wins", bal);
                     NotifyLocalBannerAndToast("TIME EXPIRED — LOKI WINS!");
                     return;
                 }
             }
             else if (CurrentPhase == DeathrunPhase.FinaleSelect && PhaseRemainingSec <= 0f)
             {
+                int maxExclusive = bal.EnableAsksvinSkyJoustFinale ? 5 : 4;
                 DeathrunFinaleMode autoPick = IsFreeRunActive
                     ? (MatchRng.Next(0, 2) == 0 ? DeathrunFinaleMode.VikingKnifePit : DeathrunFinaleMode.CrowbarShoveBridge)
-                    : (DeathrunFinaleMode)MatchRng.Next(0, 4);
+                    : (DeathrunFinaleMode)MatchRng.Next(0, maxExclusive);
                 LaunchFinaleDuelServer(autoPick, bal);
                 return;
             }
@@ -490,13 +767,13 @@ namespace ValheimDeathrun.Match
                 if (!lokiAlive)
                 {
                     AwardRoleWins(DeathrunRole.Runner);
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                    EnterRoundEndServer(DeathrunRole.Runner, "Runner Won Valhalla Finale", bal);
                     NotifyLocalBannerAndToast("RUNNER VICTORY IN VALHALLA FINALE!");
                 }
                 else if (!runnerAlive || PhaseRemainingSec <= 0f)
                 {
                     AwardRoleWins(DeathrunRole.Loki);
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                    EnterRoundEndServer(DeathrunRole.Loki, "Loki Prevailed in Valhalla Finale", bal);
                     NotifyLocalBannerAndToast("LOKI PREVAILS IN VALHALLA FINALE!");
                 }
             }
@@ -523,10 +800,10 @@ namespace ValheimDeathrun.Match
                 ActiveWaveNumber = DeathrunBotController.ComputeSiegeWaveNumber(_phaseElapsedSec, bal.SiegeNightDurationSec);
                 TickPendingUndeadRespawns(dt);
 
-                if (CountAliveByRole(DeathrunRole.Survivor) == 0 && ServerPlayers.Count > 0)
+                if (CountAliveHumanByRole(DeathrunRole.Survivor) == 0 && CountAliveByRole(DeathrunRole.Survivor) == 0 && ServerPlayers.Count > 0)
                 {
                     AwardRoleWins(DeathrunRole.Undead);
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                    EnterRoundEndServer(DeathrunRole.Undead, "Meadhall Fell — Undead Horde Wins", bal);
                     NotifyLocalBannerAndToast("THE MEADHALL HAS FALLEN — UNDEAD HORDE WINS!");
                     return;
                 }
@@ -543,7 +820,7 @@ namespace ValheimDeathrun.Match
             {
                 TickPendingUndeadRespawns(dt);
 
-                int remainingUnextracted = CountUnextractedAliveSurvivors();
+                int remainingUnextracted = CountUnextractedAliveHumanSurvivors();
                 int extracted = CountExtractedSurvivors();
 
                 if (remainingUnextracted == 0)
@@ -551,15 +828,16 @@ namespace ValheimDeathrun.Match
                     if (extracted > 0)
                     {
                         AwardRoleWins(DeathrunRole.Survivor);
+                        EnterRoundEndServer(DeathrunRole.Survivor, $"Survivors Extracted ({extracted})", bal);
                         NotifyLocalBannerAndToast($"SURVIVORS EXTRACTED ({extracted}) — VIKING VICTORY!");
                     }
                     else
                     {
                         AwardRoleWins(DeathrunRole.Undead);
+                        EnterRoundEndServer(DeathrunRole.Undead, "No Survivors Extracted", bal);
                         NotifyLocalBannerAndToast("NO SURVIVORS EXTRACTED — UNDEAD HORDE WINS!");
                     }
 
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
                     return;
                 }
 
@@ -568,15 +846,16 @@ namespace ValheimDeathrun.Match
                     if (extracted > 0)
                     {
                         AwardRoleWins(DeathrunRole.Survivor);
+                        EnterRoundEndServer(DeathrunRole.Survivor, $"Extraction Complete ({extracted} Saved)", bal);
                         NotifyLocalBannerAndToast($"EXTRACTION COMPLETE ({extracted} SAVED) — SURVIVORS WIN!");
                     }
                     else
                     {
                         AwardRoleWins(DeathrunRole.Undead);
+                        EnterRoundEndServer(DeathrunRole.Undead, "Extraction Failed", bal);
                         NotifyLocalBannerAndToast("EXTRACTION FAILED — UNDEAD HORDE WINS!");
                     }
 
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
                     return;
                 }
             }
@@ -612,10 +891,15 @@ namespace ValheimDeathrun.Match
                     {
                         _suddenDeathRingTimerSec = SuddenDeathRingIntervalSec;
                         List<DerbyGridCell> crumbled = _derbyGrid.AdvanceSuddenDeathRing();
-                        for (int i = 0; i < crumbled.Count; i++)
+                        if (crumbled.Count > 0)
                         {
-                            DerbyGridCell c = crumbled[i];
-                            DeathrunCourseManager.DestroyDerbyTileVisualServer(c.Tier, c.Row, c.Col);
+                            for (int i = 0; i < crumbled.Count; i++)
+                            {
+                                DerbyGridCell c = crumbled[i];
+                                DeathrunCourseManager.DestroyDerbyTileVisualServer(c.Tier, c.Row, c.Col);
+                            }
+
+                            BroadcastCurrentMatchState();
                         }
                     }
                 }
@@ -626,7 +910,7 @@ namespace ValheimDeathrun.Match
                     PhaseRemainingSec <= 0f)
                 {
                     AwardLastStandingDerbyWin();
-                    EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                    EnterRoundEndServer(DeathrunRole.DerbySkater, "Knockback Derby Complete", bal);
                     NotifyLocalBannerAndToast("KNOCKBACK DERBY COMPLETE!");
                     return;
                 }
@@ -637,8 +921,47 @@ namespace ValheimDeathrun.Match
             }
         }
 
+        private static void EnterRoundEndServer(DeathrunRole winningRole, string summary, DeathrunBalanceData bal)
+        {
+            _roundWinningRole = winningRole;
+            _roundWinnerSummary = summary ?? "Round Complete";
+
+            // Safe Asksvin mount teardown BEFORE RoundEnd cleanup
+            DeathrunMythicTwistsController.DespawnAsksvinMountsSafeServer(DeathrunRpcBus.BroadcastForceDismount);
+
+            EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+
+            // Compute & broadcast Match Superlative Awards (DR_MatchAwardsSync)
+            DeathrunMatchAwardsData awards = BuildRoundAwardsServer(_roundWinnerSummary);
+            LatestMatchAwards = awards;
+            DeathrunRpcBus.BroadcastMatchAwards(awards);
+
+            // Publish human-only summary to ValheimPartyHub
+            PublishPartyHubRoundCompletedServer();
+
+            BroadcastCurrentMatchState();
+            BroadcastCurrentScoreboard();
+        }
+
         private static void HandleRoundEndTransitionServer()
         {
+            if (_partyHubLegActive)
+            {
+                if (_partyHubCurrentRound < _partyHubTargetRounds)
+                {
+                    _partyHubCurrentRound++;
+                    string nextCourse = PickNextCourse(CurrentMode, ActiveCourseName);
+                    StartMatchServer(CurrentMode, nextCourse, _configuredBotCount, _practiceSoloLoki, out _);
+                }
+                else
+                {
+                    _partyHubLegActive = false;
+                    StopMatchServer("PartyHub leg completed");
+                }
+
+                return;
+            }
+
             bool autoChain = DeathrunConfig.AutoChainRounds != null && DeathrunConfig.AutoChainRounds.Value;
             if (autoChain)
             {
@@ -668,6 +991,7 @@ namespace ValheimDeathrun.Match
             }
 
             DeathrunFinaleVoteModal.TickCountdown(dt);
+            DeathrunBotController.TickClient(dt);
 
             if (IsMatchActive && (ZNet.instance == null || !ZNet.instance.IsServer()))
             {
@@ -682,6 +1006,20 @@ namespace ValheimDeathrun.Match
 
             HandleGlobalHotkeys();
 
+            DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+            bool isDerbySuddenDeath = CurrentMode == DeathrunGameMode.KnockbackDerby &&
+                                      CurrentPhase == DeathrunPhase.DerbyActive &&
+                                      PhaseRemainingSec <= bal.DerbySuddenDeathSec;
+
+            DeathrunAtmosphereController.UpdateAtmosphere(
+                dt,
+                IsMatchActive,
+                CurrentMode,
+                CurrentPhase,
+                ActiveWaveNumber,
+                isDerbySuddenDeath,
+                bal.EnableDynamicMusicAndIndoorAudio);
+
             Player localPlayer = Player.m_localPlayer;
             if (localPlayer == null)
             {
@@ -691,10 +1029,24 @@ namespace ValheimDeathrun.Match
             if (!IsMatchActive)
             {
                 DeathrunHudOverlay.SetReticleHint(string.Empty, false);
+                DeathrunTacticalRadar.UpdateRadar(
+                    dt,
+                    isActive: false,
+                    enabled: false,
+                    DeathrunCourseManager.CourseOrigin,
+                    DeathrunTacticalRadar.DefaultRadarHalfSpanMeters,
+                    localPlayer.transform.position,
+                    localPlayer.transform.eulerAngles.y,
+                    null);
+                DeathrunMythicTwistsController.ApplyMistlandsDemisterClient(false, false, false);
+                if (DeathrunSpectatorCameraPatches.IsSpectatorCamActive)
+                {
+                    DeathrunSpectatorCameraPatches.ExitSpectator();
+                }
+
                 return;
             }
 
-            // Ensure local player snapshot is captured before participating
             if (!CharacterSnapshotService.HasActiveSnapshot && LocalRole != DeathrunRole.None)
             {
                 CharacterSnapshotService.CaptureLocalSnapshot(localPlayer);
@@ -708,14 +1060,132 @@ namespace ValheimDeathrun.Match
                 CurrentMode,
                 LocalRole,
                 LocalUndeadClass,
-                DeathrunBalanceConfig.Current,
+                bal,
                 _activeCourse,
                 DeathrunCourseManager.CourseOrigin);
 
+            // PB Racing Ghost Wisp tick
+            if (CurrentMode == DeathrunGameMode.LokisGauntlet &&
+                CurrentPhase == DeathrunPhase.Running &&
+                LocalRole == DeathrunRole.Runner)
+            {
+                DeathrunGhostController.TickRun(
+                    dt,
+                    RoundElapsedSec,
+                    localPlayer.transform.position,
+                    localPlayer.transform.eulerAngles.y,
+                    DeathrunCourseManager.CourseOrigin);
+            }
+
+            // Valkyrie swooping extraction visual
+            bool extractionActive = CurrentMode == DeathrunGameMode.DraugrSiege &&
+                                    CurrentPhase == DeathrunPhase.Extraction &&
+                                    bal.EnableValkyrieExtractionAndRavenCast;
+            Vector3 extractWorld = _activeCourse != null
+                ? DeathrunCourseManager.ToWorld(_activeCourse.ExtractionOffset)
+                : DeathrunCourseManager.CourseOrigin;
+            DeathrunMythicTwistsController.UpdateValkyrieExtractionClient(dt, extractionActive, extractWorld);
+
+            // Mistlands Demister Leader-Draft
+            bool isGauntletRunning = CurrentMode == DeathrunGameMode.LokisGauntlet && CurrentPhase == DeathrunPhase.Running;
+            bool isLocalDemisterLeader = IsLocalPlayerDemisterLeader();
+            DeathrunMythicTwistsController.ApplyMistlandsDemisterClient(
+                bal.EnableMistlandsDemisterGauntlet,
+                isLocalDemisterLeader,
+                isGauntletRunning);
+
+            // 128x128 4 Hz Tactical Minimap Radar
+            UpdateTacticalRadarClient(dt, localPlayer, bal);
+
             UpdateContextualReticleHint(localPlayer);
             HandleMatchActionHotkeys(localPlayer);
-            TickLocalSpectatorControls(dt);
+            TickLocalSpectatorControls(localPlayer);
             TickLocalKillFloorAndCheckpoints(localPlayer, dt);
+        }
+
+        private static void UpdateTacticalRadarClient(float dt, Player localPlayer, DeathrunBalanceData bal)
+        {
+            RadarBlipsScratch.Clear();
+
+            if (_activeCourse != null)
+            {
+                if (_activeCourse.Checkpoints != null)
+                {
+                    for (int i = 0; i < _activeCourse.Checkpoints.Count; i++)
+                    {
+                        CheckpointDef cp = _activeCourse.Checkpoints[i];
+                        if (cp != null)
+                        {
+                            Vector3 cpPos = DeathrunCourseManager.ToWorld(cp.Offset);
+                            RadarBlipsScratch.Add(new DeathrunRadarBlip(cpPos.x, cpPos.z, DeathrunRadarBlip.KindCheckpoint));
+                        }
+                    }
+                }
+
+                if (CurrentMode == DeathrunGameMode.LokisGauntlet)
+                {
+                    Vector3 portalPos = DeathrunCourseManager.ToWorld(_activeCourse.PortalOffset);
+                    RadarBlipsScratch.Add(new DeathrunRadarBlip(portalPos.x, portalPos.z, DeathrunRadarBlip.KindPortalOrExtract));
+                }
+                else if (CurrentMode == DeathrunGameMode.DraugrSiege)
+                {
+                    Vector3 extPos = DeathrunCourseManager.ToWorld(_activeCourse.ExtractionOffset);
+                    RadarBlipsScratch.Add(new DeathrunRadarBlip(extPos.x, extPos.z, DeathrunRadarBlip.KindPortalOrExtract));
+                }
+            }
+
+            // Traps: Loki sees all armed traps; Runners only see telegraphing/active traps
+            TrapController.CopyStationInfos(RadarTrapsScratch);
+            for (int i = 0; i < RadarTrapsScratch.Count; i++)
+            {
+                TrapStationInfo st = RadarTrapsScratch[i];
+                if (LocalRole == DeathrunRole.Loki || st.IsTelegraphing || st.IsActive)
+                {
+                    RadarBlipsScratch.Add(new DeathrunRadarBlip(st.Center.x, st.Center.z, DeathrunRadarBlip.KindTrapActive));
+                }
+            }
+
+            // Living human players
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
+            {
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player p = players[i];
+                    if (p == null || p == localPlayer || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    string pid = DeathrunCombatFirewall.ResolveNormalizedPeerId(p);
+                    DeathrunRole role = ResolvePlayerRoleByPeerId(pid);
+                    if (role == DeathrunRole.Spectator || role == DeathrunRole.None)
+                    {
+                        continue;
+                    }
+
+                    byte kind;
+                    if (role == DeathrunRole.Loki) kind = DeathrunRadarBlip.KindLoki;
+                    else if (role == DeathrunRole.Undead || role == DeathrunRole.DerbySkater) kind = DeathrunRadarBlip.KindUndeadOrRival;
+                    else kind = DeathrunRadarBlip.KindRunner;
+
+                    Vector3 pos = p.transform.position;
+                    RadarBlipsScratch.Add(new DeathrunRadarBlip(pos.x, pos.z, kind));
+                }
+            }
+
+            // Living AI 2.0 bots
+            DeathrunBotController.CopyBotRadarBlips(RadarBlipsScratch);
+
+            DeathrunTacticalRadar.UpdateRadar(
+                dt,
+                IsMatchActive,
+                bal.EnableTacticalMinimapRadar,
+                DeathrunCourseManager.CourseOrigin,
+                DeathrunTacticalRadar.DefaultRadarHalfSpanMeters,
+                localPlayer.transform.position,
+                localPlayer.transform.eulerAngles.y,
+                RadarBlipsScratch);
         }
 
         private static void HandleGlobalHotkeys()
@@ -789,7 +1259,7 @@ namespace ValheimDeathrun.Match
                 if (DeathrunMovementAndGadgets.TryRepairAimedBarricadeLocal(localPlayer, out ZDOID zdoId))
                 {
                     DeathrunRpcBus.SendBarricadeActionRequest(
-                        1,
+                        DeathrunRpcBus.BarricadeOpRepair,
                         string.Empty,
                         localPlayer.transform.position,
                         Quaternion.identity,
@@ -811,7 +1281,8 @@ namespace ValheimDeathrun.Match
         {
             if (LocalRole == DeathrunRole.Spectator)
             {
-                CycleSpectatorTarget();
+                // Spectator cycling is handled directly by DeathrunSpectatorCameraPatches ([;] / LMB)
+                SpectatingTargetName = DeathrunSpectatorCameraPatches.CurrentTargetLabel;
                 return;
             }
 
@@ -838,44 +1309,58 @@ namespace ValheimDeathrun.Match
             }
         }
 
-        private static void TickLocalSpectatorControls(float dt)
+        private static void TickLocalSpectatorControls(Player localPlayer)
         {
-            if (LocalRole != DeathrunRole.Spectator)
+            bool shouldSpectate = IsMatchActive &&
+                                  CurrentPhase != DeathrunPhase.RoundEnd &&
+                                  LocalRole == DeathrunRole.Spectator &&
+                                  !DeathrunKillcamController.IsKillcamActive;
+
+            if (!shouldSpectate)
             {
+                if (DeathrunSpectatorCameraPatches.IsSpectatorCamActive)
+                {
+                    DeathrunSpectatorCameraPatches.ExitSpectator();
+                }
+
                 SpectatingTargetName = string.Empty;
                 return;
             }
 
-            // Valheim 1.0 parameterless ZInput right-stick getters for spectator camera orbit
-            float stickX = ZInput.GetJoyRightStickX();
-            float stickY = ZInput.GetJoyRightStickY();
-            if (Mathf.Abs(stickX) > 0.08f || Mathf.Abs(stickY) > 0.08f)
+            if (!DeathrunSpectatorCameraPatches.IsSpectatorCamActive)
             {
-                _spectatorOrbitYaw += stickX * 110f * dt;
-                _spectatorOrbitPitch = Mathf.Clamp(_spectatorOrbitPitch - (stickY * 80f * dt), -25f, 75f);
+                Vector3 startPos = _activeCourse != null
+                    ? DeathrunCourseManager.ToWorld(_activeCourse.SpectatorOffset)
+                    : (localPlayer != null ? localPlayer.transform.position + Vector3.up * 6f : DeathrunCourseManager.CourseOrigin);
+                DeathrunSpectatorCameraPatches.EnterSpectator(startPos);
             }
-        }
 
-        private static void CycleSpectatorTarget()
-        {
-            var aliveTargets = new List<PlayerRecord>(CachedScoreboard.Count);
-            for (int i = 0; i < CachedScoreboard.Count; i++)
+            SpectatorTargetsScratch.Clear();
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
             {
-                PlayerRecord r = CachedScoreboard[i];
-                if (r.IsAlive && r.Role != DeathrunRole.Spectator)
+                for (int i = 0; i < players.Count; i++)
                 {
-                    aliveTargets.Add(r);
+                    Player p = players[i];
+                    if (p == null || p == localPlayer || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    string pid = DeathrunCombatFirewall.ResolveNormalizedPeerId(p);
+                    DeathrunRole role = ResolvePlayerRoleByPeerId(pid);
+                    if (role == DeathrunRole.Spectator || role == DeathrunRole.None)
+                    {
+                        continue;
+                    }
+
+                    SpectatorTargetsScratch.Add((p.transform.position, p.GetPlayerName() ?? "Viking"));
                 }
             }
 
-            if (aliveTargets.Count == 0)
-            {
-                SpectatingTargetName = "Arena Overview";
-                return;
-            }
-
-            _spectatorTargetIndex = (_spectatorTargetIndex + 1) % aliveTargets.Count;
-            SpectatingTargetName = aliveTargets[_spectatorTargetIndex].DisplayName;
+            DeathrunBotController.CopyLivingBotSpectatorTargets(SpectatorTargetsScratch);
+            DeathrunSpectatorCameraPatches.UpdateTargets(SpectatorTargetsScratch);
+            SpectatingTargetName = DeathrunSpectatorCameraPatches.CurrentTargetLabel;
         }
 
         private static void UpdateContextualReticleHint(Player localPlayer)
@@ -925,6 +1410,7 @@ namespace ValheimDeathrun.Match
             if (localPlayer.transform.position.y < killFloor && _localKillFloorCooldownSec <= 0f)
             {
                 _localKillFloorCooldownSec = 1.25f;
+                DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
                 if (ZNet.instance == null || ZNet.instance.IsServer())
                 {
                     string peerId = DeathrunCombatFirewall.ResolveNormalizedPeerId(localPlayer);
@@ -934,10 +1420,11 @@ namespace ValheimDeathrun.Match
                 {
                     DeathrunRpcBus.SendHostCommandRequest("__fall_void");
                 }
+
                 return;
             }
 
-            // Check gauntlet checkpoints on host/local
+            // Checkpoints for PB Ghost splits and respawn anchor
             if (CurrentMode == DeathrunGameMode.LokisGauntlet &&
                 CurrentPhase == DeathrunPhase.Running &&
                 LocalRole == DeathrunRole.Runner &&
@@ -945,23 +1432,34 @@ namespace ValheimDeathrun.Match
                 _activeCourse.Checkpoints != null)
             {
                 string localPeer = DeathrunCombatFirewall.ResolveNormalizedPeerId(localPlayer);
-                if (ServerPlayers.TryGetValue(localPeer, out PlayerRecord rec))
+                for (int i = 0; i < _activeCourse.Checkpoints.Count; i++)
                 {
-                    for (int i = 0; i < _activeCourse.Checkpoints.Count; i++)
+                    CheckpointDef cp = _activeCourse.Checkpoints[i];
+                    if (cp == null || cp.CheckpointIndex <= _localCheckpointReached)
                     {
-                        CheckpointDef cp = _activeCourse.Checkpoints[i];
-                        if (cp.CheckpointIndex <= rec.CheckpointIndex)
-                        {
-                            continue;
-                        }
+                        continue;
+                    }
 
-                        Vector3 cpWorld = DeathrunCourseManager.ToWorld(cp.Offset);
-                        if (Vector3.Distance(localPlayer.transform.position, cpWorld) <= cp.Radius)
+                    Vector3 cpWorld = DeathrunCourseManager.ToWorld(cp.Offset);
+                    if (Vector3.Distance(localPlayer.transform.position, cpWorld) <= cp.Radius)
+                    {
+                        _localCheckpointReached = cp.CheckpointIndex;
+                        if (ServerPlayers.TryGetValue(localPeer, out PlayerRecord rec) && cp.CheckpointIndex > rec.CheckpointIndex)
                         {
                             rec.CheckpointIndex = cp.CheckpointIndex;
-                            ShowLocalMessage(localPlayer, $"Checkpoint #{cp.CheckpointIndex} reached!");
-                            break;
                         }
+
+                        DeathrunGhostController.RecordCheckpointSplit(cp.CheckpointIndex, RoundElapsedSec);
+                        if (DeathrunGhostController.ActiveSplitIsAhead &&
+                            (DeathrunBalanceConfig.Current?.EnableValkyrieExtractionAndRavenCast ?? true))
+                        {
+                            DeathrunMythicTwistsController.TriggerRavenCalloutClient(
+                                useMunin: false,
+                                "Swift as Sleipnir! Ahead of PB!");
+                        }
+
+                        ShowLocalMessage(localPlayer, $"Checkpoint #{cp.CheckpointIndex} reached!");
+                        break;
                     }
                 }
             }
@@ -981,6 +1479,8 @@ namespace ValheimDeathrun.Match
             _lastAppliedClientPhase = CurrentPhase;
             _lastAppliedClientRole = LocalRole;
             _lastAppliedClientUndead = LocalUndeadClass;
+
+            DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
 
             DeathrunFinaleMode? finaleForLoadout =
                 CurrentPhase == DeathrunPhase.FinaleDuel ? ActiveFinaleMode : (DeathrunFinaleMode?)null;
@@ -1003,23 +1503,67 @@ namespace ValheimDeathrun.Match
             {
                 if (CurrentPhase == DeathrunPhase.Prep || CurrentPhase == DeathrunPhase.Fortify)
                 {
+                    _localCheckpointReached = 0;
+                    DeathrunKillcamController.CancelKillcam();
+                    DeathrunSpectatorCameraPatches.ExitSpectator();
+                    DeathrunGhostController.StopAndCleanup();
+
                     Vector3 spawnPos = ResolveSpawnPositionForRole(LocalRole);
+                    DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
                     localPlayer.TeleportTo(spawnPos, Quaternion.identity, false);
+                }
+                else if (CurrentPhase == DeathrunPhase.Running)
+                {
+                    _localCheckpointReached = 0;
+                    if (CurrentMode == DeathrunGameMode.LokisGauntlet && LocalRole == DeathrunRole.Runner)
+                    {
+                        DeathrunGhostController.BeginRun(
+                            ActiveCourseName,
+                            localPlayer.GetPlayerName() ?? "Runner",
+                            DeathrunCourseManager.CourseOrigin,
+                            IsFreeRunActive,
+                            bal.EnablePbGhostWisp);
+                    }
+
+                    if (bal.EnableValkyrieExtractionAndRavenCast)
+                    {
+                        DeathrunMythicTwistsController.TriggerRavenCalloutClient(
+                            useMunin: false,
+                            "Sprint true, Vikings — Loki watches from above!");
+                    }
                 }
                 else if (CurrentPhase == DeathrunPhase.FinaleSelect)
                 {
-                    if (LocalRole == DeathrunRole.Runner)
+                    if (CurrentMode == DeathrunGameMode.LokisGauntlet && LocalRole == DeathrunRole.Runner)
                     {
+                        DeathrunGhostController.CompleteRun(RoundElapsedSec);
                         DeathrunFinaleVoteModal.Open(PhaseRemainingSec);
+                    }
+                    else
+                    {
+                        DeathrunGhostController.StopAndCleanup();
+                    }
+                }
+                else if (CurrentPhase == DeathrunPhase.Extraction)
+                {
+                    if (bal.EnableValkyrieExtractionAndRavenCast)
+                    {
+                        DeathrunMythicTwistsController.TriggerRavenCalloutClient(
+                            useMunin: false,
+                            "The Valkyrie descends! Reach the Bifrost extraction beam!");
                     }
                 }
                 else if (CurrentPhase == DeathrunPhase.RoundEnd)
                 {
+                    DeathrunGhostController.StopAndCleanup();
+                    DeathrunKillcamController.CancelKillcam();
+                    DeathrunSpectatorCameraPatches.ExitSpectator();
                     DeathrunFinaleVoteModal.Close();
                 }
             }
             else if (roleChanged && LocalRole == DeathrunRole.Spectator && _activeCourse != null)
             {
+                DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
                 localPlayer.TeleportTo(DeathrunCourseManager.ToWorld(_activeCourse.SpectatorOffset), Quaternion.identity, false);
             }
         }
@@ -1032,7 +1576,7 @@ namespace ValheimDeathrun.Match
         {
             if (args == null || args.Length == 0)
             {
-                return "Usage: /dr <start [gauntlet|siege|derby] [course] | stop | practice [runner|loki|siege|derby] [course] | freerun | pb [course] | profile <save|load|list|reset> [name] | status | menu>";
+                return "Usage: /dr <start [gauntlet|siege|derby] [course] | stop | capture <name> [gauntlet|siege|derby] | practice [runner|loki|siege|derby] [course] | freerun | pb [course] | profile <save|load|list|reset> [name] | status | menu>";
             }
 
             string sub = args[0].Trim().ToLowerInvariant();
@@ -1052,6 +1596,18 @@ namespace ValheimDeathrun.Match
                 {
                     string mutexOwner = DeathrunCrossModMutex.GetCurrentOwner();
                     return $"ValheimDeathrun v{DeathrunConstants.PluginVersion} | Mode={CurrentMode} | Phase={CurrentPhase} ({PhaseRemainingSec:0.0}s) | Course={ActiveCourseName} | Players={ServerPlayers.Count} | Wave={ActiveWaveNumber} | SiegeMobs={DeathrunBotController.ActiveSiegeCreatureCount} | Mutex={(string.IsNullOrEmpty(mutexOwner) ? "Free" : mutexOwner)}";
+                }
+
+                case "capture":
+                {
+                    if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                    {
+                        return "Usage: /dr capture <name> [gauntlet|siege|derby]";
+                    }
+
+                    string captureName = args[1].Trim();
+                    string modeToken = args.Length > 2 ? args[2].Trim() : "gauntlet";
+                    return ExecuteCaptureFromUi(captureName, modeToken);
                 }
 
                 case "pb":
@@ -1214,7 +1770,7 @@ namespace ValheimDeathrun.Match
         }
 
         // --------------------------------------------------------------------
-        // RPC Handlers (Invoked by DeathrunRpcBus for all 14 DR_* channels)
+        // RPC Handlers (Invoked by DeathrunRpcBus)
         // --------------------------------------------------------------------
 
         public static void OnRpcMatchState(long sender, ZPackage pkg)
@@ -1270,13 +1826,31 @@ namespace ValheimDeathrun.Match
 
             RefreshLocalCoursePb();
 
-            if (!IsMatchActive && !GUIManager.IsHeadless() && Player.m_localPlayer != null)
+            if (!IsMatchActive && !GUIManager.IsHeadless())
             {
-                DeathrunMovementAndGadgets.RestorePhysicsDefaults(Player.m_localPlayer);
-                if (CharacterSnapshotService.HasActiveSnapshot)
+                DeathrunGhostController.StopAndCleanup();
+                DeathrunKillcamController.CancelKillcam();
+                DeathrunSpectatorCameraPatches.ExitSpectator();
+                DeathrunAtmosphereController.Reset();
+                DeathrunTacticalRadar.RestoreOriginalMap();
+                DeathrunMythicTwistsController.ClearClientVisuals();
+                DeathrunMythicTwistsController.ApplyMistlandsDemisterClient(false, false, false);
+                DeathrunCourseManager.ClearClientCourseInteractables();
+                DeathrunBotController.ClearClientProxies();
+                _clientLoadedCourseKey = string.Empty;
+                _clientDerbyGridSpawned = false;
+
+                if (Player.m_localPlayer != null)
                 {
-                    CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer, saveAfterRestore: false);
+                    DeathrunMovementAndGadgets.ForceDetachAllGrapples(Player.m_localPlayer);
+                    DeathrunMovementAndGadgets.ForceLocalDismount(Player.m_localPlayer);
+                    DeathrunMovementAndGadgets.RestorePhysicsDefaults(Player.m_localPlayer);
+                    if (CharacterSnapshotService.HasActiveSnapshot)
+                    {
+                        CharacterSnapshotService.RestoreLocalSnapshot(Player.m_localPlayer, saveAfterRestore: false);
+                    }
                 }
+
                 DeathrunFinaleVoteModal.Close();
             }
         }
@@ -1332,9 +1906,20 @@ namespace ValheimDeathrun.Match
                 ? (DeathrunFinaleMode)finaleMode
                 : DeathrunFinaleMode.CrowbarShoveBridge;
 
-            LaunchFinaleDuelServer(mode, DeathrunBalanceConfig.Current ?? new DeathrunBalanceData());
+            DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+            if (mode == DeathrunFinaleMode.AsksvinSkyJoust && !bal.EnableAsksvinSkyJoustFinale)
+            {
+                mode = DeathrunFinaleMode.CrowbarShoveBridge;
+            }
+
+            LaunchFinaleDuelServer(mode, bal);
         }
 
+        /// <summary>
+        /// DR-2 &amp; Track 4 server barricade/ShieldGenerator action handler.
+        /// Validates DraugrSiege (Fortify/Siege) + living Survivor, spends/refunds Nails,
+        /// destroys rejected remote barricade ZDOs, and routes ShieldGenerator refuel/overcharge.
+        /// </summary>
         public static void OnRpcBarricadeActionReq(long sender, ZPackage pkg)
         {
             if (pkg == null || (ZNet.instance != null && !ZNet.instance.IsServer()))
@@ -1342,51 +1927,94 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            if (CurrentMode != DeathrunGameMode.DraugrSiege ||
-                (CurrentPhase != DeathrunPhase.Fortify && CurrentPhase != DeathrunPhase.Siege))
-            {
-                return;
-            }
-
             pkg.SetPos(0);
-            int actionType = pkg.ReadInt(); // 0 = Place, 1 = Repair
+            int opCode = pkg.ReadInt();
             string prefabName = pkg.ReadString();
             Vector3 worldPos = pkg.ReadVector3();
             Quaternion rot = pkg.ReadQuaternion();
             ZDOID targetZdoId = pkg.ReadZDOID();
 
             string peerId = DeathrunRpcBus.ResolvePeerId(sender);
-            if (!ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) || rec.Role != DeathrunRole.Survivor || !rec.IsAlive)
+            bool validPhase = CurrentMode == DeathrunGameMode.DraugrSiege &&
+                              (CurrentPhase == DeathrunPhase.Fortify || CurrentPhase == DeathrunPhase.Siege);
+            bool validSurvivor = ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) &&
+                                 rec.Role == DeathrunRole.Survivor &&
+                                 rec.IsAlive;
+
+            if (!validPhase || !validSurvivor)
             {
+                if (opCode == DeathrunRpcBus.BarricadeOpPlace)
+                {
+                    DestroyRejectedBarricadeZdoServer(targetZdoId);
+                }
+
                 return;
             }
 
-            if (actionType == 1)
+            switch (opCode)
             {
-                if (!SiegeNails.TryRepairBarricade(peerId, out int hpRestored, out int cost))
+                case DeathrunRpcBus.BarricadeOpPlace:
                 {
-                    return;
+                    if (!SiegeNailBudgetTracker.TryGetBarricadeSpec(prefabName, out BarricadePrefabSpec spec) ||
+                        !SiegeNails.TrySpendNails(peerId, prefabName, out _))
+                    {
+                        DestroyRejectedBarricadeZdoServer(targetZdoId);
+                        return;
+                    }
+
+                    StampAcceptedBarricadeZdoServer(targetZdoId, spec.MaxHp);
+                    rec.NailsRemaining = SiegeNails.GetNails(peerId);
+                    BroadcastCurrentMatchState();
+                    BroadcastCurrentScoreboard();
+                    break;
                 }
 
-                if (!DeathrunMovementAndGadgets.ApplyBarricadeRepairServer(targetZdoId, hpRestored))
+                case DeathrunRpcBus.BarricadeOpRepair:
                 {
-                    SiegeNails.RefundNails(peerId, cost);
-                    return;
+                    if (!SiegeNails.TryRepairBarricade(peerId, out int hpRestored, out int cost))
+                    {
+                        return;
+                    }
+
+                    if (!DeathrunMovementAndGadgets.ApplyBarricadeRepairServer(targetZdoId, hpRestored))
+                    {
+                        SiegeNails.RefundNails(peerId, cost);
+                        return;
+                    }
+
+                    HandleBarricadeRepairedTelemetryServer(peerId);
+                    rec.NailsRemaining = SiegeNails.GetNails(peerId);
+                    BroadcastCurrentMatchState();
+                    BroadcastCurrentScoreboard();
+                    break;
                 }
 
-                rec.NailsRemaining = SiegeNails.GetNails(peerId);
-                BroadcastCurrentMatchState();
-                BroadcastCurrentScoreboard();
-            }
-            else if (actionType == 0)
-            {
-                if (!SiegeNails.TrySpendNails(peerId, prefabName, out int _))
+                case DeathrunRpcBus.BarricadeOpRefund:
                 {
-                    return;
+                    int refundAmount = SiegeNailBudgetTracker.TryGetBarricadeSpec(prefabName, out BarricadePrefabSpec spec)
+                        ? spec.NailCost
+                        : 10;
+                    SiegeNails.RefundNails(peerId, refundAmount);
+                    rec.NailsRemaining = SiegeNails.GetNails(peerId);
+                    BroadcastCurrentMatchState();
+                    BroadcastCurrentScoreboard();
+                    break;
                 }
 
-                rec.NailsRemaining = SiegeNails.GetNails(peerId);
-                BroadcastCurrentMatchState();
+                case DeathrunRpcBus.BarricadeOpShieldRefuel:
+                case DeathrunRpcBus.BarricadeOpShieldOvercharge:
+                {
+                    bool handled = DeathrunMythicTwistsController.TryHandleShieldWardBarricadeOpServer(
+                        opCode,
+                        cost => TrySpendRawSiegeNailsServer(peerId, cost));
+                    if (handled)
+                    {
+                        rec.NailsRemaining = SiegeNails.GetNails(peerId);
+                        BroadcastCurrentMatchState();
+                        BroadcastCurrentScoreboard();
+                    }
+                    break;
+                }
             }
         }
 
@@ -1407,6 +2035,14 @@ namespace ValheimDeathrun.Match
             int row = pkg.ReadInt();
             int col = pkg.ReadInt();
             Vector3 worldPos = pkg.ReadVector3();
+
+            // DR-6: Spatial proximity anti-cheat (<= 4.5m from authoritative player position)
+            if (TryResolveAuthoritativeSenderPositionServer(sender, out Vector3 authPos) &&
+                Vector3.Distance(authPos, worldPos) > MaxDerbyBombDropDistanceMeters)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.AntiCheat] Rejected DerbyBombDropReq from sender {sender} (dist > {MaxDerbyBombDropDistanceMeters}m).");
+                return;
+            }
 
             string peerId = DeathrunRpcBus.ResolvePeerId(sender);
             TryDropDerbyBombForPeerServer(peerId, tier, row, col, worldPos);
@@ -1497,6 +2133,14 @@ namespace ValheimDeathrun.Match
             Vector3 worldPos = pkg.ReadVector3();
             bool isDerby = pkg.ReadBool();
 
+            // DR-6: Spatial proximity anti-cheat (<= 6.0m from authoritative player position)
+            if (TryResolveAuthoritativeSenderPositionServer(sender, out Vector3 authPos) &&
+                Vector3.Distance(authPos, worldPos) > MaxBasaltPadDistanceMeters)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.AntiCheat] Rejected BasaltPadReq from sender {sender} (dist > {MaxBasaltPadDistanceMeters}m).");
+                return;
+            }
+
             string peerId = DeathrunRpcBus.ResolvePeerId(sender);
             if (!ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) || !rec.IsAlive || rec.BasaltCharges <= 0)
             {
@@ -1535,7 +2179,7 @@ namespace ValheimDeathrun.Match
 
         public static void OnRpcHostCommandReq(long sender, string commandLine)
         {
-            if (ZNet.instance != null && !ZNet.instance.IsServer() || string.IsNullOrWhiteSpace(commandLine))
+            if ((ZNet.instance != null && !ZNet.instance.IsServer()) || string.IsNullOrWhiteSpace(commandLine))
             {
                 return;
             }
@@ -1640,6 +2284,185 @@ namespace ValheimDeathrun.Match
         }
 
         // --------------------------------------------------------------------
+        // v1.1.0 Client & Server Event Handlers (DR-1, DR-4, DR-5, Track 3 & 4)
+        // --------------------------------------------------------------------
+
+        private static void HandleDerbyBitmaskSyncClient(byte[] bitmask)
+        {
+            if (bitmask == null || bitmask.Length != DerbyGridSimulation.BitmaskByteLength)
+            {
+                return;
+            }
+
+            _derbyGrid?.ApplyIntactBitmask(bitmask);
+            DeathrunCourseManager.ApplyDerbyIntactBitmaskClient(bitmask);
+        }
+
+        private static void HandleDemisterLeadersSyncClient(string[] leaders)
+        {
+            ClientDemisterLeaders.Clear();
+            if (leaders != null)
+            {
+                for (int i = 0; i < leaders.Length; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(leaders[i]))
+                    {
+                        ClientDemisterLeaders.Add(leaders[i]);
+                    }
+                }
+            }
+        }
+
+        private static void HandleTeleportPeerClient(Vector3 pos, Quaternion rot, byte reasonCode)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null)
+            {
+                return;
+            }
+
+            DeathrunMovementAndGadgets.ForceDetachAllGrapples(local);
+            Quaternion safeRot = (rot.x == 0f && rot.y == 0f && rot.z == 0f && rot.w == 0f)
+                ? Quaternion.identity
+                : rot;
+            local.TeleportTo(pos, safeRot, false);
+        }
+
+        private static void HandleTrapImpulseClient(Vector3 impulse, float stunSec)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            DeathrunMovementAndGadgets.ApplyTrapImpulseLocal(impulse, stunSec);
+        }
+
+        private static void HandleCustomCourseSyncClient(string courseName, byte[] blueprintGzip, byte[] sidecarGzip)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return;
+            }
+
+            if (DeathrunCourseCaptureService.TryDecompressGzip(blueprintGzip, out string bpText) &&
+                DeathrunCourseCaptureService.TryDecompressGzip(sidecarGzip, out string sidecarJson))
+            {
+                DeathrunCourseManager.RegisterRemoteCustomCourse(courseName, bpText, sidecarJson);
+                Jotunn.Logger.LogInfo($"[ValheimDeathrun.StateMachine] Cached remote custom course '{courseName}' from server.");
+            }
+        }
+
+        private static void HandleKillcamEventClient(DeathrunKillcamData data)
+        {
+            if (GUIManager.IsHeadless() || data == null)
+            {
+                return;
+            }
+
+            if (!(DeathrunBalanceConfig.Current?.EnableSlowMoKillcam ?? true))
+            {
+                return;
+            }
+
+            DeathrunKillcamController.StartKillcam(
+                new Vector3(data.FocusX, data.FocusY, data.FocusZ),
+                data.KillerLabel,
+                data.CauseLabel,
+                data.IsTrap,
+                data.DurationSec);
+        }
+
+        private static void HandleForceDismountClient()
+        {
+            if (GUIManager.IsHeadless() || Player.m_localPlayer == null)
+            {
+                return;
+            }
+
+            DeathrunMovementAndGadgets.ForceLocalDismount(Player.m_localPlayer);
+        }
+
+        private static void HandleMatchAwardsClient(DeathrunMatchAwardsData awards)
+        {
+            LatestMatchAwards = awards;
+        }
+
+        private static void HandleTrapImpulsePeerRequestedServer(long peerUid, Vector3 impulse, float stunSec)
+        {
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            DeathrunRpcBus.SendTrapImpulse(peerUid, impulse, stunSec);
+        }
+
+        private static void HandleTrapKillAttributedServer(
+            string victimPeerId,
+            Vector3 trapPos,
+            string killerLabel,
+            string causeLabel)
+        {
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            // Attribute trap kill telemetry to active Loki(s)
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (rec.Role == DeathrunRole.Loki)
+                {
+                    DeathrunPlayerTelemetry t = GetOrCreateTelemetry(rec.PeerId, rec.DisplayName, rec.IsBot);
+                    t.TrapKills++;
+                }
+            }
+
+            DeathrunBotController.NotifyTrapKillByAiLoki();
+
+            if (!GUIManager.IsHeadless() && (DeathrunBalanceConfig.Current?.EnableValkyrieExtractionAndRavenCast ?? true))
+            {
+                DeathrunMythicTwistsController.TriggerRavenCalloutClient(
+                    useMunin: true,
+                    $"Haha! {causeLabel} claims another Viking!");
+            }
+
+            long victimUid = ResolvePeerUidByPeerId(victimPeerId);
+            if (victimUid != 0L || DeathrunPeerIdHelper.AreSamePeer(victimPeerId, GetLocalPeerKey()))
+            {
+                DeathrunRpcBus.SendKillcamEvent(victimUid, new DeathrunKillcamData
+                {
+                    FocusX = trapPos.x,
+                    FocusY = trapPos.y,
+                    FocusZ = trapPos.z,
+                    KillerLabel = string.IsNullOrEmpty(killerLabel) ? "Loki" : killerLabel,
+                    CauseLabel = string.IsNullOrEmpty(causeLabel) ? "Loki Trap" : causeLabel,
+                    IsTrap = true,
+                    DurationSec = DeathrunKillcamController.DefaultDurationSec
+                });
+            }
+        }
+
+        private static void HandleBarricadeRepairedTelemetryServer(string peerId)
+        {
+            if (string.IsNullOrEmpty(peerId))
+            {
+                return;
+            }
+
+            string name = ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) ? rec.DisplayName : peerId;
+            bool isBot = rec != null && rec.IsBot;
+            DeathrunPlayerTelemetry t = GetOrCreateTelemetry(peerId, name, isBot);
+            t.BarricadesRepaired++;
+        }
+
+        // --------------------------------------------------------------------
         // Internal Callbacks from Arena / Traps / CombatFirewall / Bots
         // --------------------------------------------------------------------
 
@@ -1684,7 +2507,14 @@ namespace ValheimDeathrun.Match
             }
 
             float runTime = Mathf.Max(0.01f, RoundElapsedSec);
-            if (PersonalBests.RecordRun(ActiveCourseName, peerId, rec.DisplayName, runTime, out float prevBest, out bool isNewBest))
+            DeathrunPlayerTelemetry t = GetOrCreateTelemetry(peerId, rec.DisplayName, rec.IsBot);
+            if (t.BestFinishSec <= 0f || runTime < t.BestFinishSec)
+            {
+                t.BestFinishSec = runTime;
+            }
+
+            if (!IsFreeRunActive &&
+                PersonalBests.RecordRun(ActiveCourseName, peerId, rec.DisplayName, runTime, out float prevBest, out bool isNewBest))
             {
                 PersonalBests.SaveToFile(PersonalBestsFilePath);
                 if (rec.BestRunTimeSec <= 0f || runTime < rec.BestRunTimeSec)
@@ -1693,6 +2523,11 @@ namespace ValheimDeathrun.Match
                 }
 
                 DeathrunRpcBus.BroadcastPersonalBest(ActiveCourseName, peerId, rec.DisplayName, runTime, prevBest, isNewBest);
+            }
+
+            if (!GUIManager.IsHeadless() && runner == Player.m_localPlayer)
+            {
+                DeathrunGhostController.CompleteRun(runTime);
             }
 
             BeginFinaleSelectionServer(peerId);
@@ -1711,7 +2546,7 @@ namespace ValheimDeathrun.Match
         private static void BeginFinaleSelectionServer(string winnerPeerId)
         {
             _finaleWinnerPeerId = winnerPeerId ?? string.Empty;
-            _finaleLokiPeerId = FindFirstAlivePeerIdByRole(DeathrunRole.Loki);
+            _finaleLokiPeerId = FindFirstAlivePeerIdByRole(DeathrunRole.Loki, includeBots: false);
             TrapController.SetFreeRunActive(true);
 
             // Move other runners to Spectator ring
@@ -1727,9 +2562,8 @@ namespace ValheimDeathrun.Match
             DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
             if (string.IsNullOrEmpty(_finaleLokiPeerId))
             {
-                // Solo practice vs AI Loki completes cleanly on portal touch
                 AwardRoleWins(DeathrunRole.Runner);
-                EnterPhaseServer(DeathrunPhase.RoundEnd, bal.RoundEndDurationSec);
+                EnterRoundEndServer(DeathrunRole.Runner, $"Course Cleared in {RoundElapsedSec:0.000}s", bal);
                 NotifyLocalBannerAndToast($"COURSE CLEARED IN {RoundElapsedSec:0.000}s! VICTORY!");
                 return;
             }
@@ -1742,11 +2576,42 @@ namespace ValheimDeathrun.Match
         private static void LaunchFinaleDuelServer(DeathrunFinaleMode mode, DeathrunBalanceData bal)
         {
             ActiveFinaleMode = mode;
-            DeathrunCourseManager.SpawnFinaleArenaServer(mode, out Vector3 runnerPos, out Vector3 lokiPos);
+            long runnerUid = ResolvePeerUidByPeerId(_finaleWinnerPeerId);
+            long lokiUid = ResolvePeerUidByPeerId(_finaleLokiPeerId);
+
+            // DR-5: Pass duelist peer UIDs so each duelist owns their Catapult ZDO
+            DeathrunCourseManager.SpawnFinaleArenaServer(mode, out Vector3 runnerPos, out Vector3 lokiPos, runnerUid, lokiUid);
+
+            if (mode == DeathrunFinaleMode.AsksvinSkyJoust)
+            {
+                var joustSpawns = new Vector3[]
+                {
+                    runnerPos + new Vector3(0f, 0.2f, 1.5f),
+                    lokiPos + new Vector3(0f, 0.2f, -1.5f)
+                };
+                DeathrunMythicTwistsController.SpawnAsksvinRodeoMountsServer(joustSpawns, 800f);
+            }
+
             EnterPhaseServer(DeathrunPhase.FinaleDuel, bal.FinaleDuelDurationSec);
 
-            TeleportPeerToServer(_finaleWinnerPeerId, runnerPos);
-            TeleportPeerToServer(_finaleLokiPeerId, lokiPos);
+            // Prepare bot duelist if winner or Loki is a simulated bot
+            if (ServerPlayers.TryGetValue(_finaleWinnerPeerId, out PlayerRecord winRec) && winRec.IsBot)
+            {
+                DeathrunBotController.PrepareBotForFinaleDuelServer(_finaleWinnerPeerId, runnerPos, mode);
+            }
+            else
+            {
+                TeleportPeerToServer(_finaleWinnerPeerId, runnerPos, Quaternion.identity, TeleportReasonFinaleDuel);
+            }
+
+            if (ServerPlayers.TryGetValue(_finaleLokiPeerId, out PlayerRecord lokiRec) && lokiRec.IsBot)
+            {
+                DeathrunBotController.PrepareBotForFinaleDuelServer(_finaleLokiPeerId, lokiPos, mode);
+            }
+            else
+            {
+                TeleportPeerToServer(_finaleLokiPeerId, lokiPos, Quaternion.Euler(0f, 180f, 0f), TeleportReasonFinaleDuel);
+            }
 
             NotifyLocalBannerAndToast($"VALHALLA 1v1 FINALE: {mode}!");
             BroadcastCurrentMatchState();
@@ -1917,6 +2782,15 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
+            if (!string.IsNullOrEmpty(killerPeerId) && ServerPlayers.TryGetValue(killerPeerId, out PlayerRecord killerRec))
+            {
+                DeathrunPlayerTelemetry kt = GetOrCreateTelemetry(killerRec.PeerId, killerRec.DisplayName, killerRec.IsBot);
+                if (CurrentMode == DeathrunGameMode.KnockbackDerby)
+                {
+                    kt.DerbyKnockouts++;
+                }
+            }
+
             DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
 
             if (CurrentMode == DeathrunGameMode.LokisGauntlet &&
@@ -1926,7 +2800,7 @@ namespace ValheimDeathrun.Match
             {
                 rec.LivesRemaining--;
                 Vector3 respawnPos = ResolveCheckpointWorldPos(rec.CheckpointIndex);
-                TeleportPeerToServer(rec.PeerId, respawnPos);
+                TeleportPeerToServer(rec.PeerId, respawnPos, Quaternion.identity, TeleportReasonCheckpoint);
                 BroadcastCurrentMatchState();
                 BroadcastCurrentScoreboard();
                 return;
@@ -1952,6 +2826,14 @@ namespace ValheimDeathrun.Match
             if (CurrentPhase != DeathrunPhase.FinaleDuel)
             {
                 rec.Role = DeathrunRole.Spectator;
+                if (_activeCourse != null)
+                {
+                    TeleportPeerToServer(
+                        rec.PeerId,
+                        DeathrunCourseManager.ToWorld(_activeCourse.SpectatorOffset),
+                        Quaternion.identity,
+                        TeleportReasonSpectator);
+                }
             }
 
             BroadcastCurrentMatchState();
@@ -1970,13 +2852,31 @@ namespace ValheimDeathrun.Match
         private static void HandleSiegeWaveAdvancedServer(int wave)
         {
             ActiveWaveNumber = wave;
+            DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+
             string waveDesc;
             switch (wave)
             {
                 case 1: waveDesc = "WAVE 1: DRAUGR & ARCHERS!"; break;
                 case 2: waveDesc = "WAVE 2: DRAUGR ELITES & VENOM OOZERS!"; break;
                 case 3: waveDesc = "WAVE 3: FENRING WINDOW FLANKERS!"; break;
-                default: waveDesc = "WAVE 4: SIEGE TROLLS APPROACHING!"; break;
+                default: waveDesc = "WAVE 4: THE FORSAKEN HERALD DESCENDS!"; break;
+            }
+
+            if (wave >= 4 && bal.EnableSiegeWave4ForsakenHerald)
+            {
+                DeathrunCourseManager.SetArenaEnvironment("Eikthyr");
+                Vector3 heraldPos = _activeCourse != null && _activeCourse.SiegeSpawnPoints != null && _activeCourse.SiegeSpawnPoints.Count > 0
+                    ? DeathrunCourseManager.ToWorld(_activeCourse.SiegeSpawnPoints[0])
+                    : DeathrunCourseManager.CourseOrigin + new Vector3(0f, 1.5f, -24f);
+                DeathrunMythicTwistsController.TrySpawnWave4ForsakenHeraldServer(heraldPos, bal.SiegeWave4HeraldPrefab);
+
+                if (!GUIManager.IsHeadless() && bal.EnableValkyrieExtractionAndRavenCast)
+                {
+                    DeathrunMythicTwistsController.TriggerRavenCalloutClient(
+                        useMunin: true,
+                        "THE FORSAKEN HERALD ARRIVES! HOLD THE MEADHALL!");
+                }
             }
 
             NotifyLocalBannerAndToast(waveDesc);
@@ -2040,8 +2940,68 @@ namespace ValheimDeathrun.Match
             return true;
         }
 
+        private static bool TrySpendRawSiegeNailsServer(string peerId, int nailCost)
+        {
+            if (nailCost <= 0)
+            {
+                return true;
+            }
+
+            int available = SiegeNails.GetNails(peerId);
+            if (available < nailCost)
+            {
+                return false;
+            }
+
+            SiegeNails.InitializePlayer(peerId, available - nailCost);
+            return true;
+        }
+
+        private static void DestroyRejectedBarricadeZdoServer(ZDOID zdoId)
+        {
+            if (zdoId.IsNone() || ZDOMan.instance == null)
+            {
+                return;
+            }
+
+            ZDO zdo = ZDOMan.instance.GetZDO(zdoId);
+            if (zdo == null || !zdo.IsValid())
+            {
+                return;
+            }
+
+            long myUid = ZDOMan.GetSessionID();
+            if (!zdo.IsOwner())
+            {
+                zdo.SetOwner(myUid);
+            }
+
+            ZDOMan.instance.DestroyZDO(zdo);
+        }
+
+        private static void StampAcceptedBarricadeZdoServer(ZDOID zdoId, int maxHp)
+        {
+            if (zdoId.IsNone() || ZDOMan.instance == null)
+            {
+                return;
+            }
+
+            ZDO zdo = ZDOMan.instance.GetZDO(zdoId);
+            if (zdo == null || !zdo.IsValid())
+            {
+                return;
+            }
+
+            zdo.Persistent = false;
+            zdo.Set(DeathrunZdoKeys.BarricadePiece, true);
+            zdo.Set(DeathrunZdoKeys.CoursePiece, true);
+            zdo.Set(DeathrunZdoKeys.CourseInstanceId, DeathrunCourseManager.ActiveCourseInstanceId);
+            zdo.Set(ZDOVars.s_health, (float)maxHp);
+            DeathrunCourseManager.RegisterTrackedCourseZdo(zdo.m_uid);
+        }
+
         // --------------------------------------------------------------------
-        // Server Roster, Spawns & Helpers
+        // Server Roster, Telemetry, Awards & PartyHub Round Summary
         // --------------------------------------------------------------------
 
         private static void EnterPhaseServer(DeathrunPhase phase, float durationSec)
@@ -2058,6 +3018,225 @@ namespace ValheimDeathrun.Match
             DeathrunCombatFirewall.ActiveFinaleMode = ActiveFinaleMode;
         }
 
+        private static void ResetRoundTelemetryServer()
+        {
+            RoundTelemetry.Clear();
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                GetOrCreateTelemetry(rec.PeerId, rec.DisplayName, rec.IsBot);
+            }
+        }
+
+        private static DeathrunPlayerTelemetry GetOrCreateTelemetry(string peerId, string displayName, bool isBot)
+        {
+            string key = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            if (string.IsNullOrEmpty(key))
+            {
+                key = peerId ?? "unknown";
+            }
+
+            if (!RoundTelemetry.TryGetValue(key, out DeathrunPlayerTelemetry t))
+            {
+                t = new DeathrunPlayerTelemetry
+                {
+                    PeerId = key,
+                    DisplayName = string.IsNullOrWhiteSpace(displayName) ? key : displayName.Trim(),
+                    IsBot = isBot
+                };
+                RoundTelemetry[key] = t;
+            }
+
+            return t;
+        }
+
+        private static DeathrunMatchAwardsData BuildRoundAwardsServer(string winnerSummary)
+        {
+            var awards = new DeathrunMatchAwardsData
+            {
+                WinnerSummary = string.IsNullOrWhiteSpace(winnerSummary) ? "Round Complete" : winnerSummary
+            };
+
+            DeathrunPlayerTelemetry fastest = null;
+            DeathrunPlayerTelemetry topLoki = null;
+            DeathrunPlayerTelemetry topCarpenter = null;
+            DeathrunPlayerTelemetry topDerby = null;
+            PlayerRecord topRunnerProgress = null;
+
+            foreach (DeathrunPlayerTelemetry t in RoundTelemetry.Values)
+            {
+                if (t.BestFinishSec > 0f && (fastest == null || t.BestFinishSec < fastest.BestFinishSec))
+                {
+                    fastest = t;
+                }
+
+                if (t.TrapKills > 0 && (topLoki == null || t.TrapKills > topLoki.TrapKills))
+                {
+                    topLoki = t;
+                }
+
+                if (t.BarricadesRepaired > 0 && (topCarpenter == null || t.BarricadesRepaired > topCarpenter.BarricadesRepaired))
+                {
+                    topCarpenter = t;
+                }
+
+                if (t.DerbyKnockouts > 0 && (topDerby == null || t.DerbyKnockouts > topDerby.DerbyKnockouts))
+                {
+                    topDerby = t;
+                }
+            }
+
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (rec.Role == DeathrunRole.Runner &&
+                    (topRunnerProgress == null || rec.CheckpointIndex > topRunnerProgress.CheckpointIndex))
+                {
+                    topRunnerProgress = rec;
+                }
+            }
+
+            if (fastest != null)
+            {
+                awards.Awards.Add(new DeathrunMatchAwardEntry
+                {
+                    AwardTitle = "Speed Demon",
+                    WinnerName = fastest.DisplayName,
+                    MetricText = $"{fastest.BestFinishSec:0.00}s"
+                });
+            }
+            else if (topRunnerProgress != null && topRunnerProgress.CheckpointIndex > 0)
+            {
+                awards.Awards.Add(new DeathrunMatchAwardEntry
+                {
+                    AwardTitle = "Speed Demon",
+                    WinnerName = topRunnerProgress.DisplayName,
+                    MetricText = $"CP #{topRunnerProgress.CheckpointIndex}"
+                });
+            }
+
+            if (topLoki != null)
+            {
+                awards.Awards.Add(new DeathrunMatchAwardEntry
+                {
+                    AwardTitle = "Hand of Loki",
+                    WinnerName = topLoki.DisplayName,
+                    MetricText = $"{topLoki.TrapKills} trap kill(s)"
+                });
+            }
+
+            if (topCarpenter != null)
+            {
+                awards.Awards.Add(new DeathrunMatchAwardEntry
+                {
+                    AwardTitle = "Master Carpenter",
+                    WinnerName = topCarpenter.DisplayName,
+                    MetricText = $"{topCarpenter.BarricadesRepaired} repair(s)"
+                });
+            }
+
+            if (topDerby != null)
+            {
+                awards.Awards.Add(new DeathrunMatchAwardEntry
+                {
+                    AwardTitle = "Demolition Jarl",
+                    WinnerName = topDerby.DisplayName,
+                    MetricText = $"{topDerby.DerbyKnockouts} KO(s)"
+                });
+            }
+
+            return awards;
+        }
+
+        private static void PublishPartyHubRoundCompletedServer()
+        {
+            if (_publishedRoundSummaryForCurrentRound || (ZNet.instance != null && !ZNet.instance.IsServer()))
+            {
+                return;
+            }
+
+            _publishedRoundSummaryForCurrentRound = true;
+
+            var humanEntries = new List<IDictionary<string, object>>(ServerPlayers.Count);
+            string mvpPeerId = string.Empty;
+            string mvpTitle = string.Empty;
+            float bestMvpScore = -1f;
+
+            var rankedHumans = new List<(PlayerRecord Rec, bool Won, float Score)>(ServerPlayers.Count);
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (rec == null || rec.IsBot || IsSyntheticBotId(rec.PeerId))
+                {
+                    continue;
+                }
+
+                bool won = rec.Role == _roundWinningRole ||
+                           (_roundWinningRole == DeathrunRole.Survivor && rec.Extracted) ||
+                           (CurrentMode == DeathrunGameMode.KnockbackDerby && rec.Role == DeathrunRole.DerbySkater && rec.IsAlive);
+
+                DeathrunPlayerTelemetry tel = RoundTelemetry.TryGetValue(rec.PeerId, out DeathrunPlayerTelemetry existingTel)
+                    ? existingTel
+                    : null;
+
+                float score = (won ? 100f : 0f) +
+                              (rec.CheckpointIndex * 15f) +
+                              (rec.Extracted ? 50f : 0f) +
+                              (tel != null ? (tel.TrapKills * 30f + tel.BarricadesRepaired * 12f + tel.DerbyKnockouts * 35f) : 0f);
+                if (tel != null && tel.BestFinishSec > 0f)
+                {
+                    score += Mathf.Max(0f, 180f - tel.BestFinishSec);
+                }
+
+                rankedHumans.Add((rec, won, score));
+                if (score > bestMvpScore)
+                {
+                    bestMvpScore = score;
+                    mvpPeerId = rec.PeerId;
+                    mvpTitle = rec.Role == DeathrunRole.Loki ? "Hand of Loki" : "Loki's Bane";
+                }
+            }
+
+            rankedHumans.Sort((a, b) => b.Score.CompareTo(a.Score));
+
+            for (int i = 0; i < rankedHumans.Count; i++)
+            {
+                PlayerRecord rec = rankedHumans[i].Rec;
+                bool isMvp = !string.IsNullOrEmpty(mvpPeerId) && DeathrunPeerIdHelper.AreSamePeer(rec.PeerId, mvpPeerId);
+                humanEntries.Add(PartyHubBridge.BuildPlayerEntry(
+                    rec.PeerId,
+                    rec.DisplayName,
+                    rankedHumans[i].Won,
+                    i + 1,
+                    rankedHumans[i].Score,
+                    isMvp,
+                    isMvp ? mvpTitle : string.Empty));
+            }
+
+            int roundIndex = _partyHubLegActive ? _partyHubCurrentRound : 1;
+            int targetRounds = _partyHubLegActive ? _partyHubTargetRounds : 1;
+            bool isLegComplete = !_partyHubLegActive || _partyHubCurrentRound >= _partyHubTargetRounds;
+
+            IDictionary<string, object> payload = PartyHubBridge.BuildRoundCompletedPayload(
+                CurrentMode.ToString(),
+                ActiveCourseName,
+                roundIndex,
+                targetRounds,
+                isLegComplete,
+                humanEntries);
+
+            PartyHubBridge.PublishRoundCompleted(payload);
+        }
+
+        private static bool IsSyntheticBotId(string peerId)
+        {
+            if (string.IsNullOrWhiteSpace(peerId))
+            {
+                return true;
+            }
+
+            string t = peerId.Trim();
+            return t.StartsWith("bot_", StringComparison.OrdinalIgnoreCase) ||
+                   t.StartsWith("ai_", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static void BuildServerRoster(DeathrunGameMode mode, DeathrunBalanceData bal, bool practiceSoloLoki)
         {
             var prevWins = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -2069,7 +3248,6 @@ namespace ValheimDeathrun.Match
             ServerPlayers.Clear();
             var humanIds = new List<string>(16);
 
-            // Include local host player if present
             if (!GUIManager.IsHeadless() && Player.m_localPlayer != null)
             {
                 string localId = DeathrunCombatFirewall.ResolveNormalizedPeerId(Player.m_localPlayer);
@@ -2171,7 +3349,6 @@ namespace ValheimDeathrun.Match
             int desiredLokis = humanIds.Count >= Math.Max(2, bal.LokiRatioThreshold) ? 2 : 1;
             int assignedLokis = 0;
 
-            // Prefer humans who were not recently Loki (anti-repeat queue using List<string>)
             for (int i = 0; i < humanIds.Count && assignedLokis < desiredLokis; i++)
             {
                 string id = humanIds[i];
@@ -2240,7 +3417,7 @@ namespace ValheimDeathrun.Match
                         rec.Role = DeathrunRole.Undead;
                         rec.IsAlive = true;
                         Vector3 spawnPos = ResolveSpawnPositionForRole(DeathrunRole.Undead);
-                        TeleportPeerToServer(rec.PeerId, spawnPos);
+                        TeleportPeerToServer(rec.PeerId, spawnPos, Quaternion.identity, TeleportReasonSiegeSpawn);
                         BroadcastCurrentMatchState();
                         BroadcastCurrentScoreboard();
                     }
@@ -2275,7 +3452,11 @@ namespace ValheimDeathrun.Match
                 pkg.Write(rec.BasaltCharges);
             }
 
-            DeathrunRpcBus.BroadcastMatchState(pkg);
+            byte[] derbyBitmask = CurrentMode == DeathrunGameMode.KnockbackDerby && _derbyGrid != null
+                ? _derbyGrid.ExportIntactBitmask()
+                : null;
+
+            DeathrunRpcBus.BroadcastMatchState(pkg, derbyBitmask, ServerDemisterLeaders);
         }
 
         private static void BroadcastCurrentScoreboard()
@@ -2293,24 +3474,153 @@ namespace ValheimDeathrun.Match
             DeathrunRpcBus.BroadcastScoreboard(list);
         }
 
+        private static void TryBroadcastCustomCourseIfNeededServer(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName) || IsBuiltInCourse(courseName))
+            {
+                return;
+            }
+
+            if (DeathrunCourseManager.TryGetRawCourseFiles(courseName, out string bpText, out string sidecarJson))
+            {
+                byte[] bpGzip = DeathrunCourseCaptureService.CompressGzip(bpText);
+                byte[] sidecarGzip = DeathrunCourseCaptureService.CompressGzip(sidecarJson);
+                DeathrunRpcBus.BroadcastCustomCourse(courseName, bpGzip, sidecarGzip);
+            }
+        }
+
+        private static bool IsBuiltInCourse(string courseName)
+        {
+            for (int i = 0; i < DeathrunCourseManager.BuiltInCourseNames.Length; i++)
+            {
+                if (string.Equals(DeathrunCourseManager.BuiltInCourseNames[i], courseName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void RefreshMistlandsDemisterLeadersServer()
+        {
+            ServerDemisterLeaders.Clear();
+            LeaderSortScratch.Clear();
+
+            List<Player> players = Player.GetAllPlayers();
+            if (players == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < players.Count; i++)
+            {
+                Player p = players[i];
+                if (p == null || p.IsDead())
+                {
+                    continue;
+                }
+
+                string peerId = DeathrunCombatFirewall.ResolveNormalizedPeerId(p);
+                if (ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) && rec.Role == DeathrunRole.Runner && rec.IsAlive)
+                {
+                    float progress = (rec.CheckpointIndex * 1000f) + p.transform.position.z;
+                    LeaderSortScratch.Add((rec.PeerId, progress));
+                }
+            }
+
+            LeaderSortScratch.Sort((a, b) => b.Progress.CompareTo(a.Progress));
+            int count = Math.Min(2, LeaderSortScratch.Count);
+            for (int i = 0; i < count; i++)
+            {
+                ServerDemisterLeaders.Add(LeaderSortScratch[i].PeerId);
+            }
+        }
+
+        private static bool IsLocalPlayerDemisterLeader()
+        {
+            string localKey = GetLocalPeerKey();
+            for (int i = 0; i < ClientDemisterLeaders.Count; i++)
+            {
+                if (DeathrunPeerIdHelper.AreSamePeer(ClientDemisterLeaders[i], localKey))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void EnsureLocalCourseLoadedClient()
         {
-            if (_activeCourse != null &&
-                string.Equals(_activeCourse.CourseName, ActiveCourseName, StringComparison.OrdinalIgnoreCase))
+            string desiredCourse = ActiveCourseName ?? string.Empty;
+            bool needLoad = _activeCourse == null ||
+                            !string.Equals(_activeCourse.CourseName, desiredCourse, StringComparison.OrdinalIgnoreCase);
+
+            if (needLoad)
+            {
+                if (DeathrunCourseManager.ActiveCourse != null &&
+                    string.Equals(DeathrunCourseManager.ActiveCourse.CourseName, desiredCourse, StringComparison.OrdinalIgnoreCase))
+                {
+                    _activeCourse = DeathrunCourseManager.ActiveCourse;
+                }
+                else if (DeathrunCourseManager.LoadCourse(desiredCourse, out _, out CourseSidecarData sidecar))
+                {
+                    _activeCourse = sidecar;
+                }
+            }
+
+            if (_activeCourse == null)
             {
                 return;
             }
 
-            if (DeathrunCourseManager.ActiveCourse != null &&
-                string.Equals(DeathrunCourseManager.ActiveCourse.CourseName, ActiveCourseName, StringComparison.OrdinalIgnoreCase))
+            string courseKey = $"{_activeCourse.CourseName}_{CurrentMode}";
+            if (!string.Equals(_clientLoadedCourseKey, courseKey, StringComparison.OrdinalIgnoreCase))
             {
-                _activeCourse = DeathrunCourseManager.ActiveCourse;
-                return;
+                _clientLoadedCourseKey = courseKey;
+                Vector3 origin = DeathrunCourseManager.CourseOrigin;
+
+                // DR-1: Deterministically spawn GrapplingPoints, portals, checkpoints, and Loki levers on clients
+                DeathrunCourseManager.SpawnClientCourseInteractables(_activeCourse, origin, courseKey);
+
+                if ((DeathrunBalanceConfig.Current?.EnableValkyrieExtractionAndRavenCast ?? true) && !GUIManager.IsHeadless())
+                {
+                    DeathrunMythicTwistsController.SpawnClientMythicVisuals(_activeCourse, origin, CurrentMode);
+                }
             }
 
-            if (DeathrunCourseManager.LoadEmbeddedCourse(ActiveCourseName, out _, out CourseSidecarData sidecar))
+            // DR-4: Deterministically spawn zero-ZDO 363-tile Derby grid on remote clients
+            if (CurrentMode == DeathrunGameMode.KnockbackDerby &&
+                !_clientDerbyGridSpawned &&
+                (ZNet.instance == null || !ZNet.instance.IsServer()))
             {
-                _activeCourse = sidecar;
+                _clientDerbyGridSpawned = true;
+                Vector3 origin = DeathrunCourseManager.CourseOrigin;
+                _derbyGrid = new DerbyGridSimulation(
+                    DerbyGridSimulation.DefaultTiers,
+                    DerbyGridSimulation.DefaultRows,
+                    DerbyGridSimulation.DefaultCols,
+                    origin.x,
+                    origin.y,
+                    origin.z,
+                    0f,
+                    1337);
+                DeathrunCourseManager.SpawnDerbyGridLocalDeterministic(_derbyGrid, origin);
+            }
+        }
+
+        private static void TeleportAllHumanPeersToRoleSpawnsServer(byte reasonCode)
+        {
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (rec == null || rec.IsBot)
+                {
+                    continue;
+                }
+
+                Vector3 spawnPos = ResolveSpawnPositionForRole(rec.Role);
+                TeleportPeerToServer(rec.PeerId, spawnPos, Quaternion.identity, reasonCode);
             }
         }
 
@@ -2363,19 +3673,127 @@ namespace ValheimDeathrun.Match
             return ResolveSpawnPositionForRole(DeathrunRole.Runner);
         }
 
-        private static void TeleportPeerToServer(string peerId, Vector3 worldPos)
+        /// <summary>
+        /// DR-1 Authoritative Teleport: locally detaches grapples &amp; teleports listen-host,
+        /// or unicasts DR_TeleportPeer to remote peer UIDs.
+        /// </summary>
+        private static void TeleportPeerToServer(
+            string peerId,
+            Vector3 worldPos,
+            Quaternion rot = default,
+            byte reasonCode = TeleportReasonCourseStart)
         {
             if (string.IsNullOrEmpty(peerId))
             {
                 return;
             }
 
+            Quaternion safeRot = (rot.x == 0f && rot.y == 0f && rot.z == 0f && rot.w == 0f)
+                ? Quaternion.identity
+                : rot;
+
             if (!GUIManager.IsHeadless() &&
                 Player.m_localPlayer != null &&
                 DeathrunPeerIdHelper.AreSamePeer(peerId, GetLocalPeerKey()))
             {
-                Player.m_localPlayer.TeleportTo(worldPos, Quaternion.identity, false);
+                DeathrunMovementAndGadgets.ForceDetachAllGrapples(Player.m_localPlayer);
+                Player.m_localPlayer.TeleportTo(worldPos, safeRot, false);
+                return;
             }
+
+            long peerUid = ResolvePeerUidByPeerId(peerId);
+            if (peerUid != 0L)
+            {
+                DeathrunRpcBus.SendTeleportPeer(peerUid, worldPos, safeRot, reasonCode);
+            }
+        }
+
+        private static long ResolvePeerUidByPeerId(string peerId)
+        {
+            if (string.IsNullOrEmpty(peerId) || ZNet.instance == null)
+            {
+                return 0L;
+            }
+
+            List<ZNetPeer> peers = ZNet.instance.GetPeers();
+            if (peers != null)
+            {
+                for (int i = 0; i < peers.Count; i++)
+                {
+                    ZNetPeer peer = peers[i];
+                    if (peer == null || peer.m_socket == null)
+                    {
+                        continue;
+                    }
+
+                    string norm = DeathrunPeerIdHelper.NormalizePeerId(peer.m_socket.GetHostName());
+                    if (DeathrunPeerIdHelper.AreSamePeer(norm, peerId))
+                    {
+                        return peer.m_uid;
+                    }
+                }
+            }
+
+            if (DeathrunPeerIdHelper.AreSamePeer(peerId, GetLocalPeerKey()))
+            {
+                return ZNet.GetUID();
+            }
+
+            return 0L;
+        }
+
+        private static bool TryResolveAuthoritativeSenderPositionServer(long senderPeerId, out Vector3 worldPos)
+        {
+            worldPos = Vector3.zero;
+
+            if (DeathrunRpcBus.IsLocalSender(senderPeerId) && !GUIManager.IsHeadless() && Player.m_localPlayer != null)
+            {
+                worldPos = Player.m_localPlayer.transform.position;
+                return true;
+            }
+
+            if (ZNet.instance == null)
+            {
+                return false;
+            }
+
+            ZNetPeer peer = ZNet.instance.GetPeer(senderPeerId);
+            if (peer == null)
+            {
+                return false;
+            }
+
+            if (ZDOMan.instance != null && !peer.m_characterID.IsNone())
+            {
+                ZDO charZdo = ZDOMan.instance.GetZDO(peer.m_characterID);
+                if (charZdo != null && charZdo.IsValid())
+                {
+                    worldPos = charZdo.GetPosition();
+                    return true;
+                }
+            }
+
+            worldPos = peer.GetRefPos();
+            return true;
+        }
+
+        private static List<Vector3> BuildDerbyMountSpawnPositions(Vector3 origin, int count)
+        {
+            int clamped = Mathf.Clamp(count, 2, 12);
+            var list = new List<Vector3>(clamped);
+            float radius = 9.0f;
+            float tier0Y = origin.y + ((DerbyGridSimulation.DefaultTiers - 1) * DerbyGridSimulation.DefaultTierSpacingY) + 0.6f;
+
+            for (int i = 0; i < clamped; i++)
+            {
+                float angle = (i / (float)clamped) * Mathf.PI * 2f;
+                list.Add(new Vector3(
+                    origin.x + Mathf.Cos(angle) * radius,
+                    tier0Y,
+                    origin.z + Mathf.Sin(angle) * radius));
+            }
+
+            return list;
         }
 
         private static void MapWorldPosToDerbyCell(Vector3 worldPos, out int tier, out int row, out int col)
@@ -2441,7 +3859,7 @@ namespace ValheimDeathrun.Match
         {
             if (mode == DeathrunGameMode.DraugrSiege)
             {
-                return 0; // Siege uses 4-wave Horde Director rather than simulated player bots
+                return 0;
             }
 
             if (mode == DeathrunGameMode.LokisGauntlet)
@@ -2449,7 +3867,6 @@ namespace ValheimDeathrun.Match
                 return practiceSoloLoki ? Math.Max(1, requested) : 0;
             }
 
-            // Knockback Derby spawns AI skaters when requested or when playing solo with EnableAiBotsInSolo
             if (ServerPlayers.Count <= 1 &&
                 requested == 0 &&
                 DeathrunConfig.EnableAiBotsInSolo != null &&
@@ -2475,12 +3892,26 @@ namespace ValheimDeathrun.Match
             return count;
         }
 
-        private static int CountUnextractedAliveSurvivors()
+        private static int CountAliveHumanByRole(DeathrunRole role)
         {
             int count = 0;
             foreach (PlayerRecord rec in ServerPlayers.Values)
             {
-                if (rec.Role == DeathrunRole.Survivor && rec.IsAlive && !rec.Extracted)
+                if (!rec.IsBot && rec.Role == role && rec.IsAlive)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        private static int CountUnextractedAliveHumanSurvivors()
+        {
+            int count = 0;
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (!rec.IsBot && rec.Role == DeathrunRole.Survivor && rec.IsAlive && !rec.Extracted)
                 {
                     count++;
                 }
@@ -2503,11 +3934,11 @@ namespace ValheimDeathrun.Match
             return count;
         }
 
-        private static string FindFirstAlivePeerIdByRole(DeathrunRole role)
+        private static string FindFirstAlivePeerIdByRole(DeathrunRole role, bool includeBots)
         {
             foreach (PlayerRecord rec in ServerPlayers.Values)
             {
-                if (rec.Role == role && rec.IsAlive && !rec.IsBot)
+                if (rec.Role == role && rec.IsAlive && (includeBots || !rec.IsBot))
                 {
                     return rec.PeerId;
                 }
@@ -2523,6 +3954,8 @@ namespace ValheimDeathrun.Match
                 if (rec.Role == winningRole || (winningRole == DeathrunRole.Survivor && rec.Extracted))
                 {
                     rec.RoundsWon++;
+                    DeathrunPlayerTelemetry t = GetOrCreateTelemetry(rec.PeerId, rec.DisplayName, rec.IsBot);
+                    t.RoundWins++;
                 }
             }
         }
@@ -2534,6 +3967,8 @@ namespace ValheimDeathrun.Match
                 if (rec.Role == DeathrunRole.DerbySkater && rec.IsAlive)
                 {
                     rec.RoundsWon++;
+                    DeathrunPlayerTelemetry t = GetOrCreateTelemetry(rec.PeerId, rec.DisplayName, rec.IsBot);
+                    t.RoundWins++;
                 }
             }
         }
@@ -2599,6 +4034,34 @@ namespace ValheimDeathrun.Match
             }
 
             return courses[0];
+        }
+
+        private static string ReadOptionString(IDictionary<string, object> options, string key, string fallback)
+        {
+            if (options != null && options.TryGetValue(key, out object raw) && raw != null)
+            {
+                string str = raw.ToString();
+                if (!string.IsNullOrWhiteSpace(str))
+                {
+                    return str.Trim();
+                }
+            }
+
+            return fallback;
+        }
+
+        private static int ReadOptionInt(IDictionary<string, object> options, string key, int fallback)
+        {
+            if (options != null && options.TryGetValue(key, out object raw) && raw != null)
+            {
+                if (raw is int i) return i;
+                if (int.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                {
+                    return parsed;
+                }
+            }
+
+            return fallback;
         }
 
         private static bool IsTextInputFocused()

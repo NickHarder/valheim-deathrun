@@ -1,6 +1,6 @@
 #Name:MeadhallHoldout
 #Creator:ValheimDeathrun
-#Description:Two-story fortified Viking Meadhall on a sky crag with six breachable entryways, upstairs choke loft, Arsenal Resupply Chest, courtyard Valkyrie Bifrost Extraction pad, and perimeter undead graveyard.
+#Description:Two-story fortified Viking Meadhall on a sky crag with six breachable entryways, upstairs choke loft, Arsenal Resupply Chest, courtyard Valkyrie Bifrost Extraction pad, and continuous stone causeways to all six perimeter undead graveyard pads.
 #Category:DeathrunCourse
 #Center:wood_floor
 #SnapPoints
@@ -9,23 +9,71 @@
 0;1.0;2;0;0;0;1;ArsenalCrate
 0;12.0;-30;0;0;0;1;SpectatorSpawn
 #Pieces
-// Ground Floor Meadhall Foundation (15 pieces)
+// Ground Floor Meadhall Foundation — continuous 2m grid X=[-8..8], Z=[-6..6] (63 pieces)
 stone_floor;Building;-8;0;-6;0;0;0;1
+stone_floor;Building;-6;0;-6;0;0;0;1
 stone_floor;Building;-4;0;-6;0;0;0;1
+stone_floor;Building;-2;0;-6;0;0;0;1
 stone_floor;Building;0;0;-6;0;0;0;1
+stone_floor;Building;2;0;-6;0;0;0;1
 stone_floor;Building;4;0;-6;0;0;0;1
+stone_floor;Building;6;0;-6;0;0;0;1
 stone_floor;Building;8;0;-6;0;0;0;1
+stone_floor;Building;-8;0;-4;0;0;0;1
+stone_floor;Building;-6;0;-4;0;0;0;1
+stone_floor;Building;-4;0;-4;0;0;0;1
+stone_floor;Building;-2;0;-4;0;0;0;1
+stone_floor;Building;0;0;-4;0;0;0;1
+stone_floor;Building;2;0;-4;0;0;0;1
+stone_floor;Building;4;0;-4;0;0;0;1
+stone_floor;Building;6;0;-4;0;0;0;1
+stone_floor;Building;8;0;-4;0;0;0;1
+stone_floor;Building;-8;0;-2;0;0;0;1
+stone_floor;Building;-6;0;-2;0;0;0;1
+stone_floor;Building;-4;0;-2;0;0;0;1
+stone_floor;Building;-2;0;-2;0;0;0;1
+stone_floor;Building;0;0;-2;0;0;0;1
+stone_floor;Building;2;0;-2;0;0;0;1
+stone_floor;Building;4;0;-2;0;0;0;1
+stone_floor;Building;6;0;-2;0;0;0;1
+stone_floor;Building;8;0;-2;0;0;0;1
 stone_floor;Building;-8;0;0;0;0;0;1
+stone_floor;Building;-6;0;0;0;0;0;1
 stone_floor;Building;-4;0;0;0;0;0;1
+stone_floor;Building;-2;0;0;0;0;0;1
 stone_floor;Building;0;0;0;0;0;0;1
+stone_floor;Building;2;0;0;0;0;0;1
 stone_floor;Building;4;0;0;0;0;0;1
+stone_floor;Building;6;0;0;0;0;0;1
 stone_floor;Building;8;0;0;0;0;0;1
+stone_floor;Building;-8;0;2;0;0;0;1
+stone_floor;Building;-6;0;2;0;0;0;1
+stone_floor;Building;-4;0;2;0;0;0;1
+stone_floor;Building;-2;0;2;0;0;0;1
+stone_floor;Building;0;0;2;0;0;0;1
+stone_floor;Building;2;0;2;0;0;0;1
+stone_floor;Building;4;0;2;0;0;0;1
+stone_floor;Building;6;0;2;0;0;0;1
+stone_floor;Building;8;0;2;0;0;0;1
+stone_floor;Building;-8;0;4;0;0;0;1
+stone_floor;Building;-6;0;4;0;0;0;1
+stone_floor;Building;-4;0;4;0;0;0;1
+stone_floor;Building;-2;0;4;0;0;0;1
+stone_floor;Building;0;0;4;0;0;0;1
+stone_floor;Building;2;0;4;0;0;0;1
+stone_floor;Building;4;0;4;0;0;0;1
+stone_floor;Building;6;0;4;0;0;0;1
+stone_floor;Building;8;0;4;0;0;0;1
 stone_floor;Building;-8;0;6;0;0;0;1
+stone_floor;Building;-6;0;6;0;0;0;1
 stone_floor;Building;-4;0;6;0;0;0;1
+stone_floor;Building;-2;0;6;0;0;0;1
 stone_floor;Building;0;0;6;0;0;0;1
+stone_floor;Building;2;0;6;0;0;0;1
 stone_floor;Building;4;0;6;0;0;0;1
+stone_floor;Building;6;0;6;0;0;0;1
 stone_floor;Building;8;0;6;0;0;0;1
-// Perimeter Walls with 6 Breachable Entryway Gaps (16 pieces)
+// Perimeter Walls with 6 Breachable Entryway Gaps (15 pieces)
 // South Wall (gap at X=0 for South Main Door)
 stone_wall_4x2;Building;-8;2;-8;0;0;0;1
 stone_wall_4x2;Building;-4;2;-8;0;0;0;1
@@ -61,22 +109,110 @@ wood_floor;Building;2;4;6;0;0;0;1
 wood_floor;Building;6;4;6;0;0;0;1
 wood_beam;Building;-4;5;2;0;0;0;1
 wood_beam;Building;4;5;2;0;0;0;1
-// Courtyard Path & Valkyrie Bifrost Extraction Pad (10 pieces)
+// Continuous South Courtyard Causeway, Valkyrie Extraction Pad & Spawn #6 (0, 1.2, -32) Pad
+stone_floor;Building;0;0;-8;0;0;0;1
+stone_floor;Building;0;0;-10;0;0;0;1
 stone_floor;Building;0;0;-12;0;0;0;1
+stone_floor;Building;0;0;-14;0;0;0;1
 stone_floor;Building;0;0;-16;0;0;0;1
+stone_floor;Building;0;0;-18;0;0;0;1
 stone_floor;Building;0;0;-20;0;0;0;1
+stone_floor;Building;0;0;-22;0;0;0;1
 stone_floor;Building;-2;0;-24;0;0;0;1
 stone_floor;Building;0;0;-24;0;0;0;1
 stone_floor;Building;2;0;-24;0;0;0;1
+stone_floor;Building;-2;0;-26;0;0;0;1
+stone_floor;Building;0;0;-26;0;0;0;1
+stone_floor;Building;2;0;-26;0;0;0;1
+stone_floor;Building;0;0;-28;0;0;0;1
+stone_floor;Building;0;0;-30;0;0;0;1
+stone_floor;Building;-2;0;-32;0;0;0;1
+stone_floor;Building;0;0;-32;0;0;0;1
+stone_floor;Building;2;0;-32;0;0;0;1
+stone_floor;Building;-2;0;-34;0;0;0;1
+stone_floor;Building;0;0;-34;0;0;0;1
+stone_floor;Building;2;0;-34;0;0;0;1
 darkwood_gate;Building;0;1;-26;0;0;0;1
 piece_brazierfloor01;Furniture;-3;1;-24;0;0;0;1
 piece_brazierfloor01;Furniture;3;1;-24;0;0;0;1
-// Perimeter Crag Graveyard Platforms & Lanterns (8 pieces)
-stone_floor;Building;-24;0;0;0;0;0;1
-stone_floor;Building;24;0;0;0;0;0;1
+// Continuous North Causeway & Spawn #3 (0, 1.2, 24) Graveyard Landing Pad
+stone_floor;Building;0;0;8;0;0;0;1
+stone_floor;Building;0;0;10;0;0;0;1
+stone_floor;Building;0;0;12;0;0;0;1
+stone_floor;Building;0;0;14;0;0;0;1
+stone_floor;Building;0;0;16;0;0;0;1
+stone_floor;Building;0;0;18;0;0;0;1
+stone_floor;Building;0;0;20;0;0;0;1
+stone_floor;Building;0;0;22;0;0;0;1
+stone_floor;Building;-2;0;24;0;0;0;1
 stone_floor;Building;0;0;24;0;0;0;1
+stone_floor;Building;2;0;24;0;0;0;1
+stone_floor;Building;-2;0;26;0;0;0;1
+stone_floor;Building;0;0;26;0;0;0;1
+stone_floor;Building;2;0;26;0;0;0;1
+// Continuous West Causeway (with West Doorway Threshold at Z=-2) & Spawn #1 (-24, 1.2, 0) Pad
+stone_floor;Building;-10;0;-2;0;0;0;1
+stone_floor;Building;-12;0;-2;0;0;0;1
+stone_floor;Building;-10;0;0;0;0;0;1
+stone_floor;Building;-12;0;0;0;0;0;1
+stone_floor;Building;-14;0;0;0;0;0;1
+stone_floor;Building;-16;0;0;0;0;0;1
+stone_floor;Building;-18;0;0;0;0;0;1
+stone_floor;Building;-20;0;0;0;0;0;1
+stone_floor;Building;-22;0;0;0;0;0;1
+stone_floor;Building;-24;0;-2;0;0;0;1
+stone_floor;Building;-24;0;0;0;0;0;1
+stone_floor;Building;-24;0;2;0;0;0;1
+stone_floor;Building;-26;0;-2;0;0;0;1
+stone_floor;Building;-26;0;0;0;0;0;1
+stone_floor;Building;-26;0;2;0;0;0;1
+// Continuous East Causeway & Spawn #2 (24, 1.2, 0) Graveyard Landing Pad
+stone_floor;Building;10;0;0;0;0;0;1
+stone_floor;Building;12;0;0;0;0;0;1
+stone_floor;Building;14;0;0;0;0;0;1
+stone_floor;Building;16;0;0;0;0;0;1
+stone_floor;Building;18;0;0;0;0;0;1
+stone_floor;Building;20;0;0;0;0;0;1
+stone_floor;Building;22;0;0;0;0;0;1
+stone_floor;Building;24;0;-2;0;0;0;1
+stone_floor;Building;24;0;0;0;0;0;1
+stone_floor;Building;24;0;2;0;0;0;1
+stone_floor;Building;26;0;-2;0;0;0;1
+stone_floor;Building;26;0;0;0;0;0;1
+stone_floor;Building;26;0;2;0;0;0;1
+// Continuous Southwest Causeway & Spawn #4 (-20, 1.2, -18) Graveyard Landing Pad
+stone_floor;Building;-22;0;-20;0;0;0;1
+stone_floor;Building;-22;0;-18;0;0;0;1
+stone_floor;Building;-22;0;-16;0;0;0;1
+stone_floor;Building;-20;0;-20;0;0;0;1
 stone_floor;Building;-20;0;-18;0;0;0;1
+stone_floor;Building;-20;0;-16;0;0;0;1
+stone_floor;Building;-18;0;-18;0;0;0;1
+stone_floor;Building;-16;0;-18;0;0;0;1
+stone_floor;Building;-14;0;-18;0;0;0;1
+stone_floor;Building;-12;0;-18;0;0;0;1
+stone_floor;Building;-10;0;-18;0;0;0;1
+stone_floor;Building;-8;0;-18;0;0;0;1
+stone_floor;Building;-6;0;-18;0;0;0;1
+stone_floor;Building;-4;0;-18;0;0;0;1
+stone_floor;Building;-2;0;-18;0;0;0;1
+// Continuous Southeast Causeway & Spawn #5 (20, 1.2, -18) Graveyard Landing Pad
+stone_floor;Building;2;0;-18;0;0;0;1
+stone_floor;Building;4;0;-18;0;0;0;1
+stone_floor;Building;6;0;-18;0;0;0;1
+stone_floor;Building;8;0;-18;0;0;0;1
+stone_floor;Building;10;0;-18;0;0;0;1
+stone_floor;Building;12;0;-18;0;0;0;1
+stone_floor;Building;14;0;-18;0;0;0;1
+stone_floor;Building;16;0;-18;0;0;0;1
+stone_floor;Building;18;0;-18;0;0;0;1
+stone_floor;Building;20;0;-20;0;0;0;1
 stone_floor;Building;20;0;-18;0;0;0;1
+stone_floor;Building;20;0;-16;0;0;0;1
+stone_floor;Building;22;0;-20;0;0;0;1
+stone_floor;Building;22;0;-18;0;0;0;1
+stone_floor;Building;22;0;-16;0;0;0;1
+// Interior Lanterns & Hearth Brazier
 piece_walltorch;Furniture;-9;3;0;0;0;0;1
 piece_walltorch;Furniture;9;3;0;0;0;0;1
 piece_brazierfloor01;Furniture;0;1;0;0;0;0;1

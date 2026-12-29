@@ -18,6 +18,7 @@ namespace ValheimDeathrun.Combat
     public static class CharacterSnapshotService
     {
         private const float SkyArenaMinAltitudeY = 5450f;
+        private static readonly long MaxRecoverySnapshotAgeTicks = TimeSpan.FromHours(24).Ticks;
 
         public struct SavedStatusEffect
         {
@@ -37,7 +38,8 @@ namespace ValheimDeathrun.Combat
 
         public sealed class PlayerSnapshot
         {
-            public long WorldUid;
+            public long SavedUtcTicks { get; set; }
+            public long WorldUid { get; set; }
             public long PlayerId;
             public string PlayerName = string.Empty;
             public Vector3 Position;
@@ -48,7 +50,12 @@ namespace ValheimDeathrun.Combat
             public float MaxStamina;
             public float Eitr;
             public float MaxEitr;
-            public bool PvpEnabled;
+            public bool WasPvpEnabled { get; set; }
+            public bool PvpEnabled
+            {
+                get => WasPvpEnabled;
+                set => WasPvpEnabled = value;
+            }
             public bool PublicRefPosition;
             public bool IceShoes;
             public float AirControl = 0.3f;
@@ -130,6 +137,7 @@ namespace ValheimDeathrun.Combat
 
             var snap = new PlayerSnapshot
             {
+                SavedUtcTicks = DateTime.UtcNow.Ticks,
                 WorldUid = ZNet.instance != null ? ZNet.instance.GetWorldUID() : 0L,
                 PlayerId = player.GetPlayerID(),
                 PlayerName = player.GetPlayerName() ?? string.Empty,
@@ -141,7 +149,7 @@ namespace ValheimDeathrun.Combat
                 MaxStamina = player.GetMaxStamina(),
                 Eitr = player.GetEitr(),
                 MaxEitr = player.GetMaxEitr(),
-                PvpEnabled = player.IsPVPEnabled(),
+                WasPvpEnabled = player.IsPVPEnabled(),
                 PublicRefPosition = publicRefPos,
                 IceShoes = player.m_iceShoes,
                 AirControl = player.m_airControl,
@@ -382,6 +390,16 @@ namespace ValheimDeathrun.Combat
             }
         }
 
+        public static bool IsSnapshotStale(long savedUtcTicks, long nowUtcTicks)
+        {
+            return savedUtcTicks > 0L && (nowUtcTicks - savedUtcTicks) > MaxRecoverySnapshotAgeTicks;
+        }
+
+        public static bool IsWorldUidCompatible(long snapshotWorldUid, long currentWorldUid)
+        {
+            return snapshotWorldUid == 0L || currentWorldUid == 0L || snapshotWorldUid == currentWorldUid;
+        }
+
         private static bool TryReadMatchingSnapshot(
             string path,
             long expectedPlayerId,
@@ -397,6 +415,15 @@ namespace ValheimDeathrun.Combat
             string raw = File.ReadAllText(path);
             if (!TryDeserializeRecoverySnapshotFromJson(raw, out PlayerSnapshot candidate))
             {
+                TryArchiveOrDeleteStaleSnapshotFile(path);
+                return false;
+            }
+
+            if (IsSnapshotStale(candidate.SavedUtcTicks, DateTime.UtcNow.Ticks))
+            {
+                TryArchiveOrDeleteStaleSnapshotFile(path);
+                Jotunn.Logger.LogWarning(
+                    $"[ValheimDeathrun.CharacterSnapshotService] Ignored and archived stale (>24h) crash snapshot '{path}' to protect survival gear.");
                 return false;
             }
 
@@ -405,8 +432,10 @@ namespace ValheimDeathrun.Combat
                 return false;
             }
 
-            if (candidate.WorldUid != 0L && currentWorldUid != 0L && candidate.WorldUid != currentWorldUid)
+            if (!IsWorldUidCompatible(candidate.WorldUid, currentWorldUid))
             {
+                Jotunn.Logger.LogWarning(
+                    $"[ValheimDeathrun.CharacterSnapshotService] Skipped crash snapshot for WorldUid={candidate.WorldUid} (current WorldUid={currentWorldUid}).");
                 return false;
             }
 
@@ -420,6 +449,13 @@ namespace ValheimDeathrun.Combat
             {
                 return;
             }
+
+            if (player.IsAttached())
+            {
+                player.AttachStop();
+            }
+
+            player.StopDoodadControl();
 
             // Always guarantee ice shoes off and original movement baselines restored.
             player.m_iceShoes = false;
@@ -441,7 +477,7 @@ namespace ValheimDeathrun.Combat
                 player.m_speed = snap.WalkSpeed;
             }
 
-            player.SetPVP(snap.PvpEnabled);
+            player.SetPVP(snap.WasPvpEnabled);
 
             if (ZNet.instance != null)
             {
@@ -703,7 +739,8 @@ namespace ValheimDeathrun.Combat
 
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "{{\"worldUid\":{0},\"playerId\":{1},\"playerName\":\"{2}\",\"x\":{3:F3},\"y\":{4:F3},\"z\":{5:F3},\"qx\":{6:F5},\"qy\":{7:F5},\"qz\":{8:F5},\"qw\":{9:F5},\"hp\":{10:F2},\"maxHp\":{11:F2},\"stam\":{12:F2},\"maxStam\":{13:F2},\"eitr\":{14:F2},\"maxEitr\":{15:F2},\"pvp\":{16},\"publicRefPos\":{17},\"airControl\":{18:F3},\"jumpForce\":{19:F3},\"jumpForceForward\":{20:F3},\"pushForceScale\":{21:F3},\"runSpeed\":{22:F3},\"walkSpeed\":{23:F3},\"inventoryBase64\":\"{24}\"}}",
+                "{{\"savedUtcTicks\":{0},\"worldUid\":{1},\"playerId\":{2},\"playerName\":\"{3}\",\"x\":{4:F3},\"y\":{5:F3},\"z\":{6:F3},\"qx\":{7:F5},\"qy\":{8:F5},\"qz\":{9:F5},\"qw\":{10:F5},\"hp\":{11:F2},\"maxHp\":{12:F2},\"stam\":{13:F2},\"maxStam\":{14:F2},\"eitr\":{15:F2},\"maxEitr\":{16:F2},\"wasPvpEnabled\":{17},\"pvp\":{17},\"publicRefPos\":{18},\"airControl\":{19:F3},\"jumpForce\":{20:F3},\"jumpForceForward\":{21:F3},\"pushForceScale\":{22:F3},\"runSpeed\":{23:F3},\"walkSpeed\":{24:F3},\"inventoryBase64\":\"{25}\"}}",
+                snap.SavedUtcTicks,
                 snap.WorldUid,
                 snap.PlayerId,
                 escapedName,
@@ -720,7 +757,7 @@ namespace ValheimDeathrun.Combat
                 snap.MaxStamina,
                 snap.Eitr,
                 snap.MaxEitr,
-                snap.PvpEnabled ? "true" : "false",
+                snap.WasPvpEnabled ? "true" : "false",
                 snap.PublicRefPosition ? "true" : "false",
                 snap.AirControl,
                 snap.JumpForce,
@@ -747,6 +784,7 @@ namespace ValheimDeathrun.Combat
                 return false;
             }
 
+            TryExtractJsonLong(json, "savedUtcTicks", out long savedUtcTicks);
             TryExtractJsonLong(json, "worldUid", out long worldUid);
             TryExtractJsonString(json, "playerName", out string rawName);
             TryExtractJsonFloat(json, "qx", out float qx);
@@ -769,7 +807,12 @@ namespace ValheimDeathrun.Combat
             TryExtractJsonFloat(json, "maxStam", out float maxStam);
             TryExtractJsonFloat(json, "eitr", out float eitr);
             TryExtractJsonFloat(json, "maxEitr", out float maxEitr);
-            TryExtractJsonBool(json, "pvp", out bool pvp);
+            bool wasPvpEnabled;
+            if (!TryExtractJsonBool(json, "wasPvpEnabled", out wasPvpEnabled))
+            {
+                TryExtractJsonBool(json, "pvp", out wasPvpEnabled);
+            }
+
             TryExtractJsonBool(json, "publicRefPos", out bool publicRefPos);
 
             if (!TryExtractJsonFloat(json, "airControl", out float airControl) || airControl <= 0f)
@@ -814,6 +857,7 @@ namespace ValheimDeathrun.Combat
 
             snap = new PlayerSnapshot
             {
+                SavedUtcTicks = savedUtcTicks,
                 WorldUid = worldUid,
                 PlayerId = playerId,
                 PlayerName = UnescapeJsonString(rawName ?? string.Empty),
@@ -825,7 +869,7 @@ namespace ValheimDeathrun.Combat
                 MaxStamina = maxStam,
                 Eitr = eitr,
                 MaxEitr = maxEitr,
-                PvpEnabled = pvp,
+                WasPvpEnabled = wasPvpEnabled,
                 PublicRefPosition = publicRefPos,
                 IceShoes = false,
                 AirControl = airControl,
@@ -867,6 +911,29 @@ namespace ValheimDeathrun.Combat
             {
                 Jotunn.Logger.LogWarning(
                     $"[ValheimDeathrun.CharacterSnapshotService] Unable to write crash snapshot: {ex.Message}");
+            }
+        }
+
+        private static void TryArchiveOrDeleteStaleSnapshotFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return;
+            }
+
+            try
+            {
+                string stalePath = path + ".stale";
+                if (File.Exists(stalePath))
+                {
+                    File.Delete(stalePath);
+                }
+
+                File.Move(path, stalePath);
+            }
+            catch
+            {
+                TryDeleteRecoveryCacheFile(path);
             }
         }
 

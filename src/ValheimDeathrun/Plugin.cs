@@ -7,11 +7,14 @@ using Jotunn.Managers;
 using Jotunn.Utils;
 using UnityEngine;
 using ValheimDeathrun.Arena;
+using ValheimDeathrun.Audio;
+using ValheimDeathrun.Camera;
 using ValheimDeathrun.Combat;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
 using ValheimDeathrun.UI;
+using ValheimDeathrun.Visuals;
 
 namespace ValheimDeathrun
 {
@@ -41,6 +44,16 @@ namespace ValheimDeathrun
             DeathrunStateMachine.Initialize();
 
             CommandManager.Instance.AddConsoleCommand(new DeathrunConsoleCommand());
+
+            PartyHubBridge.Register(
+                "Valheim Deathrun, Siege & Derby",
+                PluginVersion,
+                DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value.ToString() : "F8",
+                new[] { "LokisGauntlet", "DraugrSiege", "KnockbackDerby" },
+                () => DeathrunCourseManager.ListAvailableCourses(),
+                spec => DeathrunStateMachine.StartLegFromPartyHub(spec),
+                reason => DeathrunStateMachine.StopLegFromPartyHub(reason),
+                () => DeathrunCrossModMutex.IsOwnedByDeathrun());
 
             if (!_isHeadless)
             {
@@ -79,11 +92,14 @@ namespace ValheimDeathrun
 
         private void OnDestroy()
         {
+            PartyHubBridge.Unregister();
             DeathrunBalanceConfig.OnBalanceChanged -= HandleServerBalanceChanged;
             DeathrunBalanceConfig.DisposeWatcher();
 
             if (Player.m_localPlayer != null)
             {
+                DeathrunMovementAndGadgets.ForceDetachAllGrapples(Player.m_localPlayer);
+                DeathrunMovementAndGadgets.ForceLocalDismount(Player.m_localPlayer);
                 DeathrunMovementAndGadgets.RestorePhysicsDefaults(Player.m_localPlayer);
                 if (CharacterSnapshotService.HasActiveSnapshot)
                 {
@@ -91,12 +107,19 @@ namespace ValheimDeathrun
                 }
             }
 
+            DeathrunMythicTwistsController.ResetAll();
             DeathrunCourseManager.ResetArenaEnvironment();
             DeathrunStateMachine.OnShutdown();
             DeathrunCrossModMutex.ReleaseIfOwned();
 
             if (!_isHeadless)
             {
+                DeathrunGhostController.StopAndCleanup();
+                DeathrunAtmosphereController.Reset();
+                DeathrunKillcamController.CancelKillcam();
+                DeathrunSpectatorCameraPatches.ExitSpectator();
+                DeathrunTacticalRadar.Dispose();
+                VikingVisualCloneFactory.DisposeAll();
                 DeathrunHudOverlay.Dispose();
             }
 
@@ -120,7 +143,7 @@ namespace ValheimDeathrun
         private sealed class DeathrunConsoleCommand : ConsoleCommand
         {
             public override string Name => "dr";
-            public override string Help => "ValheimDeathrun commands: dr <start|stop|practice|freerun|pb|profile|status|menu>";
+            public override string Help => "ValheimDeathrun commands: dr <start|stop|practice|freerun|capture|pb|profile|status|menu>";
             public override bool IsCheat => false;
 
             public override void Run(string[] args)
@@ -147,6 +170,8 @@ namespace ValheimDeathrun
                     "practice siege",
                     "practice derby",
                     "freerun",
+                    "capture MyCourse gauntlet",
+                    "capture MyHoldout siege",
                     "pb",
                     "profile list",
                     "profile load Default",
@@ -225,6 +250,8 @@ namespace ValheimDeathrun
             {
                 if (Player.m_localPlayer != null)
                 {
+                    DeathrunMovementAndGadgets.ForceDetachAllGrapples(Player.m_localPlayer);
+                    DeathrunMovementAndGadgets.ForceLocalDismount(Player.m_localPlayer);
                     DeathrunMovementAndGadgets.RestorePhysicsDefaults(Player.m_localPlayer);
                     if (CharacterSnapshotService.HasActiveSnapshot)
                     {
@@ -237,9 +264,19 @@ namespace ValheimDeathrun
                     DeathrunStateMachine.StopMatchServer("Server shutdown");
                 }
 
+                DeathrunMythicTwistsController.ResetAll();
                 DeathrunCourseManager.ResetArenaEnvironment();
                 DeathrunStateMachine.OnShutdown();
                 DeathrunRpcBus.ResetRegistration();
+                if (!GUIManager.IsHeadless())
+                {
+                    DeathrunGhostController.StopAndCleanup();
+                    DeathrunAtmosphereController.Reset();
+                    DeathrunKillcamController.CancelKillcam();
+                    DeathrunSpectatorCameraPatches.ExitSpectator();
+                    DeathrunTacticalRadar.RestoreOriginalMap();
+                    VikingVisualCloneFactory.DisposeAll();
+                }
                 DeathrunCrossModMutex.ReleaseIfOwned();
             }
         }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 
@@ -203,6 +204,72 @@ namespace ValheimDeathrun.Combat
             _cachedPlayerId = 0L;
         }
 
+        public static void ForceDetachAllGrapples(Player player)
+        {
+            IReadOnlyList<GrapplingPoint> anchors = DeathrunCourseManager.ActiveGrapples;
+            if (anchors != null)
+            {
+                for (int i = 0; i < anchors.Count; i++)
+                {
+                    GrapplingPoint gp = anchors[i];
+                    if (gp != null)
+                    {
+                        gp.Deactivate();
+                    }
+                }
+            }
+
+            AimedGrappleAnchor = null;
+        }
+
+        public static void ForceLocalDismount(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            player.AttachStop();
+            player.StopDoodadControl();
+        }
+
+        public static void ApplyTrapImpulseLocal(Vector3 impulse, float stunSec)
+        {
+            Player local = Player.m_localPlayer;
+            if (local == null || local.IsDead())
+            {
+                return;
+            }
+
+            if (float.IsNaN(impulse.x) || float.IsNaN(impulse.y) || float.IsNaN(impulse.z) ||
+                float.IsInfinity(impulse.x) || float.IsInfinity(impulse.y) || float.IsInfinity(impulse.z))
+            {
+                return;
+            }
+
+            float mag = impulse.magnitude;
+            Vector3 clampedImpulse = mag > 45f ? (impulse * (45f / mag)) : impulse;
+
+            Vector3 nextVel = local.GetVelocity() + clampedImpulse;
+            local.SetVelocity(nextVel);
+
+            if (local.m_body != null)
+            {
+                local.m_body.linearVelocity = nextVel;
+            }
+
+            if (clampedImpulse.sqrMagnitude > 0.0625f)
+            {
+                Vector3 pushDir = clampedImpulse.normalized;
+                local.ApplyPushback(pushDir, Mathf.Clamp(clampedImpulse.magnitude, 2f, 45f));
+
+                if (stunSec > 0.05f)
+                {
+                    local.Stagger(pushDir);
+                }
+            }
+        }
+
         public static bool TryCastGrappleLocal(Player player, float maxRange = 24f)
         {
             if (player == null || player.IsDead())
@@ -268,6 +335,7 @@ namespace ValheimDeathrun.Combat
                 ZDO zdo = nview.GetZDO();
                 if (zdo != null)
                 {
+                    zdo.Persistent = false;
                     zdo.Set(DeathrunZdoKeys.CoursePiece, true);
                     zdo.Set(DeathrunZdoKeys.BasaltPad, true);
 
@@ -380,7 +448,7 @@ namespace ValheimDeathrun.Combat
 
             Vector3 rayOrigin;
             Vector3 rayDir;
-            Camera mainCam = Camera.main;
+            UnityEngine.Camera mainCam = UnityEngine.Camera.main;
             if (mainCam != null)
             {
                 rayOrigin = mainCam.transform.position;
@@ -754,15 +822,15 @@ namespace ValheimDeathrun.Combat
                 return null;
             }
 
-            GrapplingPoint[] points = UnityEngine.Object.FindObjectsByType<GrapplingPoint>(FindObjectsSortMode.None);
-            if (points == null || points.Length == 0)
+            IReadOnlyList<GrapplingPoint> points = DeathrunCourseManager.ActiveGrapples;
+            if (points == null || points.Count == 0)
             {
                 return null;
             }
 
             Vector3 eyePos = player.transform.position + (Vector3.up * 1.5f);
             Vector3 lookDir;
-            Camera mainCam = Camera.main;
+            UnityEngine.Camera mainCam = UnityEngine.Camera.main;
             if (mainCam != null)
             {
                 lookDir = mainCam.transform.forward;
@@ -782,7 +850,7 @@ namespace ValheimDeathrun.Combat
             GrapplingPoint best = null;
             float bestScore = float.MinValue;
 
-            for (int i = 0; i < points.Length; i++)
+            for (int i = 0; i < points.Count; i++)
             {
                 GrapplingPoint gp = points[i];
                 if (gp == null || !gp.isActiveAndEnabled)
@@ -821,6 +889,30 @@ namespace ValheimDeathrun.Combat
             return best;
         }
 
+        public static void GrantFinaleLoadout(Player player, DeathrunFinaleMode mode)
+        {
+            if (player == null || ObjectDB.instance == null)
+            {
+                return;
+            }
+
+            Inventory inv = player.GetInventory();
+            if (inv == null)
+            {
+                return;
+            }
+
+            StripTemporaryLoadout(player);
+            if (CharacterSnapshotService.HasSavedInventory)
+            {
+                player.UnequipAllItems();
+                inv.RemoveAll();
+            }
+
+            GrantFinaleLoadout(player, inv, mode);
+            player.m_visEquipment?.UpdateEquipmentVisuals();
+        }
+
         private static void GrantFinaleLoadout(Player player, Inventory inv, DeathrunFinaleMode finaleMode)
         {
             switch (finaleMode)
@@ -841,8 +933,8 @@ namespace ValheimDeathrun.Combat
                 {
                     ItemDrop.ItemData sledge = CreateAndAddTempItem(inv, "SledgeIron", 1, 0, 0)
                                                ?? CreateAndAddTempItem(inv, "Club", 1, 0, 0);
-                    CreateAndAddTempItem(inv, "BombSiege", 10, 1, 0);
-                    CreateAndAddTempItem(inv, "Hammer", 1, 2, 0);
+                    CreateAndAddTempItem(inv, "Stone", 20, 1, 0);
+                    CreateAndAddTempItem(inv, "BombSiege", 10, 2, 0);
                     if (sledge != null)
                     {
                         player.EquipItem(sledge, false);
@@ -876,6 +968,20 @@ namespace ValheimDeathrun.Combat
 
                     player.SetMaxHealth(100f);
                     player.SetHealth(100f);
+                    break;
+                }
+
+                case DeathrunFinaleMode.AsksvinSkyJoust:
+                {
+                    ItemDrop.ItemData lance = CreateAndAddTempItem(inv, "SpearCarapace", 1, 0, 0)
+                                              ?? CreateAndAddTempItem(inv, "SledgeIron", 1, 0, 0)
+                                              ?? CreateAndAddTempItem(inv, "Club", 1, 0, 0);
+                    CreateAndAddTempItem(inv, "BombSiege", 10, 1, 0);
+                    if (lance != null)
+                    {
+                        player.EquipItem(lance, false);
+                    }
+
                     break;
                 }
             }

@@ -1,56 +1,78 @@
-# ValheimDeathrun (`v1.0.0`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
+# ValheimDeathrun (`v1.1.0`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
 
-**ValheimDeathrun** brings three classic Garry's Mod party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, and siege machinery:
+**ValheimDeathrun** brings three classic Garry's Mod party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery:
 
-1. **Loki's Gauntlet (`LokisGauntlet`)** — Asymmetric trap-master obstacle course (*GMod Deathrun*) with 6 authentic Valheim 1.0 traps, native `GrapplingPoint` chasms, `m_iceShoes` glacier speedways, `BombLava` basalt hops, live millisecond Personal Best speedrun splits, and a selectable 4-room Valhalla 1v1 Finale Duel (including a human **Catapult** basket launch duel!).
-2. **Draugr Barricade Siege (`DraugrSiege`)** — Co-op barricade & holdout (*GMod Zombie Survival*) with a `60s` daylight Fortify phase (`200` Nail Budget, destructible `WearNTear` planks/shields/spikes, `[L]` plank repair), `180s` midnight storm undead waves **plus** eliminated players respawning as 4 playable Undead classes (`FastDraugr`, `VenomOozer`, `FenringLeaper`, `SiegeBrute`), and a `25s` Valkyrie Bifrost Extraction sprint.
-3. **Ice-Skate & Basalt Knockback Derby (`KnockbackDerby`)** — Fast `90s` multi-tier crumbling tile arena (*GMod MelonBomber / Spleef*) across 3 stacked `11 x 11` `MaterialType.Ice` & `MaterialType.Ashstone` grids with `m_iceShoes` carving, cardinal cross-blast `BombSiege` MelonBombs with chain detonations and pickups, knockback sledges & `SpearChitin` harpoons, a clutch `[;]` `BombLava` `FloatingTerrain` save, and Sudden Death perimeter crumble.
+1. **Loki's Gauntlet (`LokisGauntlet`)** — Asymmetric trap-master obstacle course (*GMod Deathrun*) with 6 authentic Valheim 1.0 traps, native `GrapplingPoint` chasms, `m_iceShoes` glacier speedways, `BombLava` basalt hops, optional **Mistlands Demister Gauntlet**, **PB Racing Ghost Wisp** + live checkpoint split badges, and a selectable **5-room Valhalla 1v1 Finale Duel** (including **Catapult Basket Duel** and **Asksvin Sky Joust**!).
+2. **Draugr Barricade Siege (`DraugrSiege`)** — Co-op barricade & holdout (*GMod Zombie Survival*) with a `60s` daylight Fortify phase (`200` Nail Budget, destructible `WearNTear` planks/shields/spikes, `[L]` plank repair, refuelable **Shield Generator Dome**, and allied **Einherjar Defender Guards**), `180s` midnight storm undead waves culminating in a **Wave 4 Forsaken Herald** (`Eikthyr` or `Abomination`) **plus** eliminated players respawning as 4 playable Undead classes (`FastDraugr`, `VenomOozer`, `FenringLeaper`, `SiegeBrute`), and a `25s` **Valkyrie Bifrost Extraction** sprint.
+3. **Ice-Skate & Basalt Knockback Derby (`KnockbackDerby`)** — Fast `90s` multi-tier crumbling tile arena (*GMod MelonBomber / Spleef*) across a zero-ZDO deterministic 3-tier `11 x 11` `Ice` & `Ashstone` grid (`46-byte` bitmask sync) with `m_iceShoes` carving, cardinal cross-blast `BombSiege` MelonBombs with chain detonations and pickups, knockback sledges & `SpearChitin` harpoons, optional **Asksvin Lava Rodeo** mutator, a clutch `[;]` `BombLava` `FloatingTerrain` save, and Sudden Death perimeter crumble.
 
-Built for Steam PC friend groups (`1–16` players, listen-server and headless dedicated-server compatible) with **full 4-mod suite coexistence** alongside `ValheimPropHunt`, `ValheimTTT`, and `ValheimFlood` inside the same r2modman / Gale profile.
+Built for Steam PC friend groups (`1–16` players, listen-server and headless dedicated-server compatible) with **full 4-mod suite coexistence** alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and **`ValheimPartyHub`** inside the same r2modman / Gale profile.
 
 ---
 
-## Game Modes & Built-In Courses (5 Embedded Blueprints)
+## Game Modes & Courses (5 Built-In + Custom `/dr capture` Courses)
 
-| Mode | Arena / Courses | Core Loop & Signature Valheim 1.0 Mechanics |
+| Mode | Built-In Courses | Core Loop & Signature Valheim 1.0 Mechanics |
 | --- | --- | --- |
-| **Loki's Gauntlet** (`LokisGauntlet`) | `BifrostRun`, `AshlandsForgeRun`, `DeepNorthGlacierRun` | 1–2 **Loki** players sprint on an elevated catwalk pulling glowing rune levers (`[E]` or `[L]`) to trigger `DrawbridgeDrop`, `TrollSpringTrap`, `DvergrBallistaVolley`, `RollingCrushers` (`TreeLog` & Deep North `SnowRoller`), `ThorObliteratorStrike` (`Incinerator` `1.2s` telegraph), and `AshlandsFlameJet` (`Cinder`). Runners parkour, grapple (`GrapplingPoint`), ice-skate (`m_iceShoes`), and race to the Valhalla End-Portal for a 1v1 Finale (`CrowbarShoveBridge`, `CatapultBasketDuel`, `InstagibArbalest`, `VikingKnifePit`) or Loki **Free-Run**. |
-| **Draugr Barricade Siege** (`DraugrSiege`) | `MeadhallHoldout` | `60s` Daylight Fortify (`200` nails, `WearNTear` planks/beams/shields/spikes, `[L]` repairs `+80` HP for `8` nails) -> `180s` Midnight Storm (`4` escalating undead waves + fallen Survivors respawning as playable `FastDraugr`, `VenomOozer`, `FenringLeaper`, or `SiegeBrute`) -> `25s` Valkyrie Bifrost Extraction run. |
-| **Knockback Derby** (`KnockbackDerby`) | `GlacierDerbyGrid` | `90s` rounds on 3 stacked `11 x 11` `Ice` (1-hit) & `Ashstone` (2-hit) grids over molten lava. Permanent `m_iceShoes` skating, `[L]` `BombSiege` cardinal cross-blast MelonBombs + chain detonation + `ExtraBomb` / `BlastRange` / `SkateSpeed` pickups, knockback sledges, `SpearChitin` harpoons, `[;]` emergency `BombLava` `FloatingTerrain` tile, and `20s` Sudden Death crumble. |
-
-Solo and small-group play is supported out of the box with **AI Loki TrapBot**, **AI Runner Bots**, **AI Siege Undead Horde**, and **AI Derby Bots**.
+| **Loki's Gauntlet** (`LokisGauntlet`) | `BifrostRun`, `AshlandsForgeRun`, `DeepNorthGlacierRun` + custom captured courses | 1–2 **Loki** players sprint on an elevated catwalk pulling glowing rune levers (`[E]` or `[L]`) to trigger `DrawbridgeDrop`, `TrollSpringTrap`, `DvergrBallistaVolley`, `RollingCrushers` (`TreeLog` & Deep North `SnowRoller`), `ThorObliteratorStrike` (`Incinerator` `1.2s` telegraph), and `AshlandsFlameJet` (`Cinder`). Runners parkour, grapple (`GrapplingPoint`), ice-skate (`m_iceShoes`), race their cyan **PB Ghost Wisp**, and reach the Valhalla End-Portal for a 1v1 Finale (`CrowbarShoveBridge`, `CatapultBasketDuel`, `InstagibArbalest`, `VikingKnifePit`, or **`AsksvinSkyJoust`**) or Loki **Free-Run**. |
+| **Draugr Barricade Siege** (`DraugrSiege`) | `MeadhallHoldout` + custom captured courses | `60s` Daylight Fortify (`200` nails, `WearNTear` planks/beams/shields/spikes, `[L]` repairs `+80` HP for `8` nails, refuelable **Shield Generator Dome**, allied **Einherjar Guards**) -> `180s` Midnight Storm (`4` escalating undead waves + **Wave 4 Forsaken Herald** + fallen Survivors respawning as playable `FastDraugr`, `VenomOozer`, `FenringLeaper`, or `SiegeBrute`) -> `25s` **Valkyrie Bifrost Extraction** run. |
+| **Knockback Derby** (`KnockbackDerby`) | `GlacierDerbyGrid` + custom captured courses | `90s` rounds on 3 stacked `11 x 11` `Ice` (1-hit) & `Ashstone` (2-hit) zero-ZDO grids over molten lava (`46-byte` bitmask sync). Permanent `m_iceShoes` skating, `[L]` `BombSiege` cardinal cross-blast MelonBombs + chain detonation + `ExtraBomb` / `BlastRange` / `SkateSpeed` pickups, knockback sledges, `SpearChitin` harpoons, optional **Asksvin Lava Rodeo**, `[;]` emergency `BombLava` `FloatingTerrain` tile, and `20s` Sudden Death crumble. |
 
 ---
 
-## Live Balance Studio (`DeathrunBalance.json` & `/dr profile`)
+## What's New in `v1.1.0`
 
-- Auto-generates `BepInEx/config/ValheimDeathrun/DeathrunBalance.json` with hot-reload and live `DR_BalanceSync` broadcast to all connected clients.
+- **Hardening (DR-1 – DR-6)**: Deterministic client interactables, `Player.RemovePiece` / `WearNTear.RPC_Remove` piece-protection firewall, sky-arena `Pathfinding.GetTilePos` / `Pathfinding.IsUnderTerrain` NavMesh support, zero-ZDO `363-tile` Derby grid (`46-byte` bitmask sync), widened `CatapultBasketDuel` arenas with anchored catapult legs, and near-zero-GC `OnGUI` HUD rendering.
+- **AI 2.0**:
+  - Replicated **VisEquipment Viking Bot Avatars** (`DR_BotSync`) for AI Runners, AI Loki, Einherjar Guards, and Derby Skaters.
+  - **Loki TrapBot 2.0 (`LokiTrapPredictor`)**: Velocity-leading interception, anti-bait sudden-brake detection, and single-use cluster conservation when `>= 3` runners are alive.
+  - **Derby Skater AI 2.0 (`DerbyBotBrain`)**: Blast-lane & void danger heatmap, safe powerup pursuit, safe-escape verification before placing bombs, sledge swings, and `65%` clutch Tier-2 Basalt saves.
+  - **Siege Einherjar Defender Guards**: Configurable `0–2` allied defenders assisting Survivors in the Meadhall.
+- **Audio, 6-DOF Spectator Camera, Killcam, PB Ghost Wisp & Tactical Radar**:
+  - Dynamic phase music & `AudioMan.SetIndoor` Meadhall acoustics.
+  - Live **Tactical Minimap Radar** (`Minimap.UpdateExplore`) marking traps, checkpoints, portals, and hazards.
+  - **Dual-Mode Spectator Camera** (`GameCamera.UpdateCamera`): Target Orbit (`[LMB]` / `[;]` cycle, scroll zoom `2.5m–14m`) and 6-DOF Freecam (`[RMB]` toggle, `WASD`/`Shift`/`Space`/`Ctrl`) with parameterless Valheim 1.0 right-stick look.
+  - **Multiplayer-Safe Slow-Mo Killcam** (`DR_KillcamEvent`): `2.5s` eased FOV/dolly zoom, damped orbit, edge vignette, and attribution banner (`[Space]` skip) with **zero `Time.timeScale` mutation**.
+  - **PB Racing Ghost Wisp**: `10 Hz` Personal Best trajectory saved under `BepInEx/config/ValheimDeathrun/Ghosts/<course>.ghost.json` (capped at `3000` samples), translucent cyan Wisp playback, and `#44FF88` / `#FF6655` checkpoint split badges.
+  - **RoundEnd Superlative Match Awards (`DR_MatchAwardsSync`)**: Post-round awards summary displayed alongside the scoreboard.
+- **Zero-JSON Custom Course Builder (`/dr capture`)**:
+  - Build any arena in-game and place standard wooden signs tagged with `#runner`, `#loki`, `#portal`, `#extract`, `#spectator`, `#lever:<id>:<Archetype>[:snow][:once]`, `#trap:<id>[:<radius>]`, `#grapple[:<id>]`, `#cp:<n>`, `#wp:<n>`, `#siegespawn`, or `#ice:<hx>:<hz>`.
+  - Run `/dr capture <courseName> [gauntlet|siege|derby]` or use the **Capture Nearby Course** row in `[F8]` Tab 1. Captured courses appear immediately in the Course Picker and replicate to clients via `DR_CustomCourseSync`.
+- **Mythic Valheim 1.0 Twists**: 5th Finale Duel (`AsksvinSkyJoust`), `AsksvinLavaRodeoMutator`, refuelable `SiegeShieldGeneratorDome`, `SiegeWave4ForsakenHerald` (`Eikthyr` / `Abomination`), `ValkyrieExtractionAndRavenCast`, and `MistlandsDemisterGauntlet` — all toggleable live in `[F8]` Tab 2!
+- **ValheimPartyHub Integration**: Zero-dependency AppDomain bridge (`PartyHubBridge`) registering `"Deathrun"` under `"ValheimPartyMods.Providers"` and publishing round results to `"ValheimPartyMods.OnRoundCompleted"` with `"Steam_<id64>"` normalization.
+
+---
+
+## Live Balance Studio (`DeathrunBalance.json` Schema v2 & `/dr profile`)
+
+- Auto-generates `BepInEx/config/ValheimDeathrun/DeathrunBalance.json` (Schema v2 with automatic v1 migration), debounced hot-reload, and live `DR_BalanceSync` broadcast to all connected clients.
 - Ships with **4 built-in presets** (`Default`, `HardcoreClassic`, `ChaosParty`, `SiegeNightmare`) plus custom named profiles saved under `BepInEx/config/ValheimDeathrun/Profiles/<name>.json`.
-- Press **`[F8]`** to open the 3-tab Host & Live Balance Studio modal with real-time `[-]` / `[+]` steppers, match launcher, and per-course Speedrun PB leaderboard.
+- Press **`[F8]`** to open the 3-tab Host & Live Balance Studio modal with dynamic built-in + custom course picker, **Capture Nearby Course** builder row, **Valheim 1.0 Twists & Polish** toggle checkboxes, real-time `[-]` / `[+]` steppers, and per-course Speedrun PB leaderboards.
 
 ---
 
 ## 4-Mod Suite Coexistence Contract (Zero Collisions)
 
-`ValheimDeathrun v1.0.0` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, and `ValheimFlood`:
+`ValheimDeathrun v1.1.0` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
 
 - **BepInEx GUID**: `com.nharder.valheimdeathrun` (depends on `BepInExPack_Valheim 5.4.2360` & `Jötunn 2.30.3`).
 - **4 Conflict-Free Default Hotkeys** (rebindable via BepInEx config):
   - **`F8`** — Host Control & Live Balance Studio Menu
-  - **`F9`** — Live Match Scoreboard & Speedrun Splits
+  - **`F9`** — Live Match Scoreboard, Speedrun Splits & Match Awards
   - **`L`** — Primary Action (Loki quick-trigger lever / Runner `GrapplingPoint` cast / Siege `+80 HP` barricade repair / Derby drop `BombSiege` MelonBomb)
-  - **`;` (`Semicolon`)** — Secondary Action (Spectator cycle / Undead class cycle / Derby clutch `BombLava` `FloatingTerrain` save)
+  - **`;` (`Semicolon`)** — Secondary Action (Spectator orbit cycle alongside `LMB` & `RMB` Freecam / Siege Undead class cycle / Derby clutch `BombLava` `FloatingTerrain` save)
 - **Disjoint World Sector (SE Quadrant)**: Sky sector centered at **`(4096, 5600, -4096)`** (`>= 8,192m` from Prop Hunt & TTT, `11,585m` from Flood, `5,793m` from world spawn `(0, 0)`).
 - **AppDomain Cross-Mod Mutex**: Guards `AppDomain.CurrentDomain` key `"ValheimPartyMods.ActiveGamemode"` with token `"Deathrun"` and stays 100% dormant when idle.
-- **Character & World Safety**: Crash-safe pre-match snapshots (`BepInEx/config/ValheimDeathrun/Snapshots/`), `Game.SavePlayerProfile(bool, bool)` / `Skills.OnDeath()` / `Player.CreateTombStone()` protection during matches, strict `dr_*` ZDO keys, ownership-claiming ZDO teardown, and full `EnvMan` & `m_iceShoes` physics restoration.
+- **Character & World Safety**: Crash-safe pre-match snapshots (`BepInEx/config/ValheimDeathrun/Snapshots/`), `Game.SavePlayerProfile(bool, bool)` / `Skills.OnDeath()` / `Player.CreateTombStone()` protection during matches, `Player.RemovePiece` / `WearNTear.RPC_Remove` piece firewall, strict `dr_*` ZDO keys, ownership-claiming ZDO teardown, and full `EnvMan` & `m_iceShoes` physics restoration.
 
 ---
 
 ## Commands
 
-- `/dr start [gauntlet|siege|derby] [course]` — Start selected mode & course.
+- `/dr start [gauntlet|siege|derby] [course]` — Start selected mode & built-in/custom course.
 - `/dr stop` — Gracefully end match, restore player snapshots, sweep sky ZDOs, and release the suite mutex.
-- `/dr practice [runner|loki|siege|derby]` — Launch solo or co-op practice with AI bots.
+- `/dr practice [runner|loki|siege|derby]` — Launch solo or co-op practice with AI 2.0 bots.
+- `/dr capture <courseName> [gauntlet|siege|derby]` — Capture nearby world pieces & `#` marker signs into a playable custom course.
 - `/dr freerun` — Loki toggles Free-Run mode (disables traps for a pure race + melee finale).
 - `/dr pb [course]` — Display Personal Best speedrun records.
 - `/dr profile <save|load|list|reset> [name]` — Manage `DeathrunBalance.json` profiles live with RPC sync.
@@ -62,7 +84,7 @@ Solo and small-group play is supported out of the box with **AI Loki TrapBot**, 
 ## Installation
 
 1. Install **`denikson-BepInExPack_Valheim` (`5.4.2360`)** and **`ValheimModding-Jotunn` (`2.30.3`)** in r2modman, Gale, or your Valheim dedicated server.
-2. Import `ValheimDeathrun-1.0.0.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
+2. Import `ValheimDeathrun-1.1.0.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
 3. For dedicated servers, launch via `./start_server_bepinex.sh` with `-crossplay` disabled.
 
 ---

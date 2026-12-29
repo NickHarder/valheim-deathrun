@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Camera;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
@@ -10,21 +11,102 @@ using ValheimDeathrun.Match;
 namespace ValheimDeathrun.UI
 {
     /// <summary>
-    /// IMGUI HUD overlay for ValheimDeathrun v1.0.0:
-    /// - Speedrun millisecond timer &amp; PB delta (-0.42s green / +1.15s red)
-    /// - Grapple / Loki trap / Siege repair reticle hint
+    /// Near-zero-GC IMGUI HUD overlay for ValheimDeathrun v1.1.0:
+    /// - Cached static GUILayoutOption[] arrays &amp; dirty-checked HUD strings (DR-6)
+    /// - Speedrun timer, PB delta &amp; PB Ghost checkpoint split badge (#44FF88 / #FF6655)
+    /// - Killcam subtle edge vignette &amp; center-bottom attribution banner ([Space] Skip)
+    /// - Dual-mode Spectator Camera bar (Freecam [RMB] / Orbit [LMB or ;])
     /// - Draugr Siege Nail Budget, Wave 1-4 &amp; Extraction countdown HUD
     /// - Knockback Derby MelonBomb, Blast Range, Basalt Clutch &amp; Sudden Death HUD
-    /// - [F9] Scoreboard overlay &amp; Spectator banner
+    /// - [F9] Scoreboard overlay &amp; RoundEnd Superlative Match Awards card
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
     public static class DeathrunHudOverlay
     {
+        // Cached static GUILayoutOption[] to eliminate per-frame array allocations in OnGUI (DR-6)
+        private static readonly GUILayoutOption[] OptWidth190 = { GUILayout.Width(190f) };
+        private static readonly GUILayoutOption[] OptWidth180 = { GUILayout.Width(180f) };
+        private static readonly GUILayoutOption[] OptWidth170 = { GUILayout.Width(170f) };
+        private static readonly GUILayoutOption[] OptWidth120 = { GUILayout.Width(120f) };
+        private static readonly GUILayoutOption[] OptWidth95 = { GUILayout.Width(95f) };
+        private static readonly GUILayoutOption[] OptWidth55 = { GUILayout.Width(55f) };
+
         private static bool _initialized;
         private static string _transientBannerText = string.Empty;
         private static float _transientBannerUntil;
         private static string _reticleHintText = string.Empty;
         private static bool _reticleHighlighted;
+
+        // Dirty-checked cached HUD strings (DR-6)
+        private static DeathrunGameMode _cachedTopMode = (DeathrunGameMode)(-1);
+        private static DeathrunPhase _cachedTopPhase = (DeathrunPhase)(-1);
+        private static DeathrunFinaleMode _cachedTopFinale = (DeathrunFinaleMode)(-1);
+        private static string _cachedTopCourse = string.Empty;
+        private static int _cachedTopWave = -1;
+        private static int _cachedTopRemSec = -1;
+        private static bool _cachedTopFreeRun;
+        private static string _cachedTopTitleText = string.Empty;
+
+        private static DeathrunRole _cachedRoleBarRole = (DeathrunRole)(-1);
+        private static DeathrunPhase _cachedRoleBarPhase = (DeathrunPhase)(-1);
+        private static int _cachedRoleBarAlive = -1;
+        private static int _cachedRoleBarCheckpoint = -1;
+        private static string _cachedRoleBarText = string.Empty;
+
+        private static int _cachedGauntletTimerKey = -1;
+        private static string _cachedGauntletTimerText = "00:00.000";
+        private static int _cachedPbDeltaKey = int.MinValue;
+        private static int _cachedPbValueKey = int.MinValue;
+        private static DeathrunPhase _cachedPbPhase = (DeathrunPhase)(-1);
+        private static string _cachedPbText = "Course PB: --:--.---";
+        private static bool _cachedPbAhead;
+        private static bool _cachedPbHasLiveDelta;
+
+        private static DeathrunRole _cachedGauntletFooterRole = (DeathrunRole)(-1);
+        private static int _cachedGauntletLives = -1;
+        private static int _cachedGauntletBasalt = -1;
+        private static int _cachedGauntletConfigLives = -1;
+        private static int _cachedGauntletCp = -1;
+        private static string _cachedGauntletFooterText = string.Empty;
+
+        private static DeathrunPhase _cachedSiegePhase = (DeathrunPhase)(-1);
+        private static int _cachedSiegeWave = -1;
+        private static int _cachedSiegeRemSec = -1;
+        private static string _cachedSiegeHeaderText = string.Empty;
+        private static DeathrunRole _cachedSiegeRole = (DeathrunRole)(-1);
+        private static UndeadClass _cachedSiegeUndeadClass = (UndeadClass)(-1);
+        private static int _cachedSiegeNails = -1;
+        private static int _cachedSiegeRepairCost = -1;
+        private static int _cachedSiegeRepairHp = -1;
+        private static string _cachedSiegeLine1Text = string.Empty;
+        private static string _cachedSiegeLine2Text = string.Empty;
+
+        private static DeathrunPhase _cachedDerbyPhase = (DeathrunPhase)(-1);
+        private static bool _cachedDerbySuddenDeath;
+        private static int _cachedDerbyRemSec = -1;
+        private static string _cachedDerbyHeaderText = string.Empty;
+        private static int _cachedDerbyAvailBombs = -1;
+        private static int _cachedDerbyMaxBombs = -1;
+        private static int _cachedDerbyBlastRange = -1;
+        private static int _cachedDerbyBasalt = -1;
+        private static string _cachedDerbyLine1Text = string.Empty;
+        private static string _cachedDerbyLine2Text = string.Empty;
+
+        private static bool _cachedSpecCamActive;
+        private static bool _cachedSpecFreecam;
+        private static string _cachedSpecTarget = string.Empty;
+        private static string _cachedSpecKey = string.Empty;
+        private static string _cachedSpecBannerText = string.Empty;
+
+        private static KeyCode _cachedMenuKey = KeyCode.None;
+        private static KeyCode _cachedScoreKey = KeyCode.None;
+        private static KeyCode _cachedActionKey = KeyCode.None;
+        private static KeyCode _cachedSecondaryKey = KeyCode.None;
+        private static string _cachedHotkeyStripText = string.Empty;
+
+        private static DeathrunGameMode _cachedScoreMode = (DeathrunGameMode)(-1);
+        private static string _cachedScoreCourse = string.Empty;
+        private static string _cachedScoreHeaderText = string.Empty;
 
         private static GUIStyle _panelStyle;
         private static GUIStyle _topTitleStyle;
@@ -33,6 +115,8 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _pbAheadStyle;
         private static GUIStyle _pbBehindStyle;
         private static GUIStyle _pbNeutralStyle;
+        private static GUIStyle _splitBadgeAheadStyle;
+        private static GUIStyle _splitBadgeBehindStyle;
         private static GUIStyle _reticleStyle;
         private static GUIStyle _reticleHotStyle;
         private static GUIStyle _bannerStyle;
@@ -40,8 +124,22 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _hotkeyStripStyle;
         private static GUIStyle _scoreHeaderStyle;
         private static GUIStyle _scoreRowStyle;
+        private static GUIStyle _killcamCauseStyle;
+        private static GUIStyle _killcamKillerStyle;
+        private static GUIStyle _killcamHintStyle;
+        private static GUIStyle _awardsHeaderStyle;
+        private static GUIStyle _awardsSummaryStyle;
+        private static GUIStyle _awardsTitleStyle;
+        private static GUIStyle _awardsWinnerStyle;
+        private static GUIStyle _awardsMetricStyle;
+
         private static Texture2D _panelTex;
         private static Texture2D _bannerTex;
+        private static Texture2D _vignetteTex;
+        private static Texture2D _killcamBoxTex;
+        private static Texture2D _splitAheadTex;
+        private static Texture2D _splitBehindTex;
+        private static Texture2D _awardsBoxTex;
 
         public static bool IsScoreboardVisible { get; set; }
 
@@ -58,6 +156,7 @@ namespace ValheimDeathrun.UI
             _transientBannerUntil = 0f;
             _reticleHintText = string.Empty;
             _reticleHighlighted = false;
+            ResetDirtyCaches();
         }
 
         public static void Dispose()
@@ -67,6 +166,7 @@ namespace ValheimDeathrun.UI
             _transientBannerText = string.Empty;
             _reticleHintText = string.Empty;
             _panelStyle = null;
+            ResetDirtyCaches();
         }
 
         public static void SetTransientBanner(string text, float durationSec = 3.5f)
@@ -99,60 +199,145 @@ namespace ValheimDeathrun.UI
             }
 
             bool inMatch = DeathrunStateMachine.IsMatchActive;
+            bool killcamActive = DeathrunKillcamController.IsKillcamActive;
+            bool specCamActive = DeathrunSpectatorCameraPatches.IsSpectatorCamActive;
+            bool hasSplitBadge = DeathrunGhostController.ActiveSplitBadgeRemainingSec > 0f &&
+                                 !string.IsNullOrEmpty(DeathrunGhostController.ActiveSplitBadgeText);
+            DeathrunMatchAwardsData awards = DeathrunStateMachine.LatestMatchAwards;
+            bool showAwards = awards != null &&
+                              (DeathrunStateMachine.CurrentPhase == DeathrunPhase.RoundEnd ||
+                               !inMatch ||
+                               IsScoreboardVisible);
             bool showScoreboard = IsScoreboardVisible ||
                                   (inMatch && DeathrunStateMachine.CurrentPhase == DeathrunPhase.RoundEnd);
+            bool showTransient = !string.IsNullOrEmpty(_transientBannerText) &&
+                                 Time.unscaledTime < _transientBannerUntil;
 
-            if (!inMatch && !showScoreboard && Time.unscaledTime >= _transientBannerUntil)
+            if (!inMatch && !showScoreboard && !showTransient && !killcamActive && !specCamActive && !hasSplitBadge && !showAwards)
             {
                 return;
             }
 
             EnsureStyles();
 
+            if (killcamActive)
+            {
+                DrawKillcamVignette();
+            }
+
             if (inMatch)
             {
-                DrawTopStatusBar();
-                DrawModeSpecificHud();
+                int aliveCount = CountAliveAndLocalCheckpoint(out int localCheckpoint);
+                DrawTopStatusBar(aliveCount, localCheckpoint);
+                DrawModeSpecificHud(localCheckpoint);
                 DrawReticleHint();
-                DrawSpectatorBanner();
                 DrawHotkeyStrip();
             }
 
-            if (!string.IsNullOrEmpty(_transientBannerText) && Time.unscaledTime < _transientBannerUntil)
+            if (hasSplitBadge)
+            {
+                DrawPbSplitBadge();
+            }
+
+            if (killcamActive)
+            {
+                DrawKillcamBanner();
+            }
+            else if (specCamActive || (inMatch && DeathrunStateMachine.LocalRole == DeathrunRole.Spectator))
+            {
+                DrawSpectatorBanner(specCamActive);
+            }
+
+            if (showTransient)
             {
                 DrawTransientBanner();
             }
 
             if (showScoreboard)
             {
-                DrawScoreboardOverlay();
+                float scoreboardBottomY = DrawScoreboardOverlay(showAwards);
+                if (showAwards)
+                {
+                    DrawMatchAwardsCard(awards, scoreboardBottomY + 10f);
+                }
+            }
+            else if (showAwards)
+            {
+                DrawMatchAwardsCard(awards, -1f);
             }
         }
 
-        private static void DrawTopStatusBar()
+        private static void DrawTopStatusBar(int aliveCount, int localCheckpoint)
         {
-            float barWidth = 560f;
+            float barWidth = 580f;
             float barHeight = 56f;
             Rect rect = new Rect((Screen.width - barWidth) * 0.5f, 14f, barWidth, barHeight);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
-            string modeLabel = FormatModeName(DeathrunStateMachine.CurrentMode);
-            string phaseLabel = FormatPhaseLabel();
-            string freeRunBadge = DeathrunStateMachine.IsFreeRunActive ? "  [FREE-RUN]" : string.Empty;
-            string countdown = FormatMinutesSeconds(DeathrunStateMachine.PhaseRemainingSec);
+            DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
+            DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
+            DeathrunFinaleMode finale = DeathrunStateMachine.ActiveFinaleMode;
+            string course = DeathrunStateMachine.ActiveCourseName ?? string.Empty;
+            int wave = Mathf.Clamp(DeathrunStateMachine.ActiveWaveNumber, 1, 4);
+            int remSec = Mathf.CeilToInt(Mathf.Max(0f, DeathrunStateMachine.PhaseRemainingSec));
+            bool freeRun = DeathrunStateMachine.IsFreeRunActive;
+
+            if (mode != _cachedTopMode ||
+                phase != _cachedTopPhase ||
+                finale != _cachedTopFinale ||
+                wave != _cachedTopWave ||
+                remSec != _cachedTopRemSec ||
+                freeRun != _cachedTopFreeRun ||
+                !string.Equals(course, _cachedTopCourse, StringComparison.Ordinal))
+            {
+                _cachedTopMode = mode;
+                _cachedTopPhase = phase;
+                _cachedTopFinale = finale;
+                _cachedTopWave = wave;
+                _cachedTopRemSec = remSec;
+                _cachedTopFreeRun = freeRun;
+                _cachedTopCourse = course;
+
+                string modeLabel = FormatModeName(mode);
+                string phaseLabel = FormatPhaseLabel(phase, wave, finale);
+                string countdown = FormatMinutesSecondsInt(remSec);
+                string freeRunBadge = freeRun ? "  [FREE-RUN]" : string.Empty;
+                _cachedTopTitleText = $"{modeLabel}  •  {course}  •  {phaseLabel} ({countdown}){freeRunBadge}";
+            }
+
+            DeathrunRole role = DeathrunStateMachine.LocalRole;
+            if (role != _cachedRoleBarRole ||
+                phase != _cachedRoleBarPhase ||
+                aliveCount != _cachedRoleBarAlive ||
+                localCheckpoint != _cachedRoleBarCheckpoint)
+            {
+                _cachedRoleBarRole = role;
+                _cachedRoleBarPhase = phase;
+                _cachedRoleBarAlive = aliveCount;
+                _cachedRoleBarCheckpoint = localCheckpoint;
+
+                if (mode == DeathrunGameMode.LokisGauntlet && role == DeathrunRole.Runner)
+                {
+                    _cachedRoleBarText = $"Role: {role}   |   Alive: {aliveCount}   |   CP: {localCheckpoint}   |   Phase: {phase}";
+                }
+                else
+                {
+                    _cachedRoleBarText = $"Role: {role}   |   Alive: {aliveCount}   |   Mode Phase: {phase}";
+                }
+            }
 
             GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 6f, rect.width - 24f, rect.height - 12f));
-            GUILayout.Label($"{modeLabel}  •  {DeathrunStateMachine.ActiveCourseName}  •  {phaseLabel} ({countdown}){freeRunBadge}", _topTitleStyle);
-            GUILayout.Label($"Role: {DeathrunStateMachine.LocalRole}   |   Alive: {CountAlivePlayers()}   |   Mode Phase: {DeathrunStateMachine.CurrentPhase}", _roleStyle);
+            GUILayout.Label(_cachedTopTitleText, _topTitleStyle);
+            GUILayout.Label(_cachedRoleBarText, _roleStyle);
             GUILayout.EndArea();
         }
 
-        private static void DrawModeSpecificHud()
+        private static void DrawModeSpecificHud(int localCheckpoint)
         {
             switch (DeathrunStateMachine.CurrentMode)
             {
                 case DeathrunGameMode.LokisGauntlet:
-                    DrawGauntletHud();
+                    DrawGauntletHud(localCheckpoint);
                     break;
                 case DeathrunGameMode.DraugrSiege:
                     DrawSiegeHud();
@@ -163,47 +348,100 @@ namespace ValheimDeathrun.UI
             }
         }
 
-        private static void DrawGauntletHud()
+        private static void DrawGauntletHud(int localCheckpoint)
         {
             float boxW = 248f;
             float boxH = 88f;
             Rect rect = new Rect(Screen.width - boxW - 18f, 16f, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
-            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
-            GUILayout.Label(FormatSplitTime(DeathrunStateMachine.RoundElapsedSec), _timerStyle);
+            float elapsed = Mathf.Max(0f, DeathrunStateMachine.RoundElapsedSec);
+            // Dirty-check speedrun clock at 10 Hz (0.1s) while running or integer seconds otherwise to keep GC near zero
+            int timerKey = DeathrunStateMachine.CurrentPhase == DeathrunPhase.Running
+                ? Mathf.FloorToInt(elapsed * 10f)
+                : Mathf.FloorToInt(elapsed) * 10;
+            if (timerKey != _cachedGauntletTimerKey)
+            {
+                _cachedGauntletTimerKey = timerKey;
+                _cachedGauntletTimerText = FormatSplitTime(timerKey * 0.1f);
+            }
 
             float pb = DeathrunStateMachine.LocalCoursePersonalBestSec;
-            if (pb > 0f && DeathrunStateMachine.CurrentPhase == DeathrunPhase.Running)
+            DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
+            int pbKey = Mathf.RoundToInt(pb * 100f);
+            int deltaKey = pb > 0f && phase == DeathrunPhase.Running
+                ? Mathf.RoundToInt((elapsed - pb) * 10f)
+                : int.MinValue;
+
+            if (pbKey != _cachedPbValueKey || deltaKey != _cachedPbDeltaKey || phase != _cachedPbPhase)
             {
-                float delta = DeathrunStateMachine.RoundElapsedSec - pb;
-                string deltaText = delta <= 0f
-                    ? string.Format(CultureInfo.InvariantCulture, "PB Delta: -{0:0.00}s (PB {1})", Mathf.Abs(delta), FormatSplitTime(pb))
-                    : string.Format(CultureInfo.InvariantCulture, "PB Delta: +{0:0.00}s (PB {1})", delta, FormatSplitTime(pb));
-                GUILayout.Label(deltaText, delta <= 0f ? _pbAheadStyle : _pbBehindStyle);
-            }
-            else if (pb > 0f)
-            {
-                GUILayout.Label("Course PB: " + FormatSplitTime(pb), _pbNeutralStyle);
-            }
-            else
-            {
-                GUILayout.Label("Course PB: --:--.---", _pbNeutralStyle);
+                _cachedPbValueKey = pbKey;
+                _cachedPbDeltaKey = deltaKey;
+                _cachedPbPhase = phase;
+
+                if (pb > 0f && phase == DeathrunPhase.Running)
+                {
+                    float delta = deltaKey * 0.1f;
+                    _cachedPbHasLiveDelta = true;
+                    _cachedPbAhead = delta <= 0f;
+                    _cachedPbText = delta <= 0f
+                        ? string.Format(CultureInfo.InvariantCulture, "PB Delta: -{0:0.0}s (PB {1})", Mathf.Abs(delta), FormatSplitTime(pb))
+                        : string.Format(CultureInfo.InvariantCulture, "PB Delta: +{0:0.0}s (PB {1})", delta, FormatSplitTime(pb));
+                }
+                else if (pb > 0f)
+                {
+                    _cachedPbHasLiveDelta = false;
+                    _cachedPbText = "Course PB: " + FormatSplitTime(pb);
+                }
+                else
+                {
+                    _cachedPbHasLiveDelta = false;
+                    _cachedPbText = "Course PB: --:--.---";
+                }
             }
 
-            if (DeathrunStateMachine.LocalRole == DeathrunRole.Runner)
+            DeathrunRole role = DeathrunStateMachine.LocalRole;
+            int lives = DeathrunStateMachine.LocalLivesRemaining;
+            int basalt = DeathrunStateMachine.LocalBasaltCharges;
+            int cfgLives = DeathrunBalanceConfig.Current.CheckpointLives;
+
+            if (role != _cachedGauntletFooterRole ||
+                lives != _cachedGauntletLives ||
+                basalt != _cachedGauntletBasalt ||
+                cfgLives != _cachedGauntletConfigLives ||
+                localCheckpoint != _cachedGauntletCp)
             {
-                int lives = DeathrunStateMachine.LocalLivesRemaining;
-                string livesText = DeathrunBalanceConfig.Current.CheckpointLives > 0
-                    ? $"Checkpoint Lives: {lives}  |  Basalt: {DeathrunStateMachine.LocalBasaltCharges}"
-                    : $"Hardcore 1-Life  |  Basalt: {DeathrunStateMachine.LocalBasaltCharges}";
-                GUILayout.Label(livesText, _roleStyle);
-            }
-            else if (DeathrunStateMachine.LocalRole == DeathrunRole.Loki)
-            {
-                GUILayout.Label("Loki Catwalk — [E] or [L] Fire Traps", _roleStyle);
+                _cachedGauntletFooterRole = role;
+                _cachedGauntletLives = lives;
+                _cachedGauntletBasalt = basalt;
+                _cachedGauntletConfigLives = cfgLives;
+                _cachedGauntletCp = localCheckpoint;
+
+                if (role == DeathrunRole.Runner)
+                {
+                    _cachedGauntletFooterText = cfgLives > 0
+                        ? $"CP {localCheckpoint}  |  Lives: {lives}  |  Basalt: {basalt}"
+                        : $"CP {localCheckpoint}  |  1-Life  |  Basalt: {basalt}";
+                }
+                else if (role == DeathrunRole.Loki)
+                {
+                    _cachedGauntletFooterText = "Loki Catwalk — [E] or [L] Fire Traps";
+                }
+                else
+                {
+                    _cachedGauntletFooterText = string.Empty;
+                }
             }
 
+            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
+            GUILayout.Label(_cachedGauntletTimerText, _timerStyle);
+            GUILayout.Label(
+                _cachedPbText,
+                _cachedPbHasLiveDelta ? (_cachedPbAhead ? _pbAheadStyle : _pbBehindStyle) : _pbNeutralStyle);
+            if (!string.IsNullOrEmpty(_cachedGauntletFooterText))
+            {
+                GUILayout.Label(_cachedGauntletFooterText, _roleStyle);
+            }
             GUILayout.EndArea();
         }
 
@@ -214,40 +452,72 @@ namespace ValheimDeathrun.UI
             Rect rect = new Rect(Screen.width - boxW - 18f, 16f, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
+            DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
+            int wave = Mathf.Clamp(DeathrunStateMachine.ActiveWaveNumber, 1, 4);
+            int remSec = Mathf.CeilToInt(Mathf.Max(0f, DeathrunStateMachine.PhaseRemainingSec));
+
+            if (phase != _cachedSiegePhase || wave != _cachedSiegeWave || remSec != _cachedSiegeRemSec)
+            {
+                _cachedSiegePhase = phase;
+                _cachedSiegeWave = wave;
+                _cachedSiegeRemSec = remSec;
+
+                if (phase == DeathrunPhase.Fortify)
+                {
+                    _cachedSiegeHeaderText = $"FORTIFY MEADHALL — {remSec}s";
+                }
+                else if (phase == DeathrunPhase.Siege)
+                {
+                    _cachedSiegeHeaderText = $"MIDNIGHT STORM — WAVE {wave} / 4";
+                }
+                else if (phase == DeathrunPhase.Extraction)
+                {
+                    _cachedSiegeHeaderText = $"VALKYRIE EXTRACTION — {remSec}s!";
+                }
+                else
+                {
+                    _cachedSiegeHeaderText = $"DRAUGR SIEGE — {phase}";
+                }
+            }
+
+            DeathrunRole role = DeathrunStateMachine.LocalRole;
+            UndeadClass undeadClass = DeathrunStateMachine.LocalUndeadClass;
+            int nails = DeathrunStateMachine.LocalNailsRemaining;
+            int repairCost = DeathrunBalanceConfig.Current.SiegeRepairCostNails;
+            int repairHp = Mathf.RoundToInt(DeathrunBalanceConfig.Current.SiegeRepairHpAmount);
+
+            if (role != _cachedSiegeRole ||
+                undeadClass != _cachedSiegeUndeadClass ||
+                nails != _cachedSiegeNails ||
+                repairCost != _cachedSiegeRepairCost ||
+                repairHp != _cachedSiegeRepairHp)
+            {
+                _cachedSiegeRole = role;
+                _cachedSiegeUndeadClass = undeadClass;
+                _cachedSiegeNails = nails;
+                _cachedSiegeRepairCost = repairCost;
+                _cachedSiegeRepairHp = repairHp;
+
+                if (role == DeathrunRole.Undead)
+                {
+                    _cachedSiegeLine1Text = $"Undead Class: {undeadClass}";
+                    _cachedSiegeLine2Text = "Press [;] to cycle Undead class before respawn";
+                }
+                else
+                {
+                    _cachedSiegeLine1Text = $"Nail Budget: {nails} Nails";
+                    _cachedSiegeLine2Text = $"[L] Repair Barricade (+{repairHp} HP / {repairCost} nails)";
+                }
+            }
+
+            GUIStyle headerStyle = phase == DeathrunPhase.Siege
+                ? _pbBehindStyle
+                : (phase == DeathrunPhase.Extraction ? _pbAheadStyle : _topTitleStyle);
+
             GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
-
-            if (DeathrunStateMachine.CurrentPhase == DeathrunPhase.Fortify)
-            {
-                GUILayout.Label($"FORTIFY MEADHALL — {DeathrunStateMachine.PhaseRemainingSec:0.0}s", _topTitleStyle);
-            }
-            else if (DeathrunStateMachine.CurrentPhase == DeathrunPhase.Siege)
-            {
-                int wave = Mathf.Clamp(DeathrunStateMachine.ActiveWaveNumber, 1, 4);
-                GUILayout.Label($"MIDNIGHT STORM — WAVE {wave} / 4", _pbBehindStyle);
-            }
-            else if (DeathrunStateMachine.CurrentPhase == DeathrunPhase.Extraction)
-            {
-                GUILayout.Label($"VALKYRIE EXTRACTION — {DeathrunStateMachine.PhaseRemainingSec:0.0}s!", _pbAheadStyle);
-            }
-            else
-            {
-                GUILayout.Label($"DRAUGR SIEGE — {DeathrunStateMachine.CurrentPhase}", _topTitleStyle);
-            }
-
-            if (DeathrunStateMachine.LocalRole == DeathrunRole.Undead)
-            {
-                GUILayout.Label($"Undead Class: {DeathrunStateMachine.LocalUndeadClass}", _pbBehindStyle);
-                GUILayout.Label("Press [;] to cycle Undead class before respawn", _roleStyle);
-            }
-            else
-            {
-                int nails = DeathrunStateMachine.LocalNailsRemaining;
-                int repairCost = DeathrunBalanceConfig.Current.SiegeRepairCostNails;
-                int repairHp = Mathf.RoundToInt(DeathrunBalanceConfig.Current.SiegeRepairHpAmount);
-                GUILayout.Label($"Nail Budget: {nails} Nails", _pbAheadStyle);
-                GUILayout.Label($"[L] Repair Barricade (+{repairHp} HP / {repairCost} nails)", _roleStyle);
-            }
-
+            GUILayout.Label(_cachedSiegeHeaderText, headerStyle);
+            GUILayout.Label(_cachedSiegeLine1Text, role == DeathrunRole.Undead ? _pbBehindStyle : _pbAheadStyle);
+            GUILayout.Label(_cachedSiegeLine2Text, _roleStyle);
             GUILayout.EndArea();
         }
 
@@ -258,23 +528,104 @@ namespace ValheimDeathrun.UI
             Rect rect = new Rect(Screen.width - boxW - 18f, 16f, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
-            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
-
-            bool suddenDeath = DeathrunStateMachine.CurrentPhase == DeathrunPhase.DerbyActive &&
+            DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
+            int remSec = Mathf.CeilToInt(Mathf.Max(0f, DeathrunStateMachine.PhaseRemainingSec));
+            bool suddenDeath = phase == DeathrunPhase.DerbyActive &&
                                DeathrunStateMachine.PhaseRemainingSec <= DeathrunBalanceConfig.Current.DerbySuddenDeathSec;
-            if (suddenDeath)
+
+            if (phase != _cachedDerbyPhase || suddenDeath != _cachedDerbySuddenDeath || remSec != _cachedDerbyRemSec)
             {
-                GUILayout.Label($"SUDDEN DEATH! CRUMBLING ({DeathrunStateMachine.PhaseRemainingSec:0.0}s)", _pbBehindStyle);
-            }
-            else
-            {
-                GUILayout.Label($"KNOCKBACK DERBY — {FormatMinutesSeconds(DeathrunStateMachine.PhaseRemainingSec)}", _topTitleStyle);
+                _cachedDerbyPhase = phase;
+                _cachedDerbySuddenDeath = suddenDeath;
+                _cachedDerbyRemSec = remSec;
+
+                _cachedDerbyHeaderText = suddenDeath
+                    ? $"SUDDEN DEATH! CRUMBLING ({remSec}s)"
+                    : $"KNOCKBACK DERBY — {FormatMinutesSecondsInt(remSec)}";
             }
 
             int maxBombs = Math.Max(1, DeathrunStateMachine.LocalMaxBombs);
             int availBombs = Math.Max(0, maxBombs - DeathrunStateMachine.LocalActiveBombs);
-            GUILayout.Label($"[L] MelonBombs: {availBombs}/{maxBombs}   |   Range: {DeathrunStateMachine.LocalBlastRange}", _pbAheadStyle);
-            GUILayout.Label($"[;] Clutch Basalt Pad: {DeathrunStateMachine.LocalBasaltCharges}   |   Ice Skates: ON", _roleStyle);
+            int blastRange = DeathrunStateMachine.LocalBlastRange;
+            int basalt = DeathrunStateMachine.LocalBasaltCharges;
+
+            if (availBombs != _cachedDerbyAvailBombs ||
+                maxBombs != _cachedDerbyMaxBombs ||
+                blastRange != _cachedDerbyBlastRange ||
+                basalt != _cachedDerbyBasalt)
+            {
+                _cachedDerbyAvailBombs = availBombs;
+                _cachedDerbyMaxBombs = maxBombs;
+                _cachedDerbyBlastRange = blastRange;
+                _cachedDerbyBasalt = basalt;
+
+                _cachedDerbyLine1Text = $"[L] MelonBombs: {availBombs}/{maxBombs}   |   Range: {blastRange}";
+                _cachedDerbyLine2Text = $"[;] Clutch Basalt Pad: {basalt}   |   Ice Skates: ON";
+            }
+
+            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
+            GUILayout.Label(_cachedDerbyHeaderText, suddenDeath ? _pbBehindStyle : _topTitleStyle);
+            GUILayout.Label(_cachedDerbyLine1Text, _pbAheadStyle);
+            GUILayout.Label(_cachedDerbyLine2Text, _roleStyle);
+            GUILayout.EndArea();
+        }
+
+        private static void DrawPbSplitBadge()
+        {
+            float boxW = 248f;
+            float boxH = 34f;
+            Rect rect = new Rect(Screen.width - boxW - 18f, 110f, boxW, boxH);
+            GUIStyle style = DeathrunGhostController.ActiveSplitIsAhead
+                ? _splitBadgeAheadStyle
+                : _splitBadgeBehindStyle;
+            GUI.Box(rect, DeathrunGhostController.ActiveSplitBadgeText, style);
+        }
+
+        private static void DrawKillcamVignette()
+        {
+            float alpha = Mathf.Clamp01(DeathrunKillcamController.VignetteAlpha);
+            if (alpha <= 0.005f || _vignetteTex == null)
+            {
+                return;
+            }
+
+            Color prev = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, alpha);
+
+            float hBand = Mathf.Clamp(Screen.height * 0.14f, 48f, 140f);
+            float vBand = Mathf.Clamp(Screen.width * 0.08f, 40f, 120f);
+
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, hBand), _vignetteTex);
+            GUI.DrawTexture(new Rect(0f, Screen.height - hBand, Screen.width, hBand), _vignetteTex);
+            GUI.DrawTexture(new Rect(0f, hBand, vBand, Mathf.Max(0f, Screen.height - (hBand * 2f))), _vignetteTex);
+            GUI.DrawTexture(new Rect(Screen.width - vBand, hBand, vBand, Mathf.Max(0f, Screen.height - (hBand * 2f))), _vignetteTex);
+
+            GUI.color = prev;
+        }
+
+        private static void DrawKillcamBanner()
+        {
+            float w = Mathf.Min(560f, Screen.width - 40f);
+            float h = 84f;
+            Rect rect = new Rect((Screen.width - w) * 0.5f, Screen.height - h - 42f, w, h);
+            GUI.Box(rect, GUIContent.none, _killcamBoxTex != null ? _panelStyle : GUI.skin.box);
+            if (_killcamBoxTex != null)
+            {
+                GUI.DrawTexture(rect, _killcamBoxTex);
+            }
+
+            string cause = string.IsNullOrEmpty(DeathrunKillcamController.ActiveCauseBanner)
+                ? "ELIMINATED"
+                : DeathrunKillcamController.ActiveCauseBanner;
+            string killer = DeathrunKillcamController.ActiveKillerBanner ?? string.Empty;
+
+            GUILayout.BeginArea(new Rect(rect.x + 14f, rect.y + 8f, rect.width - 28f, rect.height - 14f));
+            GUILayout.Label(cause, _killcamCauseStyle);
+            if (!string.IsNullOrEmpty(killer))
+            {
+                GUILayout.Label(killer, _killcamKillerStyle);
+            }
+            GUILayout.Label("[Space] Skip", _killcamHintStyle);
             GUILayout.EndArea();
         }
 
@@ -291,34 +642,70 @@ namespace ValheimDeathrun.UI
             GUI.Label(rect, _reticleHintText, _reticleHighlighted ? _reticleHotStyle : _reticleStyle);
         }
 
-        private static void DrawSpectatorBanner()
+        private static void DrawSpectatorBanner(bool specCamActive)
         {
-            if (DeathrunStateMachine.LocalRole != DeathrunRole.Spectator)
+            string target = specCamActive
+                ? (string.IsNullOrEmpty(DeathrunSpectatorCameraPatches.CurrentTargetLabel)
+                    ? "Arena Overview"
+                    : DeathrunSpectatorCameraPatches.CurrentTargetLabel)
+                : (string.IsNullOrEmpty(DeathrunStateMachine.SpectatingTargetName)
+                    ? "Arena Overview"
+                    : DeathrunStateMachine.SpectatingTargetName);
+
+            bool freecam = specCamActive && DeathrunSpectatorCameraPatches.IsFreecamMode;
+            string secKey = DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value.ToString() : "Semicolon";
+
+            if (specCamActive != _cachedSpecCamActive ||
+                freecam != _cachedSpecFreecam ||
+                !string.Equals(target, _cachedSpecTarget, StringComparison.Ordinal) ||
+                !string.Equals(secKey, _cachedSpecKey, StringComparison.Ordinal))
             {
-                return;
+                _cachedSpecCamActive = specCamActive;
+                _cachedSpecFreecam = freecam;
+                _cachedSpecTarget = target;
+                _cachedSpecKey = secKey;
+
+                if (specCamActive)
+                {
+                    _cachedSpecBannerText = freecam
+                        ? $"Freecam [RMB] / Orbit: {target} [LMB or ;]  •  WASD/Shift/Space/Ctrl"
+                        : $"Freecam [RMB] / Orbit: {target} [LMB or ;]";
+                }
+                else
+                {
+                    _cachedSpecBannerText = $"SPECTATING: {target}  —  Press [{secKey}] to cycle target";
+                }
             }
 
-            float w = 540f;
-            float h = 42f;
-            Rect rect = new Rect((Screen.width - w) * 0.5f, Screen.height - 84f, w, h);
+            float w = 580f;
+            float h = 38f;
+            Rect rect = new Rect((Screen.width - w) * 0.5f, Screen.height - 82f, w, h);
             GUI.Box(rect, GUIContent.none, _panelStyle);
-            string target = string.IsNullOrEmpty(DeathrunStateMachine.SpectatingTargetName)
-                ? "Arena Overview"
-                : DeathrunStateMachine.SpectatingTargetName;
-            string secKey = DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value.ToString() : "Semicolon";
-            GUI.Label(rect, $"SPECTATING: {target}  —  Press [{secKey}] to cycle target", _spectatorStyle);
+            GUI.Label(rect, _cachedSpecBannerText, _spectatorStyle);
         }
 
         private static void DrawHotkeyStrip()
         {
-            string menuKey = DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value.ToString() : "F8";
-            string scoreKey = DeathrunConfig.ScoreboardKey != null ? DeathrunConfig.ScoreboardKey.Value.ToString() : "F9";
-            string actionKey = DeathrunConfig.ActionKey != null ? DeathrunConfig.ActionKey.Value.ToString() : "L";
-            string secKey = DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value.ToString() : "Semicolon";
+            KeyCode menu = DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value : KeyCode.F8;
+            KeyCode score = DeathrunConfig.ScoreboardKey != null ? DeathrunConfig.ScoreboardKey.Value : KeyCode.F9;
+            KeyCode action = DeathrunConfig.ActionKey != null ? DeathrunConfig.ActionKey.Value : KeyCode.L;
+            KeyCode secondary = DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value : KeyCode.Semicolon;
 
-            string text = $"[{menuKey}] Menu   [{scoreKey}] Scoreboard   [{actionKey}] Action   [{secKey}] Secondary";
+            if (menu != _cachedMenuKey ||
+                score != _cachedScoreKey ||
+                action != _cachedActionKey ||
+                secondary != _cachedSecondaryKey ||
+                string.IsNullOrEmpty(_cachedHotkeyStripText))
+            {
+                _cachedMenuKey = menu;
+                _cachedScoreKey = score;
+                _cachedActionKey = action;
+                _cachedSecondaryKey = secondary;
+                _cachedHotkeyStripText = $"[{menu}] Menu   [{score}] Scoreboard   [{action}] Action   [{secondary}] Secondary";
+            }
+
             Rect rect = new Rect(16f, Screen.height - 30f, 520f, 24f);
-            GUI.Label(rect, text, _hotkeyStripStyle);
+            GUI.Label(rect, _cachedHotkeyStripText, _hotkeyStripStyle);
         }
 
         private static void DrawTransientBanner()
@@ -330,26 +717,40 @@ namespace ValheimDeathrun.UI
             GUI.Label(rect, _transientBannerText, _bannerStyle);
         }
 
-        private static void DrawScoreboardOverlay()
+        private static float DrawScoreboardOverlay(bool reserveRoomForAwards)
         {
             float w = Mathf.Min(700f, Screen.width - 40f);
-            float h = Mathf.Min(420f, Screen.height - 120f);
-            Rect rect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+            float maxH = reserveRoomForAwards
+                ? Mathf.Min(330f, Screen.height - 260f)
+                : Mathf.Min(420f, Screen.height - 120f);
+            float h = Mathf.Max(180f, maxH);
+            float topY = reserveRoomForAwards
+                ? Mathf.Max(90f, (Screen.height - h - 180f) * 0.5f)
+                : (Screen.height - h) * 0.5f;
+
+            Rect rect = new Rect((Screen.width - w) * 0.5f, topY, w, h);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
+            DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
+            string course = DeathrunStateMachine.ActiveCourseName ?? string.Empty;
+            if (mode != _cachedScoreMode || !string.Equals(course, _cachedScoreCourse, StringComparison.Ordinal))
+            {
+                _cachedScoreMode = mode;
+                _cachedScoreCourse = course;
+                _cachedScoreHeaderText = $"VALHEIM DEATHRUN SCOREBOARD — {FormatModeName(mode)} ({course})";
+            }
+
             GUILayout.BeginArea(new Rect(rect.x + 16f, rect.y + 12f, rect.width - 32f, rect.height - 24f));
-            GUILayout.Label(
-                $"VALHEIM DEATHRUN SCOREBOARD — {FormatModeName(DeathrunStateMachine.CurrentMode)} ({DeathrunStateMachine.ActiveCourseName})",
-                _scoreHeaderStyle);
+            GUILayout.Label(_cachedScoreHeaderText, _scoreHeaderStyle);
             GUILayout.Space(6f);
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Player", _scoreHeaderStyle, GUILayout.Width(190f));
-            GUILayout.Label("Role", _scoreHeaderStyle, GUILayout.Width(95f));
-            GUILayout.Label("Status", _scoreHeaderStyle, GUILayout.Width(95f));
-            GUILayout.Label("Mode Stat", _scoreHeaderStyle, GUILayout.Width(120f));
-            GUILayout.Label("Wins", _scoreHeaderStyle, GUILayout.Width(55f));
-            GUILayout.Label("Best Run", _scoreHeaderStyle, GUILayout.Width(95f));
+            GUILayout.Label("Player", _scoreHeaderStyle, OptWidth190);
+            GUILayout.Label("Role", _scoreHeaderStyle, OptWidth95);
+            GUILayout.Label("Status", _scoreHeaderStyle, OptWidth95);
+            GUILayout.Label("Mode Stat", _scoreHeaderStyle, OptWidth120);
+            GUILayout.Label("Wins", _scoreHeaderStyle, OptWidth55);
+            GUILayout.Label("Best Run", _scoreHeaderStyle, OptWidth95);
             GUILayout.EndHorizontal();
 
             List<PlayerRecord> list = DeathrunStateMachine.CachedScoreboard;
@@ -359,13 +760,13 @@ namespace ValheimDeathrun.UI
                 string name = r.IsBot ? r.DisplayName + " [BOT]" : r.DisplayName;
                 string status = r.Extracted ? "EXTRACTED" : (r.IsAlive ? "ALIVE" : "OUT");
                 string modeStat;
-                if (DeathrunStateMachine.CurrentMode == DeathrunGameMode.DraugrSiege)
+                if (mode == DeathrunGameMode.DraugrSiege)
                 {
                     modeStat = r.Role == DeathrunRole.Undead
                         ? r.SelectedUndeadClass.ToString()
                         : $"{r.NailsRemaining} nails";
                 }
-                else if (DeathrunStateMachine.CurrentMode == DeathrunGameMode.KnockbackDerby)
+                else if (mode == DeathrunGameMode.KnockbackDerby)
                 {
                     modeStat = $"B:{r.MaxBombs} R:{r.BlastRange} S:{r.BasaltCharges}";
                 }
@@ -375,31 +776,168 @@ namespace ValheimDeathrun.UI
                 }
 
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(name, _scoreRowStyle, GUILayout.Width(190f));
-                GUILayout.Label(r.Role.ToString(), _scoreRowStyle, GUILayout.Width(95f));
-                GUILayout.Label(status, _scoreRowStyle, GUILayout.Width(95f));
-                GUILayout.Label(modeStat, _scoreRowStyle, GUILayout.Width(120f));
-                GUILayout.Label(r.RoundsWon.ToString(CultureInfo.InvariantCulture), _scoreRowStyle, GUILayout.Width(55f));
-                GUILayout.Label(r.BestRunTimeSec > 0f ? FormatSplitTime(r.BestRunTimeSec) : "--", _scoreRowStyle, GUILayout.Width(95f));
+                GUILayout.Label(name, _scoreRowStyle, OptWidth190);
+                GUILayout.Label(r.Role.ToString(), _scoreRowStyle, OptWidth95);
+                GUILayout.Label(status, _scoreRowStyle, OptWidth95);
+                GUILayout.Label(modeStat, _scoreRowStyle, OptWidth120);
+                GUILayout.Label(r.RoundsWon.ToString(CultureInfo.InvariantCulture), _scoreRowStyle, OptWidth55);
+                GUILayout.Label(r.BestRunTimeSec > 0f ? FormatSplitTime(r.BestRunTimeSec) : "--", _scoreRowStyle, OptWidth95);
                 GUILayout.EndHorizontal();
+            }
+
+            GUILayout.EndArea();
+            return rect.yMax;
+        }
+
+        private static void DrawMatchAwardsCard(DeathrunMatchAwardsData awards, float anchorTopY)
+        {
+            if (awards == null)
+            {
+                return;
+            }
+
+            int rowCount = awards.Awards != null ? Math.Min(awards.Awards.Count, 6) : 0;
+            float w = Mathf.Min(700f, Screen.width - 40f);
+            float h = 68f + (rowCount * 24f);
+            float y = anchorTopY > 0f
+                ? Mathf.Min(anchorTopY, Screen.height - h - 36f)
+                : Screen.height - h - 96f;
+
+            Rect rect = new Rect((Screen.width - w) * 0.5f, Mathf.Max(80f, y), w, h);
+            if (_awardsBoxTex != null)
+            {
+                GUI.DrawTexture(rect, _awardsBoxTex);
+            }
+            else
+            {
+                GUI.Box(rect, GUIContent.none, _panelStyle);
+            }
+
+            GUILayout.BeginArea(new Rect(rect.x + 16f, rect.y + 10f, rect.width - 32f, rect.height - 18f));
+            GUILayout.Label("MATCH SUPERLATIVE AWARDS", _awardsHeaderStyle);
+
+            if (!string.IsNullOrEmpty(awards.WinnerSummary))
+            {
+                GUILayout.Label(awards.WinnerSummary, _awardsSummaryStyle);
+            }
+
+            if (awards.Awards != null)
+            {
+                for (int i = 0; i < rowCount; i++)
+                {
+                    DeathrunMatchAwardEntry entry = awards.Awards[i];
+                    if (entry == null)
+                    {
+                        continue;
+                    }
+
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label(entry.AwardTitle ?? string.Empty, _awardsTitleStyle, OptWidth180);
+                    GUILayout.Label(entry.WinnerName ?? string.Empty, _awardsWinnerStyle, OptWidth170);
+                    GUILayout.Label(entry.MetricText ?? string.Empty, _awardsMetricStyle);
+                    GUILayout.EndHorizontal();
+                }
             }
 
             GUILayout.EndArea();
         }
 
-        private static int CountAlivePlayers()
+        private static int CountAliveAndLocalCheckpoint(out int localCheckpoint)
         {
+            localCheckpoint = 0;
+            string localName = Player.m_localPlayer != null ? Player.m_localPlayer.GetPlayerName() : string.Empty;
             List<PlayerRecord> list = DeathrunStateMachine.CachedScoreboard;
             int alive = 0;
             for (int i = 0; i < list.Count; i++)
             {
-                if (list[i].IsAlive)
+                PlayerRecord rec = list[i];
+                if (rec.IsAlive)
                 {
                     alive++;
+                }
+
+                if (!string.IsNullOrEmpty(localName) &&
+                    !rec.IsBot &&
+                    string.Equals(rec.DisplayName, localName, StringComparison.OrdinalIgnoreCase))
+                {
+                    localCheckpoint = rec.CheckpointIndex;
                 }
             }
 
             return alive;
+        }
+
+        private static void ResetDirtyCaches()
+        {
+            _cachedTopMode = (DeathrunGameMode)(-1);
+            _cachedTopPhase = (DeathrunPhase)(-1);
+            _cachedTopFinale = (DeathrunFinaleMode)(-1);
+            _cachedTopCourse = string.Empty;
+            _cachedTopWave = -1;
+            _cachedTopRemSec = -1;
+            _cachedTopFreeRun = false;
+            _cachedTopTitleText = string.Empty;
+
+            _cachedRoleBarRole = (DeathrunRole)(-1);
+            _cachedRoleBarPhase = (DeathrunPhase)(-1);
+            _cachedRoleBarAlive = -1;
+            _cachedRoleBarCheckpoint = -1;
+            _cachedRoleBarText = string.Empty;
+
+            _cachedGauntletTimerKey = -1;
+            _cachedGauntletTimerText = "00:00.000";
+            _cachedPbDeltaKey = int.MinValue;
+            _cachedPbValueKey = int.MinValue;
+            _cachedPbPhase = (DeathrunPhase)(-1);
+            _cachedPbText = "Course PB: --:--.---";
+            _cachedPbAhead = false;
+            _cachedPbHasLiveDelta = false;
+
+            _cachedGauntletFooterRole = (DeathrunRole)(-1);
+            _cachedGauntletLives = -1;
+            _cachedGauntletBasalt = -1;
+            _cachedGauntletConfigLives = -1;
+            _cachedGauntletCp = -1;
+            _cachedGauntletFooterText = string.Empty;
+
+            _cachedSiegePhase = (DeathrunPhase)(-1);
+            _cachedSiegeWave = -1;
+            _cachedSiegeRemSec = -1;
+            _cachedSiegeHeaderText = string.Empty;
+            _cachedSiegeRole = (DeathrunRole)(-1);
+            _cachedSiegeUndeadClass = (UndeadClass)(-1);
+            _cachedSiegeNails = -1;
+            _cachedSiegeRepairCost = -1;
+            _cachedSiegeRepairHp = -1;
+            _cachedSiegeLine1Text = string.Empty;
+            _cachedSiegeLine2Text = string.Empty;
+
+            _cachedDerbyPhase = (DeathrunPhase)(-1);
+            _cachedDerbySuddenDeath = false;
+            _cachedDerbyRemSec = -1;
+            _cachedDerbyHeaderText = string.Empty;
+            _cachedDerbyAvailBombs = -1;
+            _cachedDerbyMaxBombs = -1;
+            _cachedDerbyBlastRange = -1;
+            _cachedDerbyBasalt = -1;
+            _cachedDerbyLine1Text = string.Empty;
+            _cachedDerbyLine2Text = string.Empty;
+
+            _cachedSpecCamActive = false;
+            _cachedSpecFreecam = false;
+            _cachedSpecTarget = string.Empty;
+            _cachedSpecKey = string.Empty;
+            _cachedSpecBannerText = string.Empty;
+
+            _cachedMenuKey = KeyCode.None;
+            _cachedScoreKey = KeyCode.None;
+            _cachedActionKey = KeyCode.None;
+            _cachedSecondaryKey = KeyCode.None;
+            _cachedHotkeyStripText = string.Empty;
+
+            _cachedScoreMode = (DeathrunGameMode)(-1);
+            _cachedScoreCourse = string.Empty;
+            _cachedScoreHeaderText = string.Empty;
         }
 
         private static string FormatModeName(DeathrunGameMode mode)
@@ -415,27 +953,26 @@ namespace ValheimDeathrun.UI
             }
         }
 
-        private static string FormatPhaseLabel()
+        private static string FormatPhaseLabel(DeathrunPhase phase, int wave, DeathrunFinaleMode finaleMode)
         {
-            if (DeathrunStateMachine.CurrentPhase == DeathrunPhase.Siege)
+            if (phase == DeathrunPhase.Siege)
             {
-                return $"WAVE {Mathf.Clamp(DeathrunStateMachine.ActiveWaveNumber, 1, 4)}/4";
+                return $"WAVE {wave}/4";
             }
 
-            if (DeathrunStateMachine.CurrentPhase == DeathrunPhase.FinaleDuel)
+            if (phase == DeathrunPhase.FinaleDuel)
             {
-                return $"DUEL: {DeathrunStateMachine.ActiveFinaleMode}";
+                return $"DUEL: {finaleMode}";
             }
 
-            return DeathrunStateMachine.CurrentPhase.ToString().ToUpperInvariant();
+            return phase.ToString().ToUpperInvariant();
         }
 
-        private static string FormatMinutesSeconds(float sec)
+        private static string FormatMinutesSecondsInt(int totalSeconds)
         {
-            float clamped = Mathf.Max(0f, sec);
-            int total = Mathf.CeilToInt(clamped);
-            int mins = total / 60;
-            int rem = total % 60;
+            int clamped = totalSeconds < 0 ? 0 : totalSeconds;
+            int mins = clamped / 60;
+            int rem = clamped % 60;
             return string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}", mins, rem);
         }
 
@@ -456,6 +993,11 @@ namespace ValheimDeathrun.UI
 
             _panelTex = MakeSolidTexture(new Color(0.05f, 0.06f, 0.09f, 0.84f));
             _bannerTex = MakeSolidTexture(new Color(0.55f, 0.34f, 0.08f, 0.90f));
+            _vignetteTex = MakeSolidTexture(Color.white);
+            _killcamBoxTex = MakeSolidTexture(new Color(0.14f, 0.04f, 0.04f, 0.90f));
+            _splitAheadTex = MakeSolidTexture(new Color(0.06f, 0.22f, 0.12f, 0.92f));
+            _splitBehindTex = MakeSolidTexture(new Color(0.26f, 0.07f, 0.07f, 0.92f));
+            _awardsBoxTex = MakeSolidTexture(new Color(0.08f, 0.09f, 0.14f, 0.92f));
 
             _panelStyle = new GUIStyle(GUI.skin.box) { normal = { background = _panelTex } };
             _topTitleStyle = new GUIStyle(GUI.skin.label)
@@ -483,20 +1025,34 @@ namespace ValheimDeathrun.UI
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.38f, 0.96f, 0.48f, 1f) }
+                normal = { textColor = new Color(0.267f, 1.0f, 0.533f, 1f) } // #44FF88
             };
             _pbBehindStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(1.0f, 0.42f, 0.36f, 1f) }
+                normal = { textColor = new Color(1.0f, 0.40f, 0.333f, 1f) } // #FF6655
             };
             _pbNeutralStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 12,
                 normal = { textColor = new Color(0.84f, 0.86f, 0.90f, 0.92f) }
+            };
+            _splitBadgeAheadStyle = new GUIStyle(GUI.skin.box)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 13,
+                fontStyle = FontStyle.Bold,
+                normal = { background = _splitAheadTex, textColor = new Color(0.267f, 1.0f, 0.533f, 1f) } // #44FF88
+            };
+            _splitBadgeBehindStyle = new GUIStyle(GUI.skin.box)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 13,
+                fontStyle = FontStyle.Bold,
+                normal = { background = _splitBehindTex, textColor = new Color(1.0f, 0.40f, 0.333f, 1f) } // #FF6655
             };
             _reticleStyle = new GUIStyle(GUI.skin.label)
             {
@@ -541,6 +1097,57 @@ namespace ValheimDeathrun.UI
             {
                 fontSize = 12,
                 normal = { textColor = Color.white }
+            };
+            _killcamCauseStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 18,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.42f, 0.35f, 1f) }
+            };
+            _killcamKillerStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 13,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.90f, 0.56f, 1f) }
+            };
+            _killcamHintStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 11,
+                normal = { textColor = new Color(0.86f, 0.88f, 0.92f, 0.90f) }
+            };
+            _awardsHeaderStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 14,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.86f, 0.42f, 1f) }
+            };
+            _awardsSummaryStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(0.54f, 0.92f, 1.0f, 1f) }
+            };
+            _awardsTitleStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.90f, 0.55f, 1f) }
+            };
+            _awardsWinnerStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = Color.white }
+            };
+            _awardsMetricStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 12,
+                normal = { textColor = new Color(0.65f, 0.95f, 0.72f, 1f) }
             };
         }
 

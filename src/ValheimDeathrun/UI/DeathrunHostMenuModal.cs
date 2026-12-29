@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
@@ -10,29 +11,37 @@ using ValheimDeathrun.Match;
 namespace ValheimDeathrun.UI
 {
     /// <summary>
-    /// [F8] 3-tab ValheimDeathrun Host Control &amp; Live Balance Studio modal.
-    /// Tab 1: Match Setup (Mode, Course, Checkpoint Lives 0-3, AI Bots, Start/Practice/Stop + Mutex banner).
-    /// Tab 2: Live Balance Studio (categorized [-]/[+] steppers + Profile Save/Load/Reset with live DR_BalanceSync).
+    /// [F8] 3-tab ValheimDeathrun v1.1.0 Host Control &amp; Live Balance Studio modal.
+    /// Tab 1: Match Setup (Mode, Dynamic Course Picker for built-in &amp; custom courses,
+    ///        Capture Nearby Course zero-JSON builder row, Checkpoint Lives, AI Bots, Start/Practice/Stop + Mutex banner).
+    /// Tab 2: Live Balance Studio (Profiles + categorized steppers + Valheim 1.0 Twists &amp; Polish toggles with live DR_BalanceSync).
     /// Tab 3: Per-Course Speedrun PB Leaderboards, Standings &amp; 4-Hotkey Reference.
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
     public static class DeathrunHostMenuModal
     {
-        private static readonly string[] GauntletCourses =
+        private static readonly string[] BuiltInGauntletCourses =
         {
             "BifrostRun",
             "AshlandsForgeRun",
             "DeepNorthGlacierRun"
         };
 
-        private static readonly string[] SiegeCourses =
+        private static readonly string[] BuiltInSiegeCourses =
         {
             "MeadhallHoldout"
         };
 
-        private static readonly string[] DerbyCourses =
+        private static readonly string[] BuiltInDerbyCourses =
         {
             "GlacierDerbyGrid"
+        };
+
+        private static readonly string[] CaptureModeTokens =
+        {
+            "gauntlet",
+            "siege",
+            "derby"
         };
 
         private static readonly string[] TabTitles =
@@ -49,9 +58,16 @@ namespace ValheimDeathrun.UI
         private static string _leaderboardCourse = "BifrostRun";
         private static int _selectedBotCount = 3;
         private static string _profileNameInput = "PartyCustom";
+        private static string _captureCourseName = "MyCustomCourse";
+        private static int _captureModeIndex;
         private static string _statusFeedback = string.Empty;
+        private static Vector2 _setupScroll;
         private static Vector2 _balanceScroll;
         private static Vector2 _leaderboardScroll;
+
+        private static readonly List<string> DiscoveredCourses = new List<string>(16);
+        private static readonly Dictionary<string, DeathrunGameMode> DiscoveredCourseModes =
+            new Dictionary<string, DeathrunGameMode>(StringComparer.OrdinalIgnoreCase);
 
         private static GUIStyle _windowStyle;
         private static GUIStyle _sectionStyle;
@@ -103,6 +119,7 @@ namespace ValheimDeathrun.UI
                 _selectedBotCount = Mathf.Clamp(DeathrunConfig.DefaultBotCount.Value, 0, 11);
             }
 
+            RefreshAvailableCourses();
             IsOpen = true;
             SetInputBlock(true);
         }
@@ -111,6 +128,48 @@ namespace ValheimDeathrun.UI
         {
             IsOpen = false;
             SetInputBlock(false);
+        }
+
+        public static void RefreshAvailableCourses()
+        {
+            DiscoveredCourses.Clear();
+            DiscoveredCourseModes.Clear();
+
+            string[] all = DeathrunCourseManager.ListAvailableCourses();
+            if (all == null || all.Length == 0)
+            {
+                for (int i = 0; i < BuiltInGauntletCourses.Length; i++)
+                {
+                    DiscoveredCourses.Add(BuiltInGauntletCourses[i]);
+                    DiscoveredCourseModes[BuiltInGauntletCourses[i]] = DeathrunGameMode.LokisGauntlet;
+                }
+
+                for (int i = 0; i < BuiltInSiegeCourses.Length; i++)
+                {
+                    DiscoveredCourses.Add(BuiltInSiegeCourses[i]);
+                    DiscoveredCourseModes[BuiltInSiegeCourses[i]] = DeathrunGameMode.DraugrSiege;
+                }
+
+                for (int i = 0; i < BuiltInDerbyCourses.Length; i++)
+                {
+                    DiscoveredCourses.Add(BuiltInDerbyCourses[i]);
+                    DiscoveredCourseModes[BuiltInDerbyCourses[i]] = DeathrunGameMode.KnockbackDerby;
+                }
+
+                return;
+            }
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                string name = all[i];
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                DiscoveredCourses.Add(name);
+                DiscoveredCourseModes[name] = ResolveCourseMode(name);
+            }
         }
 
         public static void OnGuiDraw()
@@ -129,10 +188,15 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
+            if (DiscoveredCourses.Count == 0)
+            {
+                RefreshAvailableCourses();
+            }
+
             EnsureStyles();
 
-            float width = Mathf.Min(860f, Screen.width - 36f);
-            float height = Mathf.Min(640f, Screen.height - 36f);
+            float width = Mathf.Min(880f, Screen.width - 36f);
+            float height = Mathf.Min(660f, Screen.height - 36f);
             Rect rect = new Rect(
                 (Screen.width - width) * 0.5f,
                 (Screen.height - height) * 0.5f,
@@ -228,6 +292,8 @@ namespace ValheimDeathrun.UI
         {
             bool canControl = IsLocalHostOrOffline();
 
+            _setupScroll = GUILayout.BeginScrollView(_setupScroll, GUILayout.ExpandHeight(true));
+
             // Mode Selection
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("Game Mode", _subHeaderStyle);
@@ -240,22 +306,64 @@ namespace ValheimDeathrun.UI
 
             GUILayout.Space(8f);
 
-            // Course Selection
+            // Course Selection (Built-in + Custom Captured Courses)
             GUILayout.BeginVertical(_sectionStyle);
-            GUILayout.Label("Course / Arena Blueprint", _subHeaderStyle);
-            string[] courses = GetCoursesForMode(_selectedMode);
             GUILayout.BeginHorizontal();
-            for (int i = 0; i < courses.Length; i++)
+            GUILayout.Label("Course / Arena Blueprint (Built-in & Custom)", _subHeaderStyle);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Refresh List", GUILayout.Width(105f), GUILayout.Height(22f)))
             {
-                string course = courses[i];
-                bool selected = string.Equals(_selectedCourse, course, StringComparison.OrdinalIgnoreCase);
-                GUIStyle st = selected ? _tabActiveStyle : _tabButtonStyle;
-                if (GUILayout.Button(course, st, GUILayout.Height(28f)))
+                RefreshAvailableCourses();
+                _statusFeedback = $"Discovered {DiscoveredCourses.Count} available course(s).";
+            }
+            GUILayout.EndHorizontal();
+
+            List<string> modeCourses = GetCoursesForMode(_selectedMode);
+            DrawWrappedCourseButtons(modeCourses, 4);
+            GUILayout.EndVertical();
+
+            GUILayout.Space(8f);
+
+            // Capture Nearby Course (Zero-JSON Sign Tagging)
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Capture Nearby Course (Zero-JSON Sign Tagging)", _subHeaderStyle);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Name:", GUILayout.Width(48f));
+            _captureCourseName = GUILayout.TextField(_captureCourseName ?? string.Empty, 32, GUILayout.Width(185f));
+            GUILayout.Space(8f);
+            GUILayout.Label("Mode:", GUILayout.Width(44f));
+            for (int i = 0; i < CaptureModeTokens.Length; i++)
+            {
+                GUIStyle st = _captureModeIndex == i ? _tabActiveStyle : _tabButtonStyle;
+                if (GUILayout.Button(CaptureModeTokens[i], st, GUILayout.Width(74f), GUILayout.Height(24f)))
                 {
-                    _selectedCourse = course;
+                    _captureModeIndex = i;
+                }
+            }
+
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Capture", _primaryBtnStyle, GUILayout.Width(105f), GUILayout.Height(26f)))
+            {
+                string token = CaptureModeTokens[Mathf.Clamp(_captureModeIndex, 0, CaptureModeTokens.Length - 1)];
+                _statusFeedback = DeathrunStateMachine.ExecuteCaptureFromUi(_captureCourseName, token);
+                RefreshAvailableCourses();
+                if (!string.IsNullOrWhiteSpace(_captureCourseName))
+                {
+                    string trimmed = _captureCourseName.Trim();
+                    for (int i = 0; i < DiscoveredCourses.Count; i++)
+                    {
+                        if (string.Equals(DiscoveredCourses[i], trimmed, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _selectedCourse = DiscoveredCourses[i];
+                            break;
+                        }
+                    }
                 }
             }
             GUILayout.EndHorizontal();
+            GUILayout.Label(
+                "Place wooden signs (#runner, #loki, #portal, #extract, #lever:<id>:<Archetype>, #trap:<id>, #grapple, #cp:<n>, #wp:<n>, #siegespawn, #ice:<hx>:<hz>) and click Capture.",
+                _mutedLabelStyle);
             GUILayout.EndVertical();
 
             GUILayout.Space(8f);
@@ -272,11 +380,7 @@ namespace ValheimDeathrun.UI
                 3,
                 1,
                 canControl,
-                v =>
-                {
-                    bal.CheckpointLives = v;
-                    DeathrunStateMachine.NotifyHostBalanceMutated();
-                });
+                v => ApplyBalanceChange(b => b.CheckpointLives = v));
 
             DrawIntStepperRow(
                 "AI Practice Bots (Loki TrapBot / Runner Bots / Derby Skaters)",
@@ -289,7 +393,7 @@ namespace ValheimDeathrun.UI
 
             GUILayout.EndVertical();
 
-            GUILayout.Space(10f);
+            GUILayout.Space(8f);
 
             // Match Launch & Control Buttons
             GUILayout.BeginVertical(_sectionStyle);
@@ -342,6 +446,8 @@ namespace ValheimDeathrun.UI
             }
 
             GUILayout.EndVertical();
+
+            GUILayout.EndScrollView();
         }
 
         private static void DrawBalanceStudioTab()
@@ -396,18 +502,58 @@ namespace ValheimDeathrun.UI
 
             _balanceScroll = GUILayout.BeginScrollView(_balanceScroll, GUILayout.ExpandHeight(true));
 
+            // Section 0: Valheim 1.0 Twists & Polish (Track 3 & 4 Toggles)
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Valheim 1.0 Twists & Polish (v1.1.0)", _subHeaderStyle);
+            DrawToggleRow("Dynamic Music & Indoor Audio Reverb", bal.EnableDynamicMusicAndIndoorAudio, isHost, v => ApplyBalanceChange(b => b.EnableDynamicMusicAndIndoorAudio = v));
+            DrawToggleRow("Tactical Minimap Radar (Live Arena Pins)", bal.EnableTacticalMinimapRadar, isHost, v => ApplyBalanceChange(b => b.EnableTacticalMinimapRadar = v));
+            DrawToggleRow("Slow-Mo Cinematic Killcam (Multiplayer-Safe)", bal.EnableSlowMoKillcam, isHost, v => ApplyBalanceChange(b => b.EnableSlowMoKillcam = v));
+            DrawToggleRow("PB Racing Ghost Wisp & Checkpoint Splits", bal.EnablePbGhostWisp, isHost, v => ApplyBalanceChange(b => b.EnablePbGhostWisp = v));
+            DrawToggleRow("Asksvin Lava Rodeo Mutator (Knockback Derby)", bal.EnableAsksvinLavaRodeoMutator, isHost, v => ApplyBalanceChange(b => b.EnableAsksvinLavaRodeoMutator = v));
+            DrawToggleRow("Asksvin Sky Joust (5th Finale Duel)", bal.EnableAsksvinSkyJoustFinale, isHost, v => ApplyBalanceChange(b => b.EnableAsksvinSkyJoustFinale = v));
+            DrawToggleRow("Siege Shield Generator Dome (Refuelable)", bal.EnableSiegeShieldGeneratorDome, isHost, v => ApplyBalanceChange(b => b.EnableSiegeShieldGeneratorDome = v));
+            DrawToggleRow("Siege Wave 4 Forsaken Herald Boss", bal.EnableSiegeWave4ForsakenHerald, isHost, v => ApplyBalanceChange(b => b.EnableSiegeWave4ForsakenHerald = v));
+            DrawToggleRow("Valkyrie Extraction & Munin Raven Cast", bal.EnableValkyrieExtractionAndRavenCast, isHost, v => ApplyBalanceChange(b => b.EnableValkyrieExtractionAndRavenCast = v));
+            DrawToggleRow("Mistlands Demister Gauntlet (Leader Lantern)", bal.EnableMistlandsDemisterGauntlet, isHost, v => ApplyBalanceChange(b => b.EnableMistlandsDemisterGauntlet = v));
+
+            GUILayout.Space(4f);
+            DrawFloatStepperRow("Asksvin Charge Knockback Mult", bal.AsksvinChargeKnockbackMultiplier, 0.5f, 8.0f, 0.2f, isHost, v => ApplyBalanceChange(b => b.AsksvinChargeKnockbackMultiplier = v));
+            DrawIntStepperRow("Siege Shield Refuel Nail Cost", bal.SiegeShieldRefuelNailCost, 5, 200, 5, isHost, v => ApplyBalanceChange(b => b.SiegeShieldRefuelNailCost = v));
+            DrawFloatStepperRow("Siege Shield Refuel Amount", bal.SiegeShieldRefuelAmount, 0.5f, 10.0f, 0.5f, isHost, v => ApplyBalanceChange(b => b.SiegeShieldRefuelAmount = v));
+            DrawFloatStepperRow("Demister Leader Radius (m)", bal.DemisterLeaderRadiusMeters, 4.0f, 30.0f, 1.0f, isHost, v => ApplyBalanceChange(b => b.DemisterLeaderRadiusMeters = v));
+            DrawIntStepperRow("Siege Einherjar Defender Guards", bal.SiegeEinherjarCount, 0, 2, 1, isHost, v => ApplyBalanceChange(b => b.SiegeEinherjarCount = v));
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Wave 4 Forsaken Herald Boss Prefab", GUILayout.ExpandWidth(true));
+            GUI.enabled = isHost;
+            bool isEikthyr = !string.Equals(bal.SiegeWave4HeraldPrefab, "Abomination", StringComparison.OrdinalIgnoreCase);
+            if (GUILayout.Button("Eikthyr", isEikthyr ? _tabActiveStyle : _tabButtonStyle, GUILayout.Width(100f)))
+            {
+                ApplyBalanceChange(b => b.SiegeWave4HeraldPrefab = "Eikthyr");
+            }
+            if (GUILayout.Button("Abomination", !isEikthyr ? _tabActiveStyle : _tabButtonStyle, GUILayout.Width(100f)))
+            {
+                ApplyBalanceChange(b => b.SiegeWave4HeraldPrefab = "Abomination");
+            }
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6f);
+
             // Section 1: Gauntlet & Traps
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("Gauntlet & Traps", _subHeaderStyle);
-            DrawFloatStepperRow("Prep Duration (s)", bal.PrepDurationSec, 2f, 60f, 1f, isHost, v => { bal.PrepDurationSec = v; MutateBalance(); });
-            DrawFloatStepperRow("Gauntlet Duration (s)", bal.GauntletDurationSec, 60f, 600f, 15f, isHost, v => { bal.GauntletDurationSec = v; MutateBalance(); });
-            DrawIntStepperRow("Checkpoint Lives", bal.CheckpointLives, 0, 5, 1, isHost, v => { bal.CheckpointLives = v; MutateBalance(); });
-            DrawIntStepperRow("Loki 2-Player Ratio Threshold", bal.LokiRatioThreshold, 2, 16, 1, isHost, v => { bal.LokiRatioThreshold = v; MutateBalance(); });
-            DrawFloatStepperRow("Loki Catwalk Speed Multiplier", bal.LokiCatwalkSpeedMultiplier, 1.0f, 2.5f, 0.05f, isHost, v => { bal.LokiCatwalkSpeedMultiplier = v; MutateBalance(); });
-            DrawFloatStepperRow("Trap Cooldown Scale", bal.TrapCooldownScale, 0.25f, 3.0f, 0.05f, isHost, v => { bal.TrapCooldownScale = v; MutateBalance(); });
-            DrawFloatStepperRow("Thor Lightning Telegraph (s)", bal.ThorTelegraphSec, 0.4f, 3.0f, 0.1f, isHost, v => { bal.ThorTelegraphSec = v; MutateBalance(); });
-            DrawFloatStepperRow("AI Loki Reaction Delay (s)", bal.BotLokiReactionDelaySec, 0.05f, 1.5f, 0.05f, isHost, v => { bal.BotLokiReactionDelaySec = v; MutateBalance(); });
-            DrawFloatStepperRow("Crowbar Shove Knockback Mult", bal.CrowbarShoveMultiplier, 0.5f, 6.0f, 0.2f, isHost, v => { bal.CrowbarShoveMultiplier = v; MutateBalance(); });
+            DrawFloatStepperRow("Prep Duration (s)", bal.PrepDurationSec, 2f, 60f, 1f, isHost, v => ApplyBalanceChange(b => b.PrepDurationSec = v));
+            DrawFloatStepperRow("Gauntlet Duration (s)", bal.GauntletDurationSec, 60f, 600f, 15f, isHost, v => ApplyBalanceChange(b => b.GauntletDurationSec = v));
+            DrawIntStepperRow("Checkpoint Lives", bal.CheckpointLives, 0, 5, 1, isHost, v => ApplyBalanceChange(b => b.CheckpointLives = v));
+            DrawIntStepperRow("Loki 2-Player Ratio Threshold", bal.LokiRatioThreshold, 2, 16, 1, isHost, v => ApplyBalanceChange(b => b.LokiRatioThreshold = v));
+            DrawFloatStepperRow("Loki Catwalk Speed Multiplier", bal.LokiCatwalkSpeedMultiplier, 1.0f, 2.5f, 0.05f, isHost, v => ApplyBalanceChange(b => b.LokiCatwalkSpeedMultiplier = v));
+            DrawFloatStepperRow("Trap Cooldown Scale", bal.TrapCooldownScale, 0.25f, 3.0f, 0.05f, isHost, v => ApplyBalanceChange(b => b.TrapCooldownScale = v));
+            DrawFloatStepperRow("Thor Lightning Telegraph (s)", bal.ThorTelegraphSec, 0.4f, 3.0f, 0.1f, isHost, v => ApplyBalanceChange(b => b.ThorTelegraphSec = v));
+            DrawFloatStepperRow("AI Loki Reaction Delay (s)", bal.BotLokiReactionDelaySec, 0.05f, 1.5f, 0.05f, isHost, v => ApplyBalanceChange(b => b.BotLokiReactionDelaySec = v));
+            DrawFloatStepperRow("Crowbar Shove Knockback Mult", bal.CrowbarShoveMultiplier, 0.5f, 6.0f, 0.2f, isHost, v => ApplyBalanceChange(b => b.CrowbarShoveMultiplier = v));
             GUILayout.EndVertical();
 
             GUILayout.Space(6f);
@@ -415,9 +561,9 @@ namespace ValheimDeathrun.UI
             // Section 2: Runner Physics
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("Runner Physics & Gadgets", _subHeaderStyle);
-            DrawFloatStepperRow("Runner Air Control", bal.RunnerAirControl, 0.1f, 1.5f, 0.05f, isHost, v => { bal.RunnerAirControl = v; MutateBalance(); });
-            DrawFloatStepperRow("Runner Stamina Cost Mult", bal.RunnerStaminaCostMultiplier, 0.0f, 1.5f, 0.05f, isHost, v => { bal.RunnerStaminaCostMultiplier = v; MutateBalance(); });
-            DrawFloatStepperRow("Gauntlet Basalt Pad Lifetime (s)", bal.BasaltPadLifetimeSec, 2.0f, 20.0f, 1.0f, isHost, v => { bal.BasaltPadLifetimeSec = v; MutateBalance(); });
+            DrawFloatStepperRow("Runner Air Control", bal.RunnerAirControl, 0.1f, 1.5f, 0.05f, isHost, v => ApplyBalanceChange(b => b.RunnerAirControl = v));
+            DrawFloatStepperRow("Runner Stamina Cost Mult", bal.RunnerStaminaCostMultiplier, 0.0f, 1.5f, 0.05f, isHost, v => ApplyBalanceChange(b => b.RunnerStaminaCostMultiplier = v));
+            DrawFloatStepperRow("Gauntlet Basalt Pad Lifetime (s)", bal.BasaltPadLifetimeSec, 2.0f, 20.0f, 1.0f, isHost, v => ApplyBalanceChange(b => b.BasaltPadLifetimeSec = v));
             GUILayout.EndVertical();
 
             GUILayout.Space(6f);
@@ -425,14 +571,14 @@ namespace ValheimDeathrun.UI
             // Section 3: Draugr Barricade Siege
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("Draugr Barricade Siege", _subHeaderStyle);
-            DrawFloatStepperRow("Fortify Daylight Duration (s)", bal.SiegeFortifyDurationSec, 15f, 180f, 5f, isHost, v => { bal.SiegeFortifyDurationSec = v; MutateBalance(); });
-            DrawFloatStepperRow("Midnight Siege Duration (s)", bal.SiegeNightDurationSec, 60f, 360f, 15f, isHost, v => { bal.SiegeNightDurationSec = v; MutateBalance(); });
-            DrawFloatStepperRow("Valkyrie Extraction Window (s)", bal.SiegeExtractionDurationSec, 10f, 90f, 5f, isHost, v => { bal.SiegeExtractionDurationSec = v; MutateBalance(); });
-            DrawIntStepperRow("Starting Nail Budget", bal.SiegeStartingNails, 40, 1000, 20, isHost, v => { bal.SiegeStartingNails = v; MutateBalance(); });
-            DrawIntStepperRow("Repair Nail Cost", bal.SiegeRepairCostNails, 1, 40, 1, isHost, v => { bal.SiegeRepairCostNails = v; MutateBalance(); });
-            DrawFloatStepperRow("Repair HP Restored", bal.SiegeRepairHpAmount, 20f, 300f, 10f, isHost, v => { bal.SiegeRepairHpAmount = v; MutateBalance(); });
-            DrawFloatStepperRow("Player Undead Respawn (s)", bal.SiegeUndeadRespawnSec, 1f, 20f, 0.5f, isHost, v => { bal.SiegeUndeadRespawnSec = v; MutateBalance(); });
-            DrawFloatStepperRow("AI Horde Spawn Scale", bal.SiegeHordeScale, 0.25f, 3.0f, 0.1f, isHost, v => { bal.SiegeHordeScale = v; MutateBalance(); });
+            DrawFloatStepperRow("Fortify Daylight Duration (s)", bal.SiegeFortifyDurationSec, 15f, 180f, 5f, isHost, v => ApplyBalanceChange(b => b.SiegeFortifyDurationSec = v));
+            DrawFloatStepperRow("Midnight Siege Duration (s)", bal.SiegeNightDurationSec, 60f, 360f, 15f, isHost, v => ApplyBalanceChange(b => b.SiegeNightDurationSec = v));
+            DrawFloatStepperRow("Valkyrie Extraction Window (s)", bal.SiegeExtractionDurationSec, 10f, 90f, 5f, isHost, v => ApplyBalanceChange(b => b.SiegeExtractionDurationSec = v));
+            DrawIntStepperRow("Starting Nail Budget", bal.SiegeStartingNails, 40, 1000, 20, isHost, v => ApplyBalanceChange(b => b.SiegeStartingNails = v));
+            DrawIntStepperRow("Repair Nail Cost", bal.SiegeRepairCostNails, 1, 40, 1, isHost, v => ApplyBalanceChange(b => b.SiegeRepairCostNails = v));
+            DrawFloatStepperRow("Repair HP Restored", bal.SiegeRepairHpAmount, 20f, 300f, 10f, isHost, v => ApplyBalanceChange(b => b.SiegeRepairHpAmount = v));
+            DrawFloatStepperRow("Player Undead Respawn (s)", bal.SiegeUndeadRespawnSec, 1f, 20f, 0.5f, isHost, v => ApplyBalanceChange(b => b.SiegeUndeadRespawnSec = v));
+            DrawFloatStepperRow("AI Horde Spawn Scale", bal.SiegeHordeScale, 0.25f, 3.0f, 0.1f, isHost, v => ApplyBalanceChange(b => b.SiegeHordeScale = v));
             GUILayout.EndVertical();
 
             GUILayout.Space(6f);
@@ -440,14 +586,14 @@ namespace ValheimDeathrun.UI
             // Section 4: Ice-Skate Knockback Derby
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("Ice-Skate & Basalt Knockback Derby", _subHeaderStyle);
-            DrawFloatStepperRow("Derby Round Duration (s)", bal.DerbyDurationSec, 30f, 240f, 10f, isHost, v => { bal.DerbyDurationSec = v; MutateBalance(); });
-            DrawFloatStepperRow("Sudden Death Threshold (s)", bal.DerbySuddenDeathSec, 5f, 90f, 5f, isHost, v => { bal.DerbySuddenDeathSec = v; MutateBalance(); });
-            DrawFloatStepperRow("MelonBomb Fuse (s)", bal.DerbyBombFuseSec, 0.5f, 5.0f, 0.1f, isHost, v => { bal.DerbyBombFuseSec = v; MutateBalance(); });
-            DrawIntStepperRow("Starter Blast Range (tiles)", bal.DerbyDefaultBlastRange, 1, 6, 1, isHost, v => { bal.DerbyDefaultBlastRange = v; MutateBalance(); });
-            DrawIntStepperRow("Starter Max MelonBombs", bal.DerbyDefaultMaxBombs, 1, 5, 1, isHost, v => { bal.DerbyDefaultMaxBombs = v; MutateBalance(); });
-            DrawFloatStepperRow("Powerup Drop Chance", bal.DerbyPowerupDropChance, 0.0f, 1.0f, 0.04f, isHost, v => { bal.DerbyPowerupDropChance = v; MutateBalance(); });
-            DrawFloatStepperRow("Knockback Multiplier", bal.DerbyKnockbackMultiplier, 0.5f, 6.0f, 0.2f, isHost, v => { bal.DerbyKnockbackMultiplier = v; MutateBalance(); });
-            DrawFloatStepperRow("Clutch Basalt Pad Lifetime (s)", bal.DerbyBasaltPadLifetimeSec, 2.0f, 25.0f, 1.0f, isHost, v => { bal.DerbyBasaltPadLifetimeSec = v; MutateBalance(); });
+            DrawFloatStepperRow("Derby Round Duration (s)", bal.DerbyDurationSec, 30f, 240f, 10f, isHost, v => ApplyBalanceChange(b => b.DerbyDurationSec = v));
+            DrawFloatStepperRow("Sudden Death Threshold (s)", bal.DerbySuddenDeathSec, 5f, 90f, 5f, isHost, v => ApplyBalanceChange(b => b.DerbySuddenDeathSec = v));
+            DrawFloatStepperRow("MelonBomb Fuse (s)", bal.DerbyBombFuseSec, 0.5f, 5.0f, 0.1f, isHost, v => ApplyBalanceChange(b => b.DerbyBombFuseSec = v));
+            DrawIntStepperRow("Starter Blast Range (tiles)", bal.DerbyDefaultBlastRange, 1, 6, 1, isHost, v => ApplyBalanceChange(b => b.DerbyDefaultBlastRange = v));
+            DrawIntStepperRow("Starter Max MelonBombs", bal.DerbyDefaultMaxBombs, 1, 5, 1, isHost, v => ApplyBalanceChange(b => b.DerbyDefaultMaxBombs = v));
+            DrawFloatStepperRow("Powerup Drop Chance", bal.DerbyPowerupDropChance, 0.0f, 1.0f, 0.04f, isHost, v => ApplyBalanceChange(b => b.DerbyPowerupDropChance = v));
+            DrawFloatStepperRow("Knockback Multiplier", bal.DerbyKnockbackMultiplier, 0.5f, 6.0f, 0.2f, isHost, v => ApplyBalanceChange(b => b.DerbyKnockbackMultiplier = v));
+            DrawFloatStepperRow("Clutch Basalt Pad Lifetime (s)", bal.DerbyBasaltPadLifetimeSec, 2.0f, 25.0f, 1.0f, isHost, v => ApplyBalanceChange(b => b.DerbyBasaltPadLifetimeSec = v));
             GUILayout.EndVertical();
 
             GUILayout.EndScrollView();
@@ -460,17 +606,22 @@ namespace ValheimDeathrun.UI
             // Speedrun PB Table
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("Speedrun Personal Best Leaderboards", _subHeaderStyle);
-            GUILayout.BeginHorizontal();
-            for (int i = 0; i < GauntletCourses.Length; i++)
+            List<string> gauntletCourses = GetCoursesForMode(DeathrunGameMode.LokisGauntlet);
+            int perRow = 4;
+            for (int start = 0; start < gauntletCourses.Count; start += perRow)
             {
-                string course = GauntletCourses[i];
-                bool selected = string.Equals(_leaderboardCourse, course, StringComparison.OrdinalIgnoreCase);
-                if (GUILayout.Button(course, selected ? _tabActiveStyle : _tabButtonStyle, GUILayout.Height(24f)))
+                GUILayout.BeginHorizontal();
+                for (int i = start; i < gauntletCourses.Count && i < start + perRow; i++)
                 {
-                    _leaderboardCourse = course;
+                    string course = gauntletCourses[i];
+                    bool selected = string.Equals(_leaderboardCourse, course, StringComparison.OrdinalIgnoreCase);
+                    if (GUILayout.Button(course, selected ? _tabActiveStyle : _tabButtonStyle, GUILayout.Height(24f)))
+                    {
+                        _leaderboardCourse = course;
+                    }
                 }
+                GUILayout.EndHorizontal();
             }
-            GUILayout.EndHorizontal();
 
             List<PersonalBestEntry> pbs = DeathrunStateMachine.GetCourseLeaderboard(_leaderboardCourse);
             if (pbs.Count == 0)
@@ -506,10 +657,48 @@ namespace ValheimDeathrun.UI
             DrawHotkeyLine($"[{menuKey}]", "Host Setup & Live Balance Studio Modal (this menu)");
             DrawHotkeyLine($"[{scoreKey}]", "Toggle Live Match Scoreboard & Speedrun Splits overlay");
             DrawHotkeyLine($"[{actionKey}]", "Primary Action — Runner GrapplingPoint swing | Loki quick-fire trap lever | Siege barricade repair (+80 HP / 8 nails) | Derby drop MelonBomb");
-            DrawHotkeyLine($"[{secondaryKey}]", "Secondary Action — Spectator camera target cycle | Siege Undead class cycle | Derby clutch BombLava basalt save pad");
+            DrawHotkeyLine($"[{secondaryKey}]", "Secondary Action — Spectator camera orbit cycle (LMB/;) & Freecam (RMB) | Siege Undead class cycle | Derby clutch BombLava basalt save pad");
             GUILayout.EndVertical();
 
             GUILayout.EndScrollView();
+        }
+
+        private static void DrawWrappedCourseButtons(List<string> courses, int perRow)
+        {
+            if (courses == null || courses.Count == 0)
+            {
+                GUILayout.Label("No courses found for this mode.", _mutedLabelStyle);
+                return;
+            }
+
+            for (int start = 0; start < courses.Count; start += perRow)
+            {
+                GUILayout.BeginHorizontal();
+                for (int i = start; i < courses.Count && i < start + perRow; i++)
+                {
+                    string course = courses[i];
+                    bool selected = string.Equals(_selectedCourse, course, StringComparison.OrdinalIgnoreCase);
+                    GUIStyle st = selected ? _tabActiveStyle : _tabButtonStyle;
+                    if (GUILayout.Button(course, st, GUILayout.Height(28f)))
+                    {
+                        _selectedCourse = course;
+                    }
+                }
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        private static void DrawToggleRow(string label, bool value, bool enabled, Action<bool> onChanged)
+        {
+            GUILayout.BeginHorizontal();
+            GUI.enabled = enabled;
+            bool next = GUILayout.Toggle(value, " " + label, GUILayout.ExpandWidth(true));
+            GUI.enabled = true;
+            if (enabled && next != value)
+            {
+                onChanged(next);
+            }
+            GUILayout.EndHorizontal();
         }
 
         private static void DrawHotkeyLine(string keyLabel, string description)
@@ -526,7 +715,8 @@ namespace ValheimDeathrun.UI
             if (GUILayout.Button(label, st, GUILayout.Height(30f)))
             {
                 _selectedMode = mode;
-                _selectedCourse = defaultCourse;
+                List<string> available = GetCoursesForMode(mode);
+                _selectedCourse = available.Count > 0 ? available[0] : defaultCourse;
             }
         }
 
@@ -586,9 +776,14 @@ namespace ValheimDeathrun.UI
             GUILayout.EndHorizontal();
         }
 
-        private static void MutateBalance()
+        private static void ApplyBalanceChange(Action<DeathrunBalanceData> mutator)
         {
-            DeathrunStateMachine.NotifyHostBalanceMutated();
+            if (mutator == null)
+            {
+                return;
+            }
+
+            DeathrunStateMachine.ApplyBalanceToggleFromHostMenu(mutator);
             _statusFeedback = "Updated live balance (syncing to all peers)...";
         }
 
@@ -612,17 +807,64 @@ namespace ValheimDeathrun.UI
             return ZNet.instance == null || ZNet.instance.IsServer();
         }
 
-        private static string[] GetCoursesForMode(DeathrunGameMode mode)
+        private static List<string> GetCoursesForMode(DeathrunGameMode mode)
         {
-            switch (mode)
+            var result = new List<string>(DiscoveredCourses.Count + 4);
+            for (int i = 0; i < DiscoveredCourses.Count; i++)
             {
-                case DeathrunGameMode.DraugrSiege:
-                    return SiegeCourses;
-                case DeathrunGameMode.KnockbackDerby:
-                    return DerbyCourses;
-                default:
-                    return GauntletCourses;
+                string name = DiscoveredCourses[i];
+                if (DiscoveredCourseModes.TryGetValue(name, out DeathrunGameMode courseMode) &&
+                    courseMode == mode)
+                {
+                    result.Add(name);
+                }
             }
+
+            if (result.Count == 0)
+            {
+                string[] fallback = mode == DeathrunGameMode.DraugrSiege
+                    ? BuiltInSiegeCourses
+                    : (mode == DeathrunGameMode.KnockbackDerby ? BuiltInDerbyCourses : BuiltInGauntletCourses);
+                for (int i = 0; i < fallback.Length; i++)
+                {
+                    result.Add(fallback[i]);
+                }
+            }
+
+            return result;
+        }
+
+        private static DeathrunGameMode ResolveCourseMode(string courseName)
+        {
+            if (string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase))
+            {
+                return DeathrunGameMode.DraugrSiege;
+            }
+
+            if (string.Equals(courseName, "GlacierDerbyGrid", StringComparison.OrdinalIgnoreCase))
+            {
+                return DeathrunGameMode.KnockbackDerby;
+            }
+
+            for (int i = 0; i < BuiltInGauntletCourses.Length; i++)
+            {
+                if (string.Equals(courseName, BuiltInGauntletCourses[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    return DeathrunGameMode.LokisGauntlet;
+                }
+            }
+
+            if (DeathrunCourseManager.TryGetRawCourseFiles(courseName, out _, out string sidecarJson) &&
+                !string.IsNullOrWhiteSpace(sidecarJson))
+            {
+                CourseSidecarData sidecar = CourseValidationEngine.ParseSidecarJson(sidecarJson);
+                if (sidecar != null && Enum.IsDefined(typeof(DeathrunGameMode), sidecar.Mode))
+                {
+                    return sidecar.Mode;
+                }
+            }
+
+            return DeathrunGameMode.LokisGauntlet;
         }
 
         private static string ModeToCommandToken(DeathrunGameMode mode)

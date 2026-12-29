@@ -13,7 +13,7 @@ namespace ValheimDeathrun.Config
     /// </summary>
     public sealed class DeathrunBalanceData
     {
-        public int SchemaVersion { get; set; } = 1;
+        public int SchemaVersion { get; set; } = 2;
 
         // Gauntlet & Round Timers
         public float PrepDurationSec { get; set; } = 8f;
@@ -56,6 +56,24 @@ namespace ValheimDeathrun.Config
         public float DerbyBasaltPadLifetimeSec { get; set; } = 10.0f;
         public float CrowbarShoveMultiplier { get; set; } = 2.4f;
 
+        // Track 3 & 4 Polish, Audio, Radar, AI 2.0 & Mythic Twists (SchemaVersion = 2)
+        public bool EnableDynamicMusicAndIndoorAudio { get; set; } = true;
+        public bool EnableTacticalMinimapRadar { get; set; } = true;
+        public bool EnableSlowMoKillcam { get; set; } = true;
+        public bool EnablePbGhostWisp { get; set; } = true;
+        public bool EnableAsksvinLavaRodeoMutator { get; set; } = false;
+        public bool EnableAsksvinSkyJoustFinale { get; set; } = true;
+        public float AsksvinChargeKnockbackMultiplier { get; set; } = 2.8f;
+        public bool EnableSiegeShieldGeneratorDome { get; set; } = true;
+        public int SiegeShieldRefuelNailCost { get; set; } = 25;
+        public float SiegeShieldRefuelAmount { get; set; } = 3.0f;
+        public bool EnableSiegeWave4ForsakenHerald { get; set; } = true;
+        public string SiegeWave4HeraldPrefab { get; set; } = "Eikthyr";
+        public bool EnableValkyrieExtractionAndRavenCast { get; set; } = true;
+        public bool EnableMistlandsDemisterGauntlet { get; set; } = false;
+        public float DemisterLeaderRadiusMeters { get; set; } = 12f;
+        public int SiegeEinherjarCount { get; set; } = 1;
+
         public DeathrunBalanceData Clone()
         {
             return new DeathrunBalanceData
@@ -91,7 +109,23 @@ namespace ValheimDeathrun.Config
                 DerbyKnockbackMultiplier = DerbyKnockbackMultiplier,
                 BasaltPadLifetimeSec = BasaltPadLifetimeSec,
                 DerbyBasaltPadLifetimeSec = DerbyBasaltPadLifetimeSec,
-                CrowbarShoveMultiplier = CrowbarShoveMultiplier
+                CrowbarShoveMultiplier = CrowbarShoveMultiplier,
+                EnableDynamicMusicAndIndoorAudio = EnableDynamicMusicAndIndoorAudio,
+                EnableTacticalMinimapRadar = EnableTacticalMinimapRadar,
+                EnableSlowMoKillcam = EnableSlowMoKillcam,
+                EnablePbGhostWisp = EnablePbGhostWisp,
+                EnableAsksvinLavaRodeoMutator = EnableAsksvinLavaRodeoMutator,
+                EnableAsksvinSkyJoustFinale = EnableAsksvinSkyJoustFinale,
+                AsksvinChargeKnockbackMultiplier = AsksvinChargeKnockbackMultiplier,
+                EnableSiegeShieldGeneratorDome = EnableSiegeShieldGeneratorDome,
+                SiegeShieldRefuelNailCost = SiegeShieldRefuelNailCost,
+                SiegeShieldRefuelAmount = SiegeShieldRefuelAmount,
+                EnableSiegeWave4ForsakenHerald = EnableSiegeWave4ForsakenHerald,
+                SiegeWave4HeraldPrefab = SiegeWave4HeraldPrefab,
+                EnableValkyrieExtractionAndRavenCast = EnableValkyrieExtractionAndRavenCast,
+                EnableMistlandsDemisterGauntlet = EnableMistlandsDemisterGauntlet,
+                DemisterLeaderRadiusMeters = DemisterLeaderRadiusMeters,
+                SiegeEinherjarCount = SiegeEinherjarCount
             };
         }
     }
@@ -196,6 +230,13 @@ namespace ValheimDeathrun.Config
             src.BasaltPadLifetimeSec = ClampFloat(src.BasaltPadLifetimeSec, 2.0f, 30.0f, 8.0f);
             src.DerbyBasaltPadLifetimeSec = ClampFloat(src.DerbyBasaltPadLifetimeSec, 2.0f, 30.0f, 10.0f);
             src.CrowbarShoveMultiplier = ClampFloat(src.CrowbarShoveMultiplier, 0.5f, 8.0f, 2.4f);
+
+            src.AsksvinChargeKnockbackMultiplier = ClampFloat(src.AsksvinChargeKnockbackMultiplier, 0.5f, 8.0f, 2.8f);
+            src.SiegeShieldRefuelNailCost = ClampInt(src.SiegeShieldRefuelNailCost, 5, 200);
+            src.SiegeShieldRefuelAmount = ClampFloat(src.SiegeShieldRefuelAmount, 0.5f, 10.0f, 3.0f);
+            src.SiegeWave4HeraldPrefab = NormalizeHeraldPrefab(src.SiegeWave4HeraldPrefab);
+            src.DemisterLeaderRadiusMeters = ClampFloat(src.DemisterLeaderRadiusMeters, 4.0f, 30.0f, 12.0f);
+            src.SiegeEinherjarCount = ClampInt(src.SiegeEinherjarCount, 0, 2);
 
             return src;
         }
@@ -399,7 +440,23 @@ namespace ValheimDeathrun.Config
             AppendFloat(sb, "DerbyKnockbackMultiplier", d.DerbyKnockbackMultiplier, true);
             AppendFloat(sb, "BasaltPadLifetimeSec", d.BasaltPadLifetimeSec, true);
             AppendFloat(sb, "DerbyBasaltPadLifetimeSec", d.DerbyBasaltPadLifetimeSec, true);
-            AppendFloat(sb, "CrowbarShoveMultiplier", d.CrowbarShoveMultiplier, false);
+            AppendFloat(sb, "CrowbarShoveMultiplier", d.CrowbarShoveMultiplier, true);
+            AppendBool(sb, "EnableDynamicMusicAndIndoorAudio", d.EnableDynamicMusicAndIndoorAudio, true);
+            AppendBool(sb, "EnableTacticalMinimapRadar", d.EnableTacticalMinimapRadar, true);
+            AppendBool(sb, "EnableSlowMoKillcam", d.EnableSlowMoKillcam, true);
+            AppendBool(sb, "EnablePbGhostWisp", d.EnablePbGhostWisp, true);
+            AppendBool(sb, "EnableAsksvinLavaRodeoMutator", d.EnableAsksvinLavaRodeoMutator, true);
+            AppendBool(sb, "EnableAsksvinSkyJoustFinale", d.EnableAsksvinSkyJoustFinale, true);
+            AppendFloat(sb, "AsksvinChargeKnockbackMultiplier", d.AsksvinChargeKnockbackMultiplier, true);
+            AppendBool(sb, "EnableSiegeShieldGeneratorDome", d.EnableSiegeShieldGeneratorDome, true);
+            AppendInt(sb, "SiegeShieldRefuelNailCost", d.SiegeShieldRefuelNailCost, true);
+            AppendFloat(sb, "SiegeShieldRefuelAmount", d.SiegeShieldRefuelAmount, true);
+            AppendBool(sb, "EnableSiegeWave4ForsakenHerald", d.EnableSiegeWave4ForsakenHerald, true);
+            AppendString(sb, "SiegeWave4HeraldPrefab", d.SiegeWave4HeraldPrefab, true);
+            AppendBool(sb, "EnableValkyrieExtractionAndRavenCast", d.EnableValkyrieExtractionAndRavenCast, true);
+            AppendBool(sb, "EnableMistlandsDemisterGauntlet", d.EnableMistlandsDemisterGauntlet, true);
+            AppendFloat(sb, "DemisterLeaderRadiusMeters", d.DemisterLeaderRadiusMeters, true);
+            AppendInt(sb, "SiegeEinherjarCount", d.SiegeEinherjarCount, false);
             sb.Append("}\n");
             return sb.ToString();
         }
@@ -468,6 +525,23 @@ namespace ValheimDeathrun.Config
             d.BasaltPadLifetimeSec = DeathrunMiniJson.GetFloat(dict, "BasaltPadLifetimeSec", d.BasaltPadLifetimeSec);
             d.DerbyBasaltPadLifetimeSec = DeathrunMiniJson.GetFloat(dict, "DerbyBasaltPadLifetimeSec", d.DerbyBasaltPadLifetimeSec);
             d.CrowbarShoveMultiplier = DeathrunMiniJson.GetFloat(dict, "CrowbarShoveMultiplier", d.CrowbarShoveMultiplier);
+
+            d.EnableDynamicMusicAndIndoorAudio = DeathrunMiniJson.GetBool(dict, "EnableDynamicMusicAndIndoorAudio", d.EnableDynamicMusicAndIndoorAudio);
+            d.EnableTacticalMinimapRadar = DeathrunMiniJson.GetBool(dict, "EnableTacticalMinimapRadar", d.EnableTacticalMinimapRadar);
+            d.EnableSlowMoKillcam = DeathrunMiniJson.GetBool(dict, "EnableSlowMoKillcam", d.EnableSlowMoKillcam);
+            d.EnablePbGhostWisp = DeathrunMiniJson.GetBool(dict, "EnablePbGhostWisp", d.EnablePbGhostWisp);
+            d.EnableAsksvinLavaRodeoMutator = DeathrunMiniJson.GetBool(dict, "EnableAsksvinLavaRodeoMutator", d.EnableAsksvinLavaRodeoMutator);
+            d.EnableAsksvinSkyJoustFinale = DeathrunMiniJson.GetBool(dict, "EnableAsksvinSkyJoustFinale", d.EnableAsksvinSkyJoustFinale);
+            d.AsksvinChargeKnockbackMultiplier = DeathrunMiniJson.GetFloat(dict, "AsksvinChargeKnockbackMultiplier", d.AsksvinChargeKnockbackMultiplier);
+            d.EnableSiegeShieldGeneratorDome = DeathrunMiniJson.GetBool(dict, "EnableSiegeShieldGeneratorDome", d.EnableSiegeShieldGeneratorDome);
+            d.SiegeShieldRefuelNailCost = DeathrunMiniJson.GetInt(dict, "SiegeShieldRefuelNailCost", d.SiegeShieldRefuelNailCost);
+            d.SiegeShieldRefuelAmount = DeathrunMiniJson.GetFloat(dict, "SiegeShieldRefuelAmount", d.SiegeShieldRefuelAmount);
+            d.EnableSiegeWave4ForsakenHerald = DeathrunMiniJson.GetBool(dict, "EnableSiegeWave4ForsakenHerald", d.EnableSiegeWave4ForsakenHerald);
+            d.SiegeWave4HeraldPrefab = DeathrunMiniJson.GetString(dict, "SiegeWave4HeraldPrefab", d.SiegeWave4HeraldPrefab);
+            d.EnableValkyrieExtractionAndRavenCast = DeathrunMiniJson.GetBool(dict, "EnableValkyrieExtractionAndRavenCast", d.EnableValkyrieExtractionAndRavenCast);
+            d.EnableMistlandsDemisterGauntlet = DeathrunMiniJson.GetBool(dict, "EnableMistlandsDemisterGauntlet", d.EnableMistlandsDemisterGauntlet);
+            d.DemisterLeaderRadiusMeters = DeathrunMiniJson.GetFloat(dict, "DemisterLeaderRadiusMeters", d.DemisterLeaderRadiusMeters);
+            d.SiegeEinherjarCount = DeathrunMiniJson.GetInt(dict, "SiegeEinherjarCount", d.SiegeEinherjarCount);
 
             return d;
         }
@@ -555,6 +629,44 @@ namespace ValheimDeathrun.Config
             }
 
             sb.Append('\n');
+        }
+
+        private static void AppendBool(StringBuilder sb, string name, bool value, bool trailingComma)
+        {
+            sb.Append("  \"");
+            sb.Append(name);
+            sb.Append("\": ");
+            sb.Append(value ? "true" : "false");
+            if (trailingComma)
+            {
+                sb.Append(',');
+            }
+
+            sb.Append('\n');
+        }
+
+        private static void AppendString(StringBuilder sb, string name, string value, bool trailingComma)
+        {
+            sb.Append("  \"");
+            sb.Append(name);
+            sb.Append("\": ");
+            DeathrunMiniJson.WriteEscapedString(sb, value ?? string.Empty);
+            if (trailingComma)
+            {
+                sb.Append(',');
+            }
+
+            sb.Append('\n');
+        }
+
+        private static string NormalizeHeraldPrefab(string raw)
+        {
+            if (string.Equals(raw != null ? raw.Trim() : string.Empty, "Abomination", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Abomination";
+            }
+
+            return "Eikthyr";
         }
 
         private static float ClampFloat(float value, float min, float max, float fallback)
