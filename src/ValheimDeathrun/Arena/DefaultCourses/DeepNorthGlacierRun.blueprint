@@ -1,0 +1,77 @@
+#Name:DeepNorthGlacierRun
+#Creator:ValheimDeathrun
+#Description:Ice-blue crystal and stone sky slalom built for Valheim 1.0 ice-skating speedways, growing SnowRoller avalanche ramps, Dvergr ballista corridors, troll spring traps, and glacier grapple vaults.
+#Category:DeathrunCourse
+#Center:stone_floor
+#SnapPoints
+0;1.5;-46;0;0;0;1;RunnerSpawn
+12;7.0;-44;0;0;0;1;LokiSpawn
+0;1.5;48;0;0;0;1;FinalePortal
+-14;10.5;0;0;0;0;1;SpectatorSpawn
+#Pieces
+// Runner Start Glacier Pad (6 pieces)
+stone_floor;Building;-2;0;-48;0;0;0;1
+stone_floor;Building;0;0;-48;0;0;0;1
+stone_floor;Building;2;0;-48;0;0;0;1
+stone_floor;Building;-2;0;-44;0;0;0;1
+stone_floor;Building;0;0;-44;0;0;0;1
+stone_floor;Building;2;0;-44;0;0;0;1
+// Ice Speedway 1 & Troll Spring Trap Ambush (9 pieces)
+stone_floor;Building;-2;0;-38;0;0;0;1
+stone_floor;Building;0;0;-38;0;0;0;1
+stone_floor;Building;2;0;-38;0;0;0;1
+stone_floor;Building;-2;0;-30;0;0;0;1
+stone_floor;Building;0;0;-30;0;0;0;1
+stone_floor;Building;2;0;-30;0;0;0;1
+stone_floor;Building;0;0;-24;0;0;0;1
+stone_pillar;Building;-4;4;-18;0;0;0;1
+stone_pillar;Building;4;4;-18;0;0;0;1
+// Checkpoint 1 & SnowRoller Avalanche Ramp 1 (9 pieces)
+stone_floor;Building;0;0;-10;0;0;0;1
+darkwood_gate;Building;0;1;-10;0;0;0;1
+piece_dvergr_lantern;Furniture;-2;3;-10;0;0;0;1
+stone_floor;Building;-2;0.5;-4;0;0;0;1
+stone_floor;Building;0;0.5;-4;0;0;0;1
+stone_floor;Building;2;0.5;-4;0;0;0;1
+stone_floor;Building;-2;2.0;2;0;0;0;1
+stone_floor;Building;0;2.0;2;0;0;0;1
+stone_floor;Building;2;2.0;2;0;0;0;1
+// Ice Speedway 2 & Dvergr Ballista Crossfire (10 pieces)
+stone_floor;Building;-2;0;10;0;0;0;1
+stone_floor;Building;0;0;10;0;0;0;1
+stone_floor;Building;2;0;10;0;0;0;1
+stone_floor;Building;-2;0;18;0;0;0;1
+stone_floor;Building;0;0;18;0;0;0;1
+stone_floor;Building;2;0;18;0;0;0;1
+stone_pillar;Building;-5;1.5;18;0;0;0;1
+stone_pillar;Building;5;1.5;18;0;0;0;1
+stone_floor;Building;0;0;24;0;0;0;1
+stone_floor;Building;0;0;28;0;0;0;1
+// Checkpoint 2, SnowRoller Choke 2, Glacier Vault & Valhalla Finale (12 pieces)
+darkwood_gate;Building;0;1;28;0;0;0;1
+piece_dvergr_lantern;Furniture;2;3;28;0;0;0;1
+stone_floor;Building;-2;1.5;36;0;0;0;1
+stone_floor;Building;0;1.5;36;0;0;0;1
+stone_floor;Building;2;1.5;36;0;0;0;1
+stone_pillar;Building;-4;4;42;0;0;0;1
+stone_pillar;Building;4;4;42;0;0;0;1
+stone_floor;Building;-2;0;48;0;0;0;1
+stone_floor;Building;0;0;48;0;0;0;1
+stone_floor;Building;2;0;48;0;0;0;1
+darkwood_gate;Building;0;1;50;0;0;0;1
+piece_dvergr_lantern;Furniture;-3;3;48;0;0;0;1
+// Loki Elevated Glacier Catwalk at X=12, Y=6 (10 pieces)
+stone_floor;Building;12;6;-44;0;0;0;1
+stone_floor;Building;12;6;-30;0;0;0;1
+stone_floor;Building;12;6;-18;0;0;0;1
+stone_floor;Building;12;6;-10;0;0;0;1
+stone_floor;Building;12;6;2;0;0;0;1
+stone_floor;Building;12;6;10;0;0;0;1
+stone_floor;Building;12;6;18;0;0;0;1
+stone_floor;Building;12;6;28;0;0;0;1
+stone_floor;Building;12;6;36;0;0;0;1
+piece_dvergr_lantern;Furniture;12;8;2;0;0;0;1
+// Spectator Gallery at X=-14, Y=9.5 (3 pieces)
+stone_floor;Building;-14;9.5;-2;0;0;0;1
+stone_floor;Building;-14;9.5;0;0;0;0;1
+stone_floor;Building;-14;9.5;2;0;0;0;1

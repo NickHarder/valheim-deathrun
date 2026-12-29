@@ -1,0 +1,127 @@
+using BepInEx.Configuration;
+using UnityEngine;
+using ValheimDeathrun.Core;
+
+namespace ValheimDeathrun.Config
+{
+    /// <summary>
+    /// BepInEx configuration bindings for ValheimDeathrun v1.0.0.
+    /// Enforces the 4-mod coexistence hotkey contract (F8, F9, L, Semicolon) and SE sky sector (4096, 5600, -4096).
+    /// </summary>
+    public static class DeathrunConfig
+    {
+        // Controls (4 unique hotkeys, zero overlap with PropHunt / TTT / Flood)
+        public static ConfigEntry<KeyCode> MenuKey { get; private set; }
+        public static ConfigEntry<KeyCode> ScoreboardKey { get; private set; }
+        public static ConfigEntry<KeyCode> ActionKey { get; private set; }
+        public static ConfigEntry<KeyCode> SecondaryKey { get; private set; }
+
+        // SE Sky Sector Origin
+        public static ConfigEntry<float> CourseCenterX { get; private set; }
+        public static ConfigEntry<float> CourseAltitudeY { get; private set; }
+        public static ConfigEntry<float> CourseCenterZ { get; private set; }
+
+        // Match & Practice Defaults
+        public static ConfigEntry<DeathrunGameMode> DefaultGameMode { get; private set; }
+        public static ConfigEntry<string> DefaultCourseName { get; private set; }
+        public static ConfigEntry<bool> EnableAiBotsInSolo { get; private set; }
+        public static ConfigEntry<int> DefaultBotCount { get; private set; }
+        public static ConfigEntry<bool> AutoChainRounds { get; private set; }
+        public static ConfigEntry<bool> EnableCrashRecoverySnapshots { get; private set; }
+        public static ConfigEntry<bool> EnableVerboseLogging { get; private set; }
+
+        public static void Bind(ConfigFile config)
+        {
+            if (config == null)
+            {
+                return;
+            }
+
+            MenuKey = config.Bind(
+                "Controls",
+                "MenuKey",
+                KeyCode.F8,
+                "Opens the ValheimDeathrun Host Setup & Live Balance Studio modal.");
+
+            ScoreboardKey = config.Bind(
+                "Controls",
+                "ScoreboardKey",
+                KeyCode.F9,
+                "Toggles the Deathrun round scoreboard and Personal Best overlay.");
+
+            ActionKey = config.Bind(
+                "Controls",
+                "ActionKey",
+                KeyCode.L,
+                "Context action key: Loki quick-fire trap lever, Runner grapple cast, Siege barricade repair, or Derby MelonBomb drop.");
+
+            SecondaryKey = config.Bind(
+                "Controls",
+                "SecondaryKey",
+                KeyCode.Semicolon,
+                "Secondary context key: Spectator target cycle, Siege Undead class cycle, or Derby clutch BombLava basalt pad.");
+
+            CourseCenterX = config.Bind(
+                "SkyArena",
+                "CourseCenterX",
+                DeathrunConstants.CourseCenterX,
+                "SE quadrant sky arena origin X coordinate (default 4096).");
+
+            CourseAltitudeY = config.Bind(
+                "SkyArena",
+                "CourseAltitudeY",
+                DeathrunConstants.CourseAltitudeY,
+                "SE quadrant sky arena origin Y altitude (default 5600).");
+
+            CourseCenterZ = config.Bind(
+                "SkyArena",
+                "CourseCenterZ",
+                DeathrunConstants.CourseCenterZ,
+                "SE quadrant sky arena origin Z coordinate (default -4096).");
+
+            DefaultGameMode = config.Bind(
+                "Match",
+                "DefaultGameMode",
+                DeathrunGameMode.LokisGauntlet,
+                "Default game mode when starting a match without an explicit mode argument.");
+
+            DefaultCourseName = config.Bind(
+                "Match",
+                "DefaultCourseName",
+                "BifrostRun",
+                "Default embedded course blueprint for Loki's Gauntlet.");
+
+            EnableAiBotsInSolo = config.Bind(
+                "Match",
+                "EnableAiBotsInSolo",
+                true,
+                "Automatically spawn AI Loki / Runner / Derby bots when launching solo or with fewer than 2 players.");
+
+            DefaultBotCount = config.Bind(
+                "Match",
+                "DefaultBotCount",
+                3,
+                new ConfigDescription(
+                    "Default number of AI practice bots spawned in solo or low-player sessions.",
+                    new AcceptableValueRange<int>(0, 11)));
+
+            AutoChainRounds = config.Bind(
+                "Match",
+                "AutoChainRounds",
+                true,
+                "Automatically start the next round after RoundEnd instead of returning to Lobby.");
+
+            EnableCrashRecoverySnapshots = config.Bind(
+                "Safety",
+                "EnableCrashRecoverySnapshots",
+                true,
+                "Persist pre-match player inventory/position snapshots to disk for automatic crash recovery on rejoin.");
+
+            EnableVerboseLogging = config.Bind(
+                "Diagnostics",
+                "EnableVerboseLogging",
+                false,
+                "Emit verbose state machine, trap, and RPC debug logs.");
+        }
+    }
+}

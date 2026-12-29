@@ -1,0 +1,112 @@
+{
+  "CourseName": "DeepNorthGlacierRun",
+  "Mode": "LokisGauntlet",
+  "RunnerSpawn": { "X": 0.0, "Y": 1.2, "Z": -46.0 },
+  "LokiSpawn": { "X": 12.0, "Y": 7.0, "Z": -44.0 },
+  "PortalOffset": { "X": 0.0, "Y": 1.2, "Z": 48.0 },
+  "ExtractionOffset": { "X": 0.0, "Y": 1.2, "Z": 48.0 },
+  "SpectatorOffset": { "X": -14.0, "Y": 10.5, "Z": 0.0 },
+  "Traps": [
+    {
+      "TrapId": "glacier_troll_1",
+      "DisplayName": "Frostbite Troll Snare",
+      "Archetype": "TrollSpringTrap",
+      "LeverOffset": { "X": 10.5, "Y": 6.8, "Z": -30.0 },
+      "EffectOffset": { "X": 0.0, "Y": 0.3, "Z": -30.0 },
+      "TriggerRadius": 4.8,
+      "TelegraphSec": 0.35,
+      "ActiveDurationSec": 2.5,
+      "CooldownSec": 14.0,
+      "SingleUsePerRound": false,
+      "UseSnowRoller": false
+    },
+    {
+      "TrapId": "glacier_snowroller_2",
+      "DisplayName": "Deep North SnowRoller Avalanche",
+      "Archetype": "RollingCrushers",
+      "LeverOffset": { "X": 10.5, "Y": 6.8, "Z": 2.0 },
+      "EffectOffset": { "X": 0.0, "Y": 3.0, "Z": 4.0 },
+      "TriggerRadius": 5.5,
+      "TelegraphSec": 0.6,
+      "ActiveDurationSec": 7.5,
+      "CooldownSec": 15.0,
+      "SingleUsePerRound": false,
+      "UseSnowRoller": true
+    },
+    {
+      "TrapId": "glacier_ballista_3",
+      "DisplayName": "Glacier Bridge Ballistas",
+      "Archetype": "DvergrBallistaVolley",
+      "LeverOffset": { "X": 10.5, "Y": 6.8, "Z": 18.0 },
+      "EffectOffset": { "X": 0.0, "Y": 1.8, "Z": 18.0 },
+      "TriggerRadius": 5.5,
+      "TelegraphSec": 0.8,
+      "ActiveDurationSec": 5.0,
+      "CooldownSec": 16.0,
+      "SingleUsePerRound": false,
+      "UseSnowRoller": false
+    },
+    {
+      "TrapId": "glacier_snowroller_4",
+      "DisplayName": "Twin SnowRoller Summit Drop",
+      "Archetype": "RollingCrushers",
+      "LeverOffset": { "X": 10.5, "Y": 6.8, "Z": 36.0 },
+      "EffectOffset": { "X": 0.0, "Y": 3.0, "Z": 38.0 },
+      "TriggerRadius": 5.5,
+      "TelegraphSec": 0.6,
+      "ActiveDurationSec": 7.5,
+      "CooldownSec": 15.0,
+      "SingleUsePerRound": false,
+      "UseSnowRoller": true
+    }
+  ],
+  "GrappleAnchors": [
+    {
+      "AnchorId": "glacier_grapple_1",
+      "Offset": { "X": 0.0, "Y": 8.0, "Z": -18.0 },
+      "PullForce": 21.0,
+      "MaxLength": 24.0
+    },
+    {
+      "AnchorId": "glacier_grapple_2",
+      "Offset": { "X": 0.0, "Y": 8.0, "Z": 42.0 },
+      "PullForce": 22.0,
+      "MaxLength": 24.0
+    }
+  ],
+  "IceZones": [
+    {
+      "CenterOffset": { "X": 0.0, "Y": 1.0, "Z": -32.0 },
+      "HalfExtents": { "X": 5.0, "Y": 3.0, "Z": 9.0 }
+    },
+    {
+      "CenterOffset": { "X": 0.0, "Y": 1.0, "Z": 16.0 },
+      "HalfExtents": { "X": 5.0, "Y": 3.0, "Z": 9.0 }
+    }
+  ],
+  "Checkpoints": [
+    {
+      "CheckpointIndex": 1,
+      "Offset": { "X": 0.0, "Y": 1.2, "Z": -10.0 },
+      "Radius": 4.0
+    },
+    {
+      "CheckpointIndex": 2,
+      "Offset": { "X": 0.0, "Y": 1.2, "Z": 28.0 },
+      "Radius": 4.0
+    }
+  ],
+  "Waypoints": [
+    { "X": 0.0, "Y": 1.0, "Z": -44.0 },
+    { "X": 0.0, "Y": 1.0, "Z": -30.0 },
+    { "X": 0.0, "Y": 1.0, "Z": -18.0 },
+    { "X": 0.0, "Y": 1.0, "Z": -10.0 },
+    { "X": 0.0, "Y": 2.0, "Z": 2.0 },
+    { "X": 0.0, "Y": 1.0, "Z": 18.0 },
+    { "X": 0.0, "Y": 1.0, "Z": 28.0 },
+    { "X": 0.0, "Y": 2.0, "Z": 36.0 },
+    { "X": 0.0, "Y": 1.0, "Z": 42.0 },
+    { "X": 0.0, "Y": 1.2, "Z": 48.0 }
+  ],
+  "SiegeSpawnPoints": []
+}

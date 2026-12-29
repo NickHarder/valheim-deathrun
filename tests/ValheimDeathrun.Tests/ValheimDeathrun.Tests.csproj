@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <DefineConstants>$(DefineConstants);UNIT_TESTS</DefineConstants>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../..'))</RepoRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+
+  <!-- Ensure main mod assembly builds before Cecil / invariant tests run -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/ValheimDeathrun/ValheimDeathrun.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <!-- Compile pure-C# logic classes directly (no UnityEngine runtime dependency) -->
+  <ItemGroup>
+    <Compile Include="../../src/ValheimDeathrun/Core/DeathrunEnums.cs" Link="Linked/DeathrunEnums.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/DeathrunModels.cs" Link="Linked/DeathrunModels.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Core/CourseValidationEngine.cs" Link="Linked/CourseValidationEngine.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Config/DeathrunBalanceConfig.cs" Link="Linked/DeathrunBalanceConfig.cs" />
+    <Compile Include="../../src/ValheimDeathrun/Config/DeathrunProfileManager.cs" Link="Linked/DeathrunProfileManager.cs" />
+  </ItemGroup>
+</Project>

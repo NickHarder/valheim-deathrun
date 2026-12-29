@@ -1,0 +1,34 @@
+[config]
+schemaVersion = "0.0.1"
+
+[package]
+namespace = "nharder"
+name = "ValheimDeathrun"
+versionNumber = "1.0.0"
+description = "Valheim 1.0 Deathrun & Party Suite: Loki's Gauntlet obstacle traps, Draugr Barricade Siege holdout with playable Undead, and Ice-Skate Basalt Knockback Derby. Crash-safe sky arenas, AI bots, Live Balance Studio, and 4-mod suite coexistence."
+websiteUrl = "https://github.com/NickHarder/valheim-deathrun"
+containsNsfwContent = false
+
+[package.dependencies]
+denikson-BepInExPack_Valheim = "5.4.2360"
+ValheimModding-Jotunn = "2.30.3"
+
+[build]
+icon = "./icon.png"
+readme = "../README.md"
+outdir = "../dist"
+
+[[build.copy]]
+source = "../src/ValheimDeathrun/bin/Release/net48/ValheimDeathrun.dll"
+target = "plugins/ValheimDeathrun/ValheimDeathrun.dll"
+
+[[build.copy]]
+source = "../CHANGELOG.md"
+target = "CHANGELOG.md"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = [ "valheim" ]
+
+[publish.categories]
+valheim = [ "mods", "server-side", "client-side" ]

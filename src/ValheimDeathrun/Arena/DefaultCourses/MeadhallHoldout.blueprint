@@ -1,0 +1,82 @@
+#Name:MeadhallHoldout
+#Creator:ValheimDeathrun
+#Description:Two-story fortified Viking Meadhall on a sky crag with six breachable entryways, upstairs choke loft, Arsenal Resupply Chest, courtyard Valkyrie Bifrost Extraction pad, and perimeter undead graveyard.
+#Category:DeathrunCourse
+#Center:wood_floor
+#SnapPoints
+0;1.5;0;0;0;0;1;SurvivorSpawn
+0;1.5;-24;0;0;0;1;ExtractionPortal
+0;1.0;2;0;0;0;1;ArsenalCrate
+0;12.0;-30;0;0;0;1;SpectatorSpawn
+#Pieces
+// Ground Floor Meadhall Foundation (15 pieces)
+stone_floor;Building;-8;0;-6;0;0;0;1
+stone_floor;Building;-4;0;-6;0;0;0;1
+stone_floor;Building;0;0;-6;0;0;0;1
+stone_floor;Building;4;0;-6;0;0;0;1
+stone_floor;Building;8;0;-6;0;0;0;1
+stone_floor;Building;-8;0;0;0;0;0;1
+stone_floor;Building;-4;0;0;0;0;0;1
+stone_floor;Building;0;0;0;0;0;0;1
+stone_floor;Building;4;0;0;0;0;0;1
+stone_floor;Building;8;0;0;0;0;0;1
+stone_floor;Building;-8;0;6;0;0;0;1
+stone_floor;Building;-4;0;6;0;0;0;1
+stone_floor;Building;0;0;6;0;0;0;1
+stone_floor;Building;4;0;6;0;0;0;1
+stone_floor;Building;8;0;6;0;0;0;1
+// Perimeter Walls with 6 Breachable Entryway Gaps (16 pieces)
+// South Wall (gap at X=0 for South Main Door)
+stone_wall_4x2;Building;-8;2;-8;0;0;0;1
+stone_wall_4x2;Building;-4;2;-8;0;0;0;1
+stone_wall_4x2;Building;4;2;-8;0;0;0;1
+stone_wall_4x2;Building;8;2;-8;0;0;0;1
+// North Wall (gap at X=0 for North Main Door)
+stone_wall_4x2;Building;-8;2;8;0;0;0;1
+stone_wall_4x2;Building;-4;2;8;0;0;0;1
+stone_wall_4x2;Building;4;2;8;0;0;0;1
+stone_wall_4x2;Building;8;2;8;0;0;0;1
+// West Wall (window gaps at Z=-2 and Z=4)
+wood_wall;Building;-10;2;-6;0;0.7071068;0;0.7071068
+wood_wall;Building;-10;2;1;0;0.7071068;0;0.7071068
+wood_wall;Building;-10;2;7;0;0.7071068;0;0.7071068
+// East Wall (window gap at Z=0 and cellar hatch at Z=5)
+wood_wall;Building;10;2;-6;0;0.7071068;0;0.7071068
+wood_wall;Building;10;2;-3;0;0.7071068;0;0.7071068
+wood_wall;Building;10;2;3;0;0.7071068;0;0.7071068
+wood_wall;Building;10;2;7;0;0.7071068;0;0.7071068
+// Corner Structural Pillars (4 pieces)
+wood_pillar;Building;-10;3;-8;0;0;0;1
+wood_pillar;Building;10;3;-8;0;0;0;1
+wood_pillar;Building;-10;3;8;0;0;0;1
+wood_pillar;Building;10;3;8;0;0;0;1
+// Upstairs Choke Loft Deck at Y=4 (10 pieces)
+wood_floor;Building;-6;4;4;0;0;0;1
+wood_floor;Building;-2;4;4;0;0;0;1
+wood_floor;Building;2;4;4;0;0;0;1
+wood_floor;Building;6;4;4;0;0;0;1
+wood_floor;Building;-6;4;6;0;0;0;1
+wood_floor;Building;-2;4;6;0;0;0;1
+wood_floor;Building;2;4;6;0;0;0;1
+wood_floor;Building;6;4;6;0;0;0;1
+wood_beam;Building;-4;5;2;0;0;0;1
+wood_beam;Building;4;5;2;0;0;0;1
+// Courtyard Path & Valkyrie Bifrost Extraction Pad (10 pieces)
+stone_floor;Building;0;0;-12;0;0;0;1
+stone_floor;Building;0;0;-16;0;0;0;1
+stone_floor;Building;0;0;-20;0;0;0;1
+stone_floor;Building;-2;0;-24;0;0;0;1
+stone_floor;Building;0;0;-24;0;0;0;1
+stone_floor;Building;2;0;-24;0;0;0;1
+darkwood_gate;Building;0;1;-26;0;0;0;1
+piece_brazierfloor01;Furniture;-3;1;-24;0;0;0;1
+piece_brazierfloor01;Furniture;3;1;-24;0;0;0;1
+// Perimeter Crag Graveyard Platforms & Lanterns (8 pieces)
+stone_floor;Building;-24;0;0;0;0;0;1
+stone_floor;Building;24;0;0;0;0;0;1
+stone_floor;Building;0;0;24;0;0;0;1
+stone_floor;Building;-20;0;-18;0;0;0;1
+stone_floor;Building;20;0;-18;0;0;0;1
+piece_walltorch;Furniture;-9;3;0;0;0;0;1
+piece_walltorch;Furniture;9;3;0;0;0;0;1
+piece_brazierfloor01;Furniture;0;1;0;0;0;0;1
