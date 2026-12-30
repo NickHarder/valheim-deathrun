@@ -1,6 +1,6 @@
 # ValheimDeathrun (`v1.2.0`) — Loki's Gauntlet, Draugr Siege, Knockback Derby, Runic Spleef & Hot Potato
 
-**ValheimDeathrun** brings five classic Garry's Mod & arena party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery across **13 built-in sky courses & arenas**:
+**ValheimDeathrun** brings five classic Garry's Mod & arena party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery across **13 built-in grounded, coastal & sky courses and arenas**:
 
 1. **Loki's Gauntlet (`LokisGauntlet`)** — Asymmetric trap-master obstacle course (*GMod Deathrun*) across **5** sky courses with 6 authentic Valheim 1.0 traps, pivoting rune levers, native `GrapplingPoint` chasms, `m_iceShoes` glacier speedways, `BombLava` basalt hops, optional **Mistlands Demister Gauntlet**, **PB Racing Ghost Wisp** + live checkpoint split badges, and a selectable **5-room Valhalla 1v1 Finale Duel** (including **Catapult Basket Duel** and **Asksvin Sky Joust**!).
 2. **Draugr Barricade Siege (`DraugrSiege`)** — Co-op barricade & holdout (*GMod Zombie Survival*) across **4** fortresses with a `60s` daylight Fortify phase (`200` Nail Budget, destructible `WearNTear` planks/shields/spikes, `[L]` plank repair, refuelable **Shield Generator Dome**, and allied **Einherjar Defender Guards**), `180s` midnight storm undead waves culminating in a **Wave 4 Forsaken Herald** (`Eikthyr` or `Abomination`) **plus** eliminated players respawning as 4 playable Undead classes (`FastDraugr`, `VenomOozer`, `FenringLeaper`, `SiegeBrute`), and a `25s` **Valkyrie Bifrost Extraction** pillar beam sprint.
@@ -9,6 +9,15 @@
 5. **Hot Potato (`HotPotato`)** — High-voltage **Cursed Surtling Core** tag across all **4** sky grids with shrinking fuses (`12–16s` down to `7.0s` floor; dual cores for `>= 7` players), `+18%` holder sprint boost, `[L]` / melee `4.2m` core passes with `0.75s` anti-ping-pong pass-back immunity, `[;]` 1-per-fuse Smoke Juke Dash for clean runners, and blazing fireball pass arcs.
 
 Built for Steam PC friend groups (`1–16` players, listen-server and headless dedicated-server compatible) with **full 5-mod suite coexistence** alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and **`ValheimPartyHub`** inside the same r2modman / Gale profile.
+
+---
+
+## Seamless Grounded Siege, Coastal Viaducts & Real-Village Integration
+
+- **Grounded Siege, Coastal Fjord Viaducts & Sea-Coliseums (Default)**: `DraugrSiege` fortresses ground directly on real biome terrain with stone foundation skirts and exterior `stone_stair` steps; `LokisGauntlet` courses span `Y=45m` **Coastal Fjord Viaducts** anchored to the seabed; and `KnockbackDerby`, `RunicSpleef`, and `HotPotato` arenas sit in `Y=36m` **Coastal Sea-Coliseums** over real `Y=30m` ocean waves. All 13 `.blueprint` layouts are rebuilt flush and gap-free, while legacy `SkyCourseFallback` remains available via `CoursePlacementMode`.
+- **Open-World & Real Valheim Village Siege**: Launch 1-click **`Defend Right Here (Open-World Siege)`** (`/dr here`) or **`Real Valheim Village Siege`** (`OpenWorldRealVillage`) directly inside `[F8]` with live biome, ward, and nearest-village readiness previews, dry-land perimeter Draugr approach portals flanked by glowing Runestones, and a Hearth War-Banner centerpiece.
+- **100% Survival-Safe World Sandbox**: Automatic vanilla `RandEventSystem` raid suppression, zero death pins/skill drain/tombstones, crash-safe inventory/food/status-effect restoration, tamed survival pet protection (`IsTamed` + SiegeMob AI targeting shield), and full player-base/cart/ship immunity.
+- **Grounded Bot AI 3.0**: `ObjectDB`-validated `VisEquipment` bots featuring dual-layer deck/stair snapping, 3-ray whisker obstacle steering, and shallow-water recovery in Siege.
 
 ---
 
@@ -94,6 +103,7 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 ## Commands
 
 - `/dr start [gauntlet|siege|derby|spleef|hotpotato] [course]` — Start selected mode & built-in/custom course.
+- `/dr here` — Launch a 1-click Open-World Draugr Siege right at your current location.
 - `/dr stop` — Gracefully end match, restore player snapshots, sweep sky ZDOs, and release the suite mutex.
 - `/dr practice [runner|loki|siege|derby|spleef|hotpotato]` — Launch solo or co-op practice with AI 2.0 bots.
 - `/dr capture <courseName> [gauntlet|siege|derby]` — Capture nearby world pieces & `#` marker signs into a playable custom course.
