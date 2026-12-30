@@ -255,7 +255,7 @@ namespace ValheimDeathrun.Core
             var data = new CourseSidecarData
             {
                 CourseName = DeathrunMiniJson.GetString(root, "CourseName", string.Empty),
-                Mode = ParseEnum(DeathrunMiniJson.GetRaw(root, "Mode"), DeathrunGameMode.LokisGauntlet),
+                Mode = ParseGameMode(DeathrunMiniJson.GetRaw(root, "Mode"), DeathrunGameMode.LokisGauntlet),
                 RunnerSpawn = ParseVec3(DeathrunMiniJson.GetRaw(root, "RunnerSpawn")),
                 LokiSpawn = ParseVec3(DeathrunMiniJson.GetRaw(root, "LokiSpawn")),
                 PortalOffset = ParseVec3(DeathrunMiniJson.GetRaw(root, "PortalOffset")),
@@ -425,7 +425,7 @@ namespace ValheimDeathrun.Core
                 errors.Add("Sidecar CourseName must be non-empty.");
             }
 
-            if (!Enum.IsDefined(typeof(DeathrunGameMode), sidecar.Mode))
+            if (!IsValidGameMode(sidecar.Mode))
             {
                 errors.Add($"Sidecar Mode '{sidecar.Mode}' is not a valid DeathrunGameMode.");
             }
@@ -623,6 +623,55 @@ namespace ValheimDeathrun.Core
             }
 
             return Vec3Data.Zero;
+        }
+
+        private static bool IsValidGameMode(DeathrunGameMode mode)
+        {
+            int modeVal = (int)mode;
+            return Enum.IsDefined(typeof(DeathrunGameMode), mode) || (modeVal >= 0 && modeVal <= 4);
+        }
+
+        private static DeathrunGameMode ParseGameMode(object raw, DeathrunGameMode fallback)
+        {
+            if (raw == null)
+            {
+                return fallback;
+            }
+
+            if (raw is string str)
+            {
+                string trimmed = str.Trim();
+                if (Enum.TryParse(trimmed, true, out DeathrunGameMode parsed))
+                {
+                    return parsed;
+                }
+
+                if (string.Equals(trimmed, "RunicSpleef", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (DeathrunGameMode)3;
+                }
+
+                if (string.Equals(trimmed, "HotPotato", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (DeathrunGameMode)4;
+                }
+
+                if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) &&
+                    (Enum.IsDefined(typeof(DeathrunGameMode), num) || (num >= 0 && num <= 4)))
+                {
+                    return (DeathrunGameMode)num;
+                }
+
+                return fallback;
+            }
+
+            int intVal = DeathrunMiniJson.ToInt(raw, (int)fallback);
+            if (Enum.IsDefined(typeof(DeathrunGameMode), intVal) || (intVal >= 0 && intVal <= 4))
+            {
+                return (DeathrunGameMode)intVal;
+            }
+
+            return fallback;
         }
 
         private static TEnum ParseEnum<TEnum>(object raw, TEnum fallback) where TEnum : struct

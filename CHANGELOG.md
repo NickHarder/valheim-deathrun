@@ -4,6 +4,28 @@ All notable changes to **ValheimDeathrun** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0]
+
+### Added
+- **+8 New Built-In Courses & Arenas (`5 -> 13` Total)**:
+  - **Loki's Gauntlet (`5` courses)**: Added **`MistlandsSpireRun`** (dual vertical grapple chasms & Dvergr turrets) and **`SunkenCryptRun`** (flooded iron-grate causeways & rolling crypt crushers) alongside `BifrostRun`, `AshlandsForgeRun`, and `DeepNorthGlacierRun`.
+  - **Draugr Barricade Siege (`4` arenas)**: Added **`AshlandsCharredBastion`**, **`MistlandsDvergrKeep`**, and **`DeepNorthFrosthold`** alongside `MeadhallHoldout` — all with continuous walkable causeways connecting Undead spawns, central holdout, and Valkyrie Extraction.
+  - **Knockback Derby / Runic Spleef / Hot Potato (`4` sky grids)**: Added **`AshlandsMagmaDonut`** (pre-carved 3x3 center magma pit), **`BifrostIslandPads`** (4 quadrant islands linked by reinforced rune bridges), and **`DeepNorthShatterRink`** (single-hit glacial ice rink) alongside `GlacierDerbyGrid`, preserving the exact zero-ZDO `3 x 11 x 11` `46`-byte intact bitmask and safe intact Tier-0 ring spawning.
+- **2 New Party Submodes (ZERO New Hotkeys)**:
+  - **Runic Spleef (`DeathrunGameMode.RunicSpleef`)**: `0.55s` footstep tile decay with warning glow, jitter, and tumbling crumble, `[L]` Runic Frost-Pick Chisel shove (`1.8s` CD), `[;]` single-use Clutch Basalt Save Pad, connected-island AI 2.0 `DerbyBotBrain`, and `DR_SpleefTileWarn` sync.
+  - **Hot Potato — Cursed Surtling Core (`DeathrunGameMode.HotPotato`)**: Escalating shrinking fuse cycles (`12–16s` down to `7.0s` floor; dual cores for `>= 7` players), `+18%` carrier sprint boost, `[L]` / melee `4.2m` core passing with `0.75s` anti-ping-pong pass-back immunity, `[;]` 1-per-fuse Smoke Juke Dash for clean runners, overhead spinning `SurtlingCore` + quadratic-Bezier fireball pass arc, and `DR_HotPotatoSync`.
+- **Procedural `4x-SSAA` `64x64` SDF Icon Atlas (`DeathrunIconAtlas`)**:
+  - 28 bespoke Nordic icons packed in a single `512x512` `RGBA32` headless-gated (`GUIManager.IsHeadless()`) `HideAndDontSave` atlas rendered with zero-GC `GUI.DrawTextureWithTexCoords`: 6 Loki Traps, 4 Siege Undead classes + Nail & Dome Ward badges, 4 Derby/Spleef powerups, 5 Finale Duel crests, 5 `DeathrunGameMode` crests, and 2 utility badges.
+  - Wired across `DeathrunHudOverlay` (mode crests, trap reticle & killcam icons, Siege class/Nail/Dome badges, Derby powerups, dedicated `RunicSpleef` & `HotPotato` HUDs, `"CLUTCH SAVE!"` banner pulse), `DeathrunHostMenuModal` (5 mode crests & 13-course selector), and `DeathrunFinaleVoteModal` (5 Finale Duel crest cards).
+- **Signature Valheim 1.0 Animations & Visual Polish**:
+  - Physical pivoting `LokiTrapLever` arm (`-38° -> +42°` spring), human/AI Loki `"interact"` lever pull & stationary `"laugh"` killcam emote, AI Runner `"grappling"` bool + braided hemp `LineRenderer` rope, Basalt clutch-save `"throw_bomb"` trigger, and continuous golden-cyan Valkyrie Extraction Pillar Beam with Survivor `"gpower"` ascension gesture.
+- **Expanded Verification Suite (`140+` Deterministic Tests)**: Added seeded property fuzzing for `DerbyGridSimulation` `46`-byte bitmasks & carved-layout spawn safety, `RunicSpleefSimulation` (`0.55s` decay) + `DerbyBotBrain` fuzzing, `HotPotatoSimulation` (fuse shrink, `0.75s` pass-back immunity, elimination & crown), `DeathrunRpcBus` malformed `ZPackage` fuzzing, 13-course integrity + Siege causeway continuity checks, and `Mono.Cecil 0.11.6` animation/`fireEvents`/headless/zero-`Queue<T>` audits.
+
+### Fixed
+- **Valheim 1.0 Case-Sensitive Prefab Aliasing**: Added canonical `ResolvePrefabAlias` mapping (`grausten_floor_2x2` -> `Piece_grausten_floor_2x2`, `grausten_wall_2x2` -> `Piece_grausten_wall_2x2`, `grausten_pillar_medium` -> `Piece_grausten_pillarbase_medium`, `wood_wall` -> `woodwall`) so Ashlands Grausten courses and Siege plank barricades never silently fail `ZNetScene.GetPrefab`.
+- **AI 2.0 `VikingVisualCloneFactory` Animator Hashes & Stripped Mythic `fireEvents`**: Fixed lowercase `"onground"` -> `"onGround"`, bare `"swing_longsword"` -> `"swing_longsword0"`, `"knife_stab"` -> `"knife_stab0"`, `"throw"` -> `"throw_bomb"`, added `"statei"`/`"statef"` weapon stances, and set `animator.fireEvents = false` before activation in `DeathrunMythicTwistsController.SpawnStrippedMythicVisual`.
+- **Removed Legacy `"spleef"` Alias**: Routed `/dr start spleef` and `/dr practice spleef` directly to `DeathrunGameMode.RunicSpleef` instead of `KnockbackDerby`.
+
 ## [1.1.2]
 
 ### Fixed

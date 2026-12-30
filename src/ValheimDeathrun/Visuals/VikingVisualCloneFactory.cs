@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Core;
 
 namespace ValheimDeathrun.Visuals
@@ -27,13 +28,26 @@ namespace ValheimDeathrun.Visuals
         private static readonly int HashForwardSpeed = Animator.StringToHash("forward_speed");
         private static readonly int HashSidewaySpeed = Animator.StringToHash("sideway_speed");
         private static readonly int HashTurnSpeed = Animator.StringToHash("turn_speed");
-        private static readonly int HashOnGround = Animator.StringToHash("onground");
+        private static readonly int HashOnGround = Animator.StringToHash("onGround");
         private static readonly int HashInWater = Animator.StringToHash("inWater");
         private static readonly int HashCrouching = Animator.StringToHash("crouching");
+        private static readonly int HashGrappling = Animator.StringToHash("grappling");
+        private static readonly int HashStateI = Animator.StringToHash("statei");
+        private static readonly int HashStateF = Animator.StringToHash("statef");
+        private static readonly int HashJump = Animator.StringToHash("jump");
         private static readonly int HashBowFire = Animator.StringToHash("bow_fire");
-        private static readonly int HashSwingLongsword = Animator.StringToHash("swing_longsword");
-        private static readonly int HashKnifeStab = Animator.StringToHash("knife_stab");
-        private static readonly int HashThrow = Animator.StringToHash("throw");
+        private static readonly int HashCrossbowFire = Animator.StringToHash("crossbow_fire");
+        private static readonly int HashSwingLongsword0 = Animator.StringToHash("swing_longsword0");
+        private static readonly int HashKnifeStab0 = Animator.StringToHash("knife_stab0");
+        private static readonly int HashThrowBomb = Animator.StringToHash("throw_bomb");
+        private static readonly int HashSwingHammer = Animator.StringToHash("swing_hammer");
+        private static readonly int HashSwingSledge = Animator.StringToHash("swing_sledge");
+        private static readonly int HashSpearPoke = Animator.StringToHash("spear_poke");
+        private static readonly int HashStaffFireball = Animator.StringToHash("staff_fireball");
+        private static readonly int HashAtgeirAttack0 = Animator.StringToHash("atgeir_attack0");
+        private static readonly int HashBattleaxeAttack0 = Animator.StringToHash("battleaxe_attack0");
+        private static readonly int HashInteract = Animator.StringToHash("interact");
+        private static readonly int HashGPower = Animator.StringToHash("gpower");
         private static readonly int HashEmoteLaugh = Animator.StringToHash("emote_laugh");
         private static readonly int HashEmoteChallenge = Animator.StringToHash("emote_challenge");
         private static readonly int HashEmoteCheer = Animator.StringToHash("emote_cheer");
@@ -58,10 +72,51 @@ namespace ValheimDeathrun.Visuals
             new Vector3(0.72f, 0.72f, 0.76f)
         };
 
+        private static readonly int HashBow = "Bow".GetStableHashCode();
+        private static readonly int HashBowFineWood = "BowFineWood".GetStableHashCode();
         private static readonly int HashBowHuntsman = "BowHuntsman".GetStableHashCode();
         private static readonly int HashBowDraugrFang = "BowDraugrFang".GetStableHashCode();
+        private static readonly int HashBowSpineSnap = "BowSpineSnap".GetStableHashCode();
+        private static readonly int HashBowAshlands = "BowAshlands".GetStableHashCode();
+
         private static readonly int HashCrossbowArbalest = "CrossbowArbalest".GetStableHashCode();
+        private static readonly int HashCrossbowRipper = "CrossbowRipper".GetStableHashCode();
+
+        private static readonly int HashKnifeFlint = "KnifeFlint".GetStableHashCode();
+        private static readonly int HashKnifeCopper = "KnifeCopper".GetStableHashCode();
+        private static readonly int HashKnifeChitin = "KnifeChitin".GetStableHashCode();
         private static readonly int HashKnifeSilver = "KnifeSilver".GetStableHashCode();
+        private static readonly int HashKnifeBlackMetal = "KnifeBlackMetal".GetStableHashCode();
+        private static readonly int HashKnifeSkollAndHati = "KnifeSkollAndHati".GetStableHashCode();
+
+        private static readonly int HashSledgeStagbreaker = "SledgeStagbreaker".GetStableHashCode();
+        private static readonly int HashSledgeIron = "SledgeIron".GetStableHashCode();
+        private static readonly int HashSledgeDemolisher = "SledgeDemolisher".GetStableHashCode();
+        private static readonly int HashBattleaxe = "Battleaxe".GetStableHashCode();
+        private static readonly int HashBattleaxeCrystal = "BattleaxeCrystal".GetStableHashCode();
+
+        private static readonly int HashAtgeirBronze = "AtgeirBronze".GetStableHashCode();
+        private static readonly int HashAtgeirIron = "AtgeirIron".GetStableHashCode();
+        private static readonly int HashAtgeirBlackmetal = "AtgeirBlackmetal".GetStableHashCode();
+        private static readonly int HashAtgeirHimminAfl = "AtgeirHimminAfl".GetStableHashCode();
+
+        private static readonly int HashItemStaffFireball = "StaffFireball".GetStableHashCode();
+        private static readonly int HashStaffIceShards = "StaffIceShards".GetStableHashCode();
+        private static readonly int HashStaffShield = "StaffShield".GetStableHashCode();
+        private static readonly int HashStaffSkeleton = "StaffSkeleton".GetStableHashCode();
+        private static readonly int HashStaffClusterbomb = "StaffClusterbomb".GetStableHashCode();
+        private static readonly int HashStaffLightning = "StaffLightning".GetStableHashCode();
+        private static readonly int HashStaffRedTroll = "StaffRedTroll".GetStableHashCode();
+
+        private static readonly int HashSpearFlint = "SpearFlint".GetStableHashCode();
+        private static readonly int HashSpearBronze = "SpearBronze".GetStableHashCode();
+        private static readonly int HashSpearElderbark = "SpearElderbark".GetStableHashCode();
+        private static readonly int HashSpearWolfFang = "SpearWolfFang".GetStableHashCode();
+        private static readonly int HashSpearChitin = "SpearChitin".GetStableHashCode();
+        private static readonly int HashSpearCarapace = "SpearCarapace".GetStableHashCode();
+        private static readonly int HashSpearSplitner = "SpearSplitner".GetStableHashCode();
+
+        private static readonly int HashHammer = "Hammer".GetStableHashCode();
 
         private static readonly List<Component> SharedComponents = new List<Component>(128);
         private static readonly List<Component> Stage1Gameplay = new List<Component>(24);
@@ -73,6 +128,7 @@ namespace ValheimDeathrun.Visuals
         private static readonly List<Material> FallbackMaterials = new List<Material>(16);
 
         private static GameObject _stagingHolder;
+        private static Material _grappleRopeMaterial;
 
         /// <summary>
         /// Live client-side visual proxy for a single AI Viking bot (real skinned Player mesh with
@@ -92,6 +148,8 @@ namespace ValheimDeathrun.Visuals
             internal HashSet<int> ValidAnimatorParams;
 
             private int _weaponHash;
+            private int _weaponStance;
+            private float _smoothedStateF;
             private int _chestHash;
             private int _legHash;
             private int _helmetHash;
@@ -110,12 +168,40 @@ namespace ValheimDeathrun.Visuals
             private float _emoteCooldown;
             private byte _prevActionFlags;
 
+            private LineRenderer _grappleRope;
+            private Vector3? _grappleAnchorOverride;
+            private Vector3 _cachedGrappleAnchor;
+            private bool _hasCachedGrappleAnchor;
+            private Transform _cachedRightHand;
+            private bool _rightHandSearched;
+
+            public void SetGrappleAnchor(Vector3? anchorWorldPos)
+            {
+                _grappleAnchorOverride = anchorWorldPos;
+                if (anchorWorldPos.HasValue)
+                {
+                    _cachedGrappleAnchor = anchorWorldPos.Value;
+                    _hasCachedGrappleAnchor = true;
+                }
+            }
+
             public void ApplyPose(
                 Vector3 pos,
                 float yawDeg,
                 float speed,
                 byte actionFlags,
                 float dt)
+            {
+                ApplyPose(pos, yawDeg, speed, actionFlags, dt, _grappleAnchorOverride);
+            }
+
+            public void ApplyPose(
+                Vector3 pos,
+                float yawDeg,
+                float speed,
+                byte actionFlags,
+                float dt,
+                Vector3? grappleAnchorWorldPos)
             {
                 if (Root == null || GUIManager.IsHeadless())
                 {
@@ -157,7 +243,9 @@ namespace ValheimDeathrun.Visuals
                 bool emoteChallenge = (actionFlags & ActionFlagEmoteChallenge) != 0;
                 bool bombThrow = (actionFlags & ActionFlagBombThrow) != 0;
 
+                bool wasJumping = (_prevActionFlags & ActionFlagJumping) != 0;
                 bool wasAttacking = (_prevActionFlags & ActionFlagAttacking) != 0;
+                bool wasGrappling = (_prevActionFlags & ActionFlagGrappling) != 0;
                 bool wasBombThrow = (_prevActionFlags & ActionFlagBombThrow) != 0;
                 bool wasLaugh = (_prevActionFlags & ActionFlagEmoteLaugh) != 0;
                 bool wasChallenge = (_prevActionFlags & ActionFlagEmoteChallenge) != 0;
@@ -210,6 +298,11 @@ namespace ValheimDeathrun.Visuals
                         Animator.SetBool(HashOnGround, !jumping && !grappling);
                     }
 
+                    if (valid.Contains(HashGrappling))
+                    {
+                        Animator.SetBool(HashGrappling, grappling);
+                    }
+
                     if (valid.Contains(HashInWater))
                     {
                         Animator.SetBool(HashInWater, false);
@@ -218,6 +311,23 @@ namespace ValheimDeathrun.Visuals
                     if (valid.Contains(HashCrouching))
                     {
                         Animator.SetBool(HashCrouching, false);
+                    }
+
+                    int targetStance = repairing && _weaponStance == 0 ? 1 : _weaponStance;
+                    _smoothedStateF = Mathf.Lerp(_smoothedStateF, targetStance, Mathf.Clamp01(safeDt * 10f));
+                    if (valid.Contains(HashStateI))
+                    {
+                        Animator.SetInteger(HashStateI, targetStance);
+                    }
+
+                    if (valid.Contains(HashStateF))
+                    {
+                        Animator.SetFloat(HashStateF, _smoothedStateF);
+                    }
+
+                    if (jumping && !wasJumping && !grappling && valid.Contains(HashJump))
+                    {
+                        Animator.SetTrigger(HashJump);
                     }
 
                     if (attacking && (!wasAttacking || _actionCooldown <= 0f))
@@ -232,7 +342,7 @@ namespace ValheimDeathrun.Visuals
 
                     if (bombThrow && !wasBombThrow)
                     {
-                        int throwTrigger = valid.Contains(HashThrow) ? HashThrow : HashSwingLongsword;
+                        int throwTrigger = valid.Contains(HashThrowBomb) ? HashThrowBomb : HashSwingLongsword0;
                         if (valid.Contains(throwTrigger))
                         {
                             Animator.SetTrigger(throwTrigger);
@@ -245,9 +355,10 @@ namespace ValheimDeathrun.Visuals
                         if (_repairSwingTimer <= 0f)
                         {
                             _repairSwingTimer = 0.65f;
-                            if (valid.Contains(HashSwingLongsword))
+                            int repairTrigger = valid.Contains(HashSwingHammer) ? HashSwingHammer : HashSwingLongsword0;
+                            if (valid.Contains(repairTrigger))
                             {
-                                Animator.SetTrigger(HashSwingLongsword);
+                                Animator.SetTrigger(repairTrigger);
                             }
                         }
                     }
@@ -292,12 +403,17 @@ namespace ValheimDeathrun.Visuals
                     {
                         FallbackArmPivot.localRotation = Quaternion.Euler(-55f + Mathf.Sin(_animPhase * 5.0f) * 18f, 0f, 0f);
                     }
+                    else if (grappling)
+                    {
+                        FallbackArmPivot.localRotation = Quaternion.Euler(-135f, 0f, 0f);
+                    }
                     else
                     {
                         FallbackArmPivot.localRotation = Quaternion.Euler(-8f + Mathf.Sin(_animPhase * 0.8f) * 4f, 0f, 0f);
                     }
                 }
 
+                UpdateGrappleRopeVisual(grappling, wasGrappling, grappleAnchorWorldPos);
                 _prevActionFlags = actionFlags;
             }
 
@@ -330,6 +446,8 @@ namespace ValheimDeathrun.Visuals
                 }
 
                 _weaponHash = weaponHash;
+                _weaponStance = ResolveWeaponStanceByHash(weaponHash);
+                _smoothedStateF = _weaponStance;
                 _chestHash = chestHash;
                 _legHash = legHash;
                 _helmetHash = helmetHash;
@@ -353,10 +471,29 @@ namespace ValheimDeathrun.Visuals
                 VisEquipment.SetRightItem(weaponHash, 1);
                 VisEquipment.SetLeftItem(shieldHash, shieldVariant, 1);
                 VisEquipment.UpdateVisuals();
+
+                if (IsRealPlayerMesh && Animator != null && Animator.isActiveAndEnabled)
+                {
+                    HashSet<int> valid = EnsureAnimatorParams(this);
+                    if (valid.Contains(HashStateI))
+                    {
+                        Animator.SetInteger(HashStateI, _weaponStance);
+                    }
+
+                    if (valid.Contains(HashStateF))
+                    {
+                        Animator.SetFloat(HashStateF, _weaponStance);
+                    }
+                }
             }
 
             public void SetActive(bool active)
             {
+                if (!active && _grappleRope != null)
+                {
+                    _grappleRope.enabled = false;
+                }
+
                 if (Root != null && Root.activeSelf != active)
                 {
                     Root.SetActive(active);
@@ -365,6 +502,16 @@ namespace ValheimDeathrun.Visuals
 
             public void Dispose()
             {
+                if (_grappleRope != null)
+                {
+                    if (_grappleRope.gameObject != null)
+                    {
+                        UnityEngine.Object.Destroy(_grappleRope.gameObject);
+                    }
+
+                    _grappleRope = null;
+                }
+
                 if (Root != null)
                 {
                     UnityEngine.Object.Destroy(Root);
@@ -375,30 +522,339 @@ namespace ValheimDeathrun.Visuals
                 VisEquipment = null;
                 FallbackArmPivot = null;
                 ValidAnimatorParams = null;
+                _cachedRightHand = null;
+                _rightHandSearched = false;
+                _hasCachedGrappleAnchor = false;
+                _grappleAnchorOverride = null;
                 ActiveProxies.Remove(this);
+            }
+
+            private void UpdateGrappleRopeVisual(bool grappling, bool wasGrappling, Vector3? explicitAnchor)
+            {
+                if (!grappling || Root == null || GUIManager.IsHeadless())
+                {
+                    if (_grappleRope != null && _grappleRope.enabled)
+                    {
+                        _grappleRope.enabled = false;
+                    }
+
+                    if (!grappling)
+                    {
+                        _hasCachedGrappleAnchor = false;
+                    }
+
+                    return;
+                }
+
+                Vector3 anchorPos;
+                if (explicitAnchor.HasValue)
+                {
+                    anchorPos = explicitAnchor.Value;
+                    _cachedGrappleAnchor = anchorPos;
+                    _hasCachedGrappleAnchor = true;
+                }
+                else if (!wasGrappling || !_hasCachedGrappleAnchor)
+                {
+                    anchorPos = ResolveNearestOrProjectedGrappleAnchor(_smoothedPos, _smoothedYaw);
+                    _cachedGrappleAnchor = anchorPos;
+                    _hasCachedGrappleAnchor = true;
+                }
+                else
+                {
+                    anchorPos = _cachedGrappleAnchor;
+                }
+
+                LineRenderer rope = EnsureGrappleRope();
+                if (rope == null)
+                {
+                    return;
+                }
+
+                Vector3 handOrigin = ResolveGrappleOriginWorldPos();
+                rope.enabled = true;
+                rope.SetPosition(0, handOrigin);
+                rope.SetPosition(1, anchorPos);
+            }
+
+            private LineRenderer EnsureGrappleRope()
+            {
+                if (_grappleRope != null)
+                {
+                    return _grappleRope;
+                }
+
+                if (Root == null || GUIManager.IsHeadless())
+                {
+                    return null;
+                }
+
+                var ropeObj = new GameObject("DR_BotGrappleRope");
+                ropeObj.hideFlags = HideFlags.HideAndDontSave;
+                ropeObj.transform.SetParent(Root.transform, false);
+
+                LineRenderer lr = ropeObj.AddComponent<LineRenderer>();
+                lr.useWorldSpace = true;
+                lr.positionCount = 2;
+                lr.startWidth = 0.06f;
+                lr.endWidth = 0.045f;
+                lr.numCapVertices = 2;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                lr.receiveShadows = false;
+                lr.sharedMaterial = EnsureGrappleRopeMaterial();
+                Color hempColor = new Color(0.784f, 0.659f, 0.471f, 1f);
+                lr.startColor = hempColor;
+                lr.endColor = new Color(0.65f, 0.52f, 0.34f, 1f);
+                lr.enabled = false;
+
+                _grappleRope = lr;
+                return _grappleRope;
+            }
+
+            private Vector3 ResolveGrappleOriginWorldPos()
+            {
+                if (!_rightHandSearched && Animator != null)
+                {
+                    _rightHandSearched = true;
+                    if (Animator.isHuman)
+                    {
+                        _cachedRightHand = Animator.GetBoneTransform(HumanBodyBones.RightHand);
+                    }
+                }
+
+                if (_cachedRightHand != null)
+                {
+                    return _cachedRightHand.position;
+                }
+
+                return Root != null
+                    ? Root.transform.position + (Vector3.up * 1.35f) + (Root.transform.right * 0.24f)
+                    : _smoothedPos + (Vector3.up * 1.35f);
             }
 
             private int ResolveAttackTrigger(HashSet<int> valid)
             {
-                if (_weaponHash == HashBowHuntsman ||
-                    _weaponHash == HashBowDraugrFang ||
-                    _weaponHash == HashCrossbowArbalest)
+                if (_weaponStance == 10)
+                {
+                    if (valid.Contains(HashCrossbowFire))
+                    {
+                        return HashCrossbowFire;
+                    }
+
+                    if (valid.Contains(HashBowFire))
+                    {
+                        return HashBowFire;
+                    }
+                }
+                else if (_weaponStance == 3)
                 {
                     if (valid.Contains(HashBowFire))
                     {
                         return HashBowFire;
                     }
                 }
-                else if (_weaponHash == HashKnifeSilver)
+                else if (_weaponStance == 11)
                 {
-                    if (valid.Contains(HashKnifeStab))
+                    if (valid.Contains(HashKnifeStab0))
                     {
-                        return HashKnifeStab;
+                        return HashKnifeStab0;
+                    }
+                }
+                else if (_weaponStance == 7)
+                {
+                    if (valid.Contains(HashAtgeirAttack0))
+                    {
+                        return HashAtgeirAttack0;
+                    }
+                }
+                else if (_weaponStance == 2)
+                {
+                    if ((_weaponHash == HashBattleaxe || _weaponHash == HashBattleaxeCrystal) &&
+                        valid.Contains(HashBattleaxeAttack0))
+                    {
+                        return HashBattleaxeAttack0;
+                    }
+
+                    if (valid.Contains(HashSwingSledge))
+                    {
+                        return HashSwingSledge;
+                    }
+                }
+                else if (_weaponStance == 12)
+                {
+                    if (valid.Contains(HashStaffFireball))
+                    {
+                        return HashStaffFireball;
+                    }
+                }
+                else if (_weaponHash == HashHammer)
+                {
+                    if (valid.Contains(HashSwingHammer))
+                    {
+                        return HashSwingHammer;
+                    }
+                }
+                else if (IsSpearHash(_weaponHash))
+                {
+                    if (valid.Contains(HashSpearPoke))
+                    {
+                        return HashSpearPoke;
                     }
                 }
 
-                return valid.Contains(HashSwingLongsword) ? HashSwingLongsword : 0;
+                return valid.Contains(HashSwingLongsword0) ? HashSwingLongsword0 : 0;
             }
+        }
+
+        public static int ResolveWeaponStance(string prefabName)
+        {
+            if (string.IsNullOrEmpty(prefabName))
+            {
+                return 0;
+            }
+
+            if (prefabName.IndexOf("Crossbow", StringComparison.OrdinalIgnoreCase) >= 0) return 10;
+            if (prefabName.IndexOf("Bow", StringComparison.OrdinalIgnoreCase) >= 0) return 3;
+            if (prefabName.IndexOf("Knife", StringComparison.OrdinalIgnoreCase) >= 0) return 11;
+            if (prefabName.IndexOf("Atgeir", StringComparison.OrdinalIgnoreCase) >= 0) return 7;
+            if (prefabName.IndexOf("Battleaxe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                prefabName.IndexOf("Sledge", StringComparison.OrdinalIgnoreCase) >= 0) return 2;
+            if (prefabName.IndexOf("Staff", StringComparison.OrdinalIgnoreCase) >= 0) return 12;
+            return 1;
+        }
+
+        public static int ResolveWeaponStanceByHash(int weaponHash)
+        {
+            if (weaponHash == 0)
+            {
+                return 0;
+            }
+
+            if (weaponHash == HashCrossbowArbalest || weaponHash == HashCrossbowRipper)
+            {
+                return 10;
+            }
+
+            if (weaponHash == HashBow ||
+                weaponHash == HashBowFineWood ||
+                weaponHash == HashBowHuntsman ||
+                weaponHash == HashBowDraugrFang ||
+                weaponHash == HashBowSpineSnap ||
+                weaponHash == HashBowAshlands)
+            {
+                return 3;
+            }
+
+            if (weaponHash == HashKnifeFlint ||
+                weaponHash == HashKnifeCopper ||
+                weaponHash == HashKnifeChitin ||
+                weaponHash == HashKnifeSilver ||
+                weaponHash == HashKnifeBlackMetal ||
+                weaponHash == HashKnifeSkollAndHati)
+            {
+                return 11;
+            }
+
+            if (weaponHash == HashAtgeirBronze ||
+                weaponHash == HashAtgeirIron ||
+                weaponHash == HashAtgeirBlackmetal ||
+                weaponHash == HashAtgeirHimminAfl)
+            {
+                return 7;
+            }
+
+            if (weaponHash == HashSledgeStagbreaker ||
+                weaponHash == HashSledgeIron ||
+                weaponHash == HashSledgeDemolisher ||
+                weaponHash == HashBattleaxe ||
+                weaponHash == HashBattleaxeCrystal)
+            {
+                return 2;
+            }
+
+            if (weaponHash == HashItemStaffFireball ||
+                weaponHash == HashStaffIceShards ||
+                weaponHash == HashStaffShield ||
+                weaponHash == HashStaffSkeleton ||
+                weaponHash == HashStaffClusterbomb ||
+                weaponHash == HashStaffLightning ||
+                weaponHash == HashStaffRedTroll)
+            {
+                return 12;
+            }
+
+            return 1;
+        }
+
+        private static bool IsSpearHash(int weaponHash)
+        {
+            return weaponHash == HashSpearFlint ||
+                   weaponHash == HashSpearBronze ||
+                   weaponHash == HashSpearElderbark ||
+                   weaponHash == HashSpearWolfFang ||
+                   weaponHash == HashSpearChitin ||
+                   weaponHash == HashSpearCarapace ||
+                   weaponHash == HashSpearSplitner;
+        }
+
+        private static Vector3 ResolveNearestOrProjectedGrappleAnchor(Vector3 botPos, float yawDeg)
+        {
+            IReadOnlyList<GrapplingPoint> anchors = DeathrunCourseManager.ActiveGrapples;
+            if (anchors != null && anchors.Count > 0)
+            {
+                Vector3 bestPos = Vector3.zero;
+                float bestDistSq = 28f * 28f;
+                bool found = false;
+
+                for (int i = 0; i < anchors.Count; i++)
+                {
+                    GrapplingPoint gp = anchors[i];
+                    if (gp == null || !gp.isActiveAndEnabled)
+                    {
+                        continue;
+                    }
+
+                    Vector3 candidate = gp.m_attachPoint != null ? gp.m_attachPoint.position : gp.transform.position;
+                    if (candidate.y < botPos.y - 1.0f)
+                    {
+                        continue;
+                    }
+
+                    float dSq = (candidate - botPos).sqrMagnitude;
+                    if (dSq < bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        bestPos = candidate;
+                        found = true;
+                    }
+                }
+
+                if (found)
+                {
+                    return bestPos;
+                }
+            }
+
+            Vector3 forward = Quaternion.Euler(0f, yawDeg, 0f) * Vector3.forward;
+            return botPos + (forward * 6.0f) + (Vector3.up * 5.0f);
+        }
+
+        private static Material EnsureGrappleRopeMaterial()
+        {
+            if (_grappleRopeMaterial != null)
+            {
+                return _grappleRopeMaterial;
+            }
+
+            Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            _grappleRopeMaterial = new Material(shader);
+            _grappleRopeMaterial.hideFlags = HideFlags.HideAndDontSave;
+            _grappleRopeMaterial.color = new Color(0.784f, 0.659f, 0.471f, 1f);
+            return _grappleRopeMaterial;
         }
 
         public static int HashOrZero(string prefabName)
@@ -461,12 +917,23 @@ namespace ValheimDeathrun.Visuals
                 visEq.SetHairColor(HairPalette[Math.Abs(roleId + botId) % HairPalette.Length]);
             }
 
-            Animator animator = clone.GetComponentInChildren<Animator>(true);
-            if (animator != null)
+            Animator[] allAnimators = clone.GetComponentsInChildren<Animator>(true);
+            Animator animator = null;
+            for (int i = 0; i < allAnimators.Length; i++)
             {
-                animator.fireEvents = false;
-                animator.applyRootMotion = false;
-                animator.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                Animator anim = allAnimators[i];
+                if (anim == null)
+                {
+                    continue;
+                }
+
+                anim.fireEvents = false;
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                if (animator == null)
+                {
+                    animator = anim;
+                }
             }
 
             clone.transform.SetParent(null, false);
@@ -536,6 +1003,12 @@ namespace ValheimDeathrun.Visuals
             }
 
             FallbackMaterials.Clear();
+
+            if (_grappleRopeMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_grappleRopeMaterial);
+                _grappleRopeMaterial = null;
+            }
 
             if (_stagingHolder != null)
             {

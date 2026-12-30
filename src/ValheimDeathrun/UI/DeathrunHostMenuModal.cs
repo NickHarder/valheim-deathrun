@@ -24,17 +24,25 @@ namespace ValheimDeathrun.UI
         {
             "BifrostRun",
             "AshlandsForgeRun",
-            "DeepNorthGlacierRun"
+            "DeepNorthGlacierRun",
+            "MistlandsSpireRun",
+            "SunkenCryptRun"
         };
 
         private static readonly string[] BuiltInSiegeCourses =
         {
-            "MeadhallHoldout"
+            "MeadhallHoldout",
+            "AshlandsCharredBastion",
+            "MistlandsDvergrKeep",
+            "DeepNorthFrosthold"
         };
 
         private static readonly string[] BuiltInDerbyCourses =
         {
-            "GlacierDerbyGrid"
+            "GlacierDerbyGrid",
+            "AshlandsMagmaDonut",
+            "BifrostIslandPads",
+            "DeepNorthShatterRink"
         };
 
         private static readonly string[] CaptureModeTokens =
@@ -302,13 +310,18 @@ namespace ValheimDeathrun.UI
 
             _setupScroll = GUILayout.BeginScrollView(_setupScroll, GUILayout.ExpandHeight(true));
 
-            // Mode Selection
+            // Mode Selection (all 5 modes with procedural DeathrunIconAtlas crests)
             GUILayout.BeginVertical(_sectionStyle);
-            GUILayout.Label("Game Mode", _subHeaderStyle);
+            GUILayout.Label("Game Mode (5 Party Modes)", _subHeaderStyle);
             GUILayout.BeginHorizontal();
-            DrawModeChoiceButton("Loki's Gauntlet (Deathrun)", DeathrunGameMode.LokisGauntlet, "BifrostRun");
-            DrawModeChoiceButton("Draugr Barricade Siege", DeathrunGameMode.DraugrSiege, "MeadhallHoldout");
-            DrawModeChoiceButton("Ice-Skate Knockback Derby", DeathrunGameMode.KnockbackDerby, "GlacierDerbyGrid");
+            DrawModeChoiceButton("Loki's Gauntlet", DeathrunGameMode.LokisGauntlet, "BifrostRun");
+            DrawModeChoiceButton("Draugr Siege", DeathrunGameMode.DraugrSiege, "MeadhallHoldout");
+            DrawModeChoiceButton("Knockback Derby", DeathrunGameMode.KnockbackDerby, "GlacierDerbyGrid");
+            GUILayout.EndHorizontal();
+            GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            DrawModeChoiceButton("Runic Spleef", DeathrunGameMode.RunicSpleef, "GlacierDerbyGrid");
+            DrawModeChoiceButton("Hot Potato (Cursed Core)", DeathrunGameMode.HotPotato, "BifrostIslandPads");
             GUILayout.EndHorizontal();
             GUILayout.EndVertical();
 
@@ -463,9 +476,22 @@ namespace ValheimDeathrun.UI
             {
                 RunHostOrRemoteCommand(new[] { "practice", "siege" });
             }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(4f);
+
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button("Practice: Knockback Derby", GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "derby" });
+            }
+            if (GUILayout.Button("Practice: Runic Spleef", GUILayout.Height(28f)))
+            {
+                RunHostOrRemoteCommand(new[] { "practice", "spleef" });
+            }
+            if (GUILayout.Button("Practice: Hot Potato", GUILayout.Height(28f)))
+            {
+                RunHostOrRemoteCommand(new[] { "practice", "hotpotato" });
             }
             GUILayout.EndHorizontal();
 
@@ -692,8 +718,8 @@ namespace ValheimDeathrun.UI
 
             DrawHotkeyLine($"[{menuKey}]", "Host Setup & Live Balance Studio Modal (this menu)");
             DrawHotkeyLine($"[{scoreKey}]", "Toggle Live Match Scoreboard & Speedrun Splits overlay");
-            DrawHotkeyLine($"[{actionKey}]", "Primary Action — Runner GrapplingPoint swing | Loki quick-fire trap lever | Siege barricade repair (+80 HP / 8 nails) | Derby drop MelonBomb");
-            DrawHotkeyLine($"[{secondaryKey}]", "Secondary Action — Spectator camera orbit cycle (LMB/;) & Freecam (RMB) | Siege Undead class cycle | Derby clutch BombLava basalt save pad");
+            DrawHotkeyLine($"[{actionKey}]", "Primary Action — Runner Grapple | Loki quick-fire trap | Siege repair (+80 HP / 8 nails) | Derby MelonBomb | Spleef Frost-Pick Chisel | Hot Potato pass Core");
+            DrawHotkeyLine($"[{secondaryKey}]", "Secondary Action — Spectator orbit cycle (LMB/;) & Freecam (RMB) | Siege Undead class cycle | Derby & Spleef clutch Basalt pad | Hot Potato Smoke Juke Dash");
             GUILayout.EndVertical();
 
             GUILayout.EndScrollView();
@@ -748,7 +774,12 @@ namespace ValheimDeathrun.UI
         private static void DrawModeChoiceButton(string label, DeathrunGameMode mode, string defaultCourse)
         {
             GUIStyle st = _selectedMode == mode ? _tabActiveStyle : _tabButtonStyle;
-            if (GUILayout.Button(label, st, GUILayout.Height(30f)))
+            Rect btnRect = GUILayoutUtility.GetRect(120f, 34f, GUILayout.ExpandWidth(true), GUILayout.Height(34f));
+            bool clicked = GUI.Button(btnRect, "       " + label, st);
+            DeathrunIconAtlas.DrawIcon(
+                new Rect(btnRect.x + 6f, btnRect.y + 4f, 26f, 26f),
+                DeathrunIconAtlas.GetModeKey(mode));
+            if (clicked)
             {
                 _selectedMode = mode;
                 List<string> available = GetCoursesForMode(mode);
@@ -845,12 +876,17 @@ namespace ValheimDeathrun.UI
 
         private static List<string> GetCoursesForMode(DeathrunGameMode mode)
         {
+            bool isSkyGridMode = mode == DeathrunGameMode.KnockbackDerby ||
+                                 mode == DeathrunGameMode.RunicSpleef ||
+                                 mode == DeathrunGameMode.HotPotato;
+            DeathrunGameMode targetCourseMode = isSkyGridMode ? DeathrunGameMode.KnockbackDerby : mode;
+
             var result = new List<string>(DiscoveredCourses.Count + 4);
             for (int i = 0; i < DiscoveredCourses.Count; i++)
             {
                 string name = DiscoveredCourses[i];
                 if (DiscoveredCourseModes.TryGetValue(name, out DeathrunGameMode courseMode) &&
-                    courseMode == mode)
+                    (courseMode == targetCourseMode || courseMode == mode))
                 {
                     result.Add(name);
                 }
@@ -860,7 +896,7 @@ namespace ValheimDeathrun.UI
             {
                 string[] fallback = mode == DeathrunGameMode.DraugrSiege
                     ? BuiltInSiegeCourses
-                    : (mode == DeathrunGameMode.KnockbackDerby ? BuiltInDerbyCourses : BuiltInGauntletCourses);
+                    : (isSkyGridMode ? BuiltInDerbyCourses : BuiltInGauntletCourses);
                 for (int i = 0; i < fallback.Length; i++)
                 {
                     result.Add(fallback[i]);
@@ -872,14 +908,20 @@ namespace ValheimDeathrun.UI
 
         private static DeathrunGameMode ResolveCourseMode(string courseName)
         {
-            if (string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase))
+            for (int i = 0; i < BuiltInSiegeCourses.Length; i++)
             {
-                return DeathrunGameMode.DraugrSiege;
+                if (string.Equals(courseName, BuiltInSiegeCourses[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    return DeathrunGameMode.DraugrSiege;
+                }
             }
 
-            if (string.Equals(courseName, "GlacierDerbyGrid", StringComparison.OrdinalIgnoreCase))
+            for (int i = 0; i < BuiltInDerbyCourses.Length; i++)
             {
-                return DeathrunGameMode.KnockbackDerby;
+                if (string.Equals(courseName, BuiltInDerbyCourses[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    return DeathrunGameMode.KnockbackDerby;
+                }
             }
 
             for (int i = 0; i < BuiltInGauntletCourses.Length; i++)
@@ -911,6 +953,10 @@ namespace ValheimDeathrun.UI
                     return "siege";
                 case DeathrunGameMode.KnockbackDerby:
                     return "derby";
+                case DeathrunGameMode.RunicSpleef:
+                    return "spleef";
+                case DeathrunGameMode.HotPotato:
+                    return "hotpotato";
                 default:
                     return "gauntlet";
             }
@@ -1046,6 +1092,7 @@ namespace ValheimDeathrun.UI
         private static Texture2D MakeSolidTexture(Color color)
         {
             var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            tex.hideFlags = HideFlags.HideAndDontSave;
             tex.SetPixel(0, 0, color);
             tex.Apply();
             return tex;

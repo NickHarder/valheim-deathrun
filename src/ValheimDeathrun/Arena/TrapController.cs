@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Combat;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 
@@ -30,11 +31,15 @@ namespace ValheimDeathrun.Arena
     }
 
     /// <summary>
-    /// Physical glowing rune lever along Loki's elevated catwalk.
+    /// Physical glowing rune lever along Loki's elevated catwalk with a damped-spring
+    /// pivoting handle arm (-38 deg Ready -> +42 deg Pulled).
     /// Implements Valheim 1.0 3-method Hoverable + Interactable.
     /// </summary>
     public sealed class LokiTrapLever : MonoBehaviour, Hoverable, Interactable
     {
+        public const float ReadyHandleAngleDeg = -38f;
+        public const float PulledHandleAngleDeg = 42f;
+
         public int TrapId { get; set; }
         public string TrapKey { get; set; } = string.Empty;
         public string DisplayName { get; set; } = "Rune Lever";
@@ -44,20 +49,89 @@ namespace ValheimDeathrun.Arena
         public float CooldownRemaining { get; set; }
         public bool IsSpent { get; set; }
 
-        private Renderer _renderer;
+        public Transform HandlePivot => _armPivot;
+        public float CurrentHandleAngleDeg => _currentAngleDeg;
+
+        private Transform _armPivot;
+        private Renderer _glowRenderer;
+        private Renderer _plinthRenderer;
+        private readonly List<Material> _ownedMaterials = new List<Material>(4);
+
+        private float _currentAngleDeg = ReadyHandleAngleDeg;
+        private float _targetAngleDeg = ReadyHandleAngleDeg;
+        private float _angleVelocity;
+        private bool _isPulledState;
+        private bool _geometryBuilt;
 
         private void Awake()
         {
-            _renderer = GetComponentInChildren<Renderer>();
+            EnsureLeverGeometry();
             RefreshVisualColor();
+        }
+
+        private void Update()
+        {
+            if (GUIManager.IsHeadless() || _armPivot == null)
+            {
+                return;
+            }
+
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (dt <= 0f)
+            {
+                return;
+            }
+
+            float diff = _targetAngleDeg - _currentAngleDeg;
+            if (Mathf.Abs(diff) < 0.05f && Mathf.Abs(_angleVelocity) < 0.05f)
+            {
+                _currentAngleDeg = _targetAngleDeg;
+                _angleVelocity = 0f;
+                _armPivot.localRotation = Quaternion.Euler(_currentAngleDeg, 0f, 0f);
+                return;
+            }
+
+            // Critically underdamped spring: crisp snap with physical bounce when pulled
+            float stiffness = _isPulledState ? 280f : 150f;
+            float damping = _isPulledState ? 19f : 18f;
+            float accel = diff * stiffness;
+            _angleVelocity = (_angleVelocity + (accel * dt)) * Mathf.Exp(-damping * dt);
+            _currentAngleDeg = Mathf.Clamp(_currentAngleDeg + (_angleVelocity * dt), -58f, 62f);
+            _armPivot.localRotation = Quaternion.Euler(_currentAngleDeg, 0f, 0f);
+        }
+
+        private void OnDestroy()
+        {
+            for (int i = 0; i < _ownedMaterials.Count; i++)
+            {
+                if (_ownedMaterials[i] != null)
+                {
+                    UnityEngine.Object.Destroy(_ownedMaterials[i]);
+                }
+            }
+
+            _ownedMaterials.Clear();
         }
 
         public void ApplyState(bool isTelegraphing, bool isActive, float cooldownRemaining, bool isSpent)
         {
+            bool prevPulled = _isPulledState;
+
             IsTelegraphing = isTelegraphing;
             IsActive = isActive;
             CooldownRemaining = Mathf.Max(0f, cooldownRemaining);
             IsSpent = isSpent;
+
+            _isPulledState = IsTelegraphing || IsActive || IsSpent || CooldownRemaining > 0.05f;
+            _targetAngleDeg = _isPulledState ? PulledHandleAngleDeg : ReadyHandleAngleDeg;
+
+            if (_isPulledState && !prevPulled)
+            {
+                // Initial snap kick for unmistakable mechanical spring bounce at +42 deg
+                _angleVelocity = Mathf.Max(_angleVelocity, 180f);
+            }
+
+            EnsureLeverGeometry();
             RefreshVisualColor();
         }
 
@@ -90,7 +164,7 @@ namespace ValheimDeathrun.Arena
 
         public string GetHoverName() => string.IsNullOrEmpty(DisplayName) ? "Loki Rune Lever" : DisplayName;
 
-        public float GetHoverOffset() => 0.6f;
+        public float GetHoverOffset() => 0.85f;
 
         public bool Interact(Humanoid user, bool hold, bool alt)
         {
@@ -99,38 +173,145 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
+            user.m_zanim?.SetTrigger("interact");
+            TrapController.NotifyLocalLeverInteractAnimationFired();
             TrapController.OnLocalLeverActivated?.Invoke(TrapId);
             return true;
         }
 
         public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
 
-        private void RefreshVisualColor()
+        private void EnsureLeverGeometry()
         {
-            if (GUIManager.IsHeadless() || _renderer == null || _renderer.material == null)
+            if (_geometryBuilt || GUIManager.IsHeadless())
             {
                 return;
             }
 
+            _geometryBuilt = true;
+
+            Material plinthMat = CreateOwnedMaterial(new Color(0.20f, 0.22f, 0.25f, 1f));
+            Material shaftMat = CreateOwnedMaterial(new Color(0.36f, 0.24f, 0.14f, 1f));
+            Material pommelMat = CreateOwnedMaterial(new Color(0.22f, 0.95f, 0.45f, 1f));
+
+            // Base stone/iron plinth (collider stays on unscaled root)
+            GameObject plinth = CreateVisualChild(
+                PrimitiveType.Cube,
+                "LeverPlinth",
+                transform,
+                new Vector3(0f, 0.34f, 0f),
+                new Vector3(0.46f, 0.68f, 0.46f),
+                plinthMat);
+            _plinthRenderer = plinth != null ? plinth.GetComponent<Renderer>() : null;
+
+            // Unscaled pivot at top of plinth so X-rotation never shears the shaft
+            var pivotObj = new GameObject("LeverHandlePivot");
+            pivotObj.transform.SetParent(transform, false);
+            pivotObj.transform.localPosition = new Vector3(0f, 0.64f, 0f);
+            pivotObj.transform.localRotation = Quaternion.Euler(_currentAngleDeg, 0f, 0f);
+            _armPivot = pivotObj.transform;
+
+            // Lever shaft
+            CreateVisualChild(
+                PrimitiveType.Cylinder,
+                "LeverHandleShaft",
+                _armPivot,
+                new Vector3(0f, 0.38f, 0f),
+                new Vector3(0.09f, 0.38f, 0.09f),
+                shaftMat);
+
+            // Glowing rune crystal pommel
+            GameObject pommel = CreateVisualChild(
+                PrimitiveType.Sphere,
+                "LeverRunePommel",
+                _armPivot,
+                new Vector3(0f, 0.80f, 0f),
+                new Vector3(0.25f, 0.25f, 0.25f),
+                pommelMat);
+            _glowRenderer = pommel != null ? pommel.GetComponent<Renderer>() : null;
+        }
+
+        private GameObject CreateVisualChild(
+            PrimitiveType type,
+            string childName,
+            Transform parent,
+            Vector3 localPos,
+            Vector3 localScale,
+            Material mat)
+        {
+            GameObject child = GameObject.CreatePrimitive(type);
+            child.name = childName;
+            Collider col = child.GetComponent<Collider>();
+            if (col != null)
+            {
+                UnityEngine.Object.Destroy(col);
+            }
+
+            child.transform.SetParent(parent, false);
+            child.transform.localPosition = localPos;
+            child.transform.localScale = localScale;
+
+            Renderer rend = child.GetComponent<Renderer>();
+            if (rend != null && mat != null)
+            {
+                rend.sharedMaterial = mat;
+            }
+
+            return child;
+        }
+
+        private Material CreateOwnedMaterial(Color color)
+        {
+            Shader shader = Shader.Find("Standard") ?? Shader.Find("Unlit/Color");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader);
+            mat.hideFlags = HideFlags.HideAndDontSave;
+            mat.color = color;
+            _ownedMaterials.Add(mat);
+            return mat;
+        }
+
+        private void RefreshVisualColor()
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Color stateColor;
             if (IsSpent)
             {
-                _renderer.material.color = new Color(0.35f, 0.35f, 0.35f);
+                stateColor = new Color(0.35f, 0.35f, 0.35f);
             }
             else if (IsTelegraphing)
             {
-                _renderer.material.color = new Color(1.0f, 0.85f, 0.15f);
+                stateColor = new Color(1.0f, 0.85f, 0.15f);
             }
             else if (IsActive)
             {
-                _renderer.material.color = new Color(1.0f, 0.25f, 0.18f);
+                stateColor = new Color(1.0f, 0.25f, 0.18f);
             }
             else if (CooldownRemaining > 0.05f)
             {
-                _renderer.material.color = new Color(0.95f, 0.52f, 0.15f);
+                stateColor = new Color(0.95f, 0.52f, 0.15f);
             }
             else
             {
-                _renderer.material.color = new Color(0.22f, 0.95f, 0.45f);
+                stateColor = new Color(0.22f, 0.95f, 0.45f);
+            }
+
+            if (_glowRenderer != null && _glowRenderer.sharedMaterial != null)
+            {
+                _glowRenderer.sharedMaterial.color = stateColor;
+            }
+
+            if (_plinthRenderer != null && _plinthRenderer.sharedMaterial != null)
+            {
+                _plinthRenderer.sharedMaterial.color = Color.Lerp(new Color(0.18f, 0.20f, 0.23f), stateColor, 0.18f);
             }
         }
     }
@@ -205,9 +386,138 @@ namespace ValheimDeathrun.Arena
         };
 
         private static bool _freeRunActive;
+        private static float _lastLocalLeverInteractTime = -10f;
+        private static float _lastLokiKillLaughTime = -10f;
 
         public static bool IsFreeRunActive => _freeRunActive;
         public static int TrapCount => Stations.Count;
+
+        internal static void NotifyLocalLeverInteractAnimationFired()
+        {
+            _lastLocalLeverInteractTime = Time.unscaledTime;
+        }
+
+        /// <summary>
+        /// Triggers Valheim 1.0's <c>"laugh"</c> emote on a stationary human Loki
+        /// (<c>m_moveDir == Vector3.zero</c>) so Runners watching the 2.5s killcam see Loki laughing.
+        /// </summary>
+        public static void TriggerStationaryLokiKillLaugh(Player specificLoki = null)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if ((now - _lastLokiKillLaughTime) < 1.5f)
+            {
+                return;
+            }
+
+            if (specificLoki != null)
+            {
+                if (TryFireStationaryLaughOnPlayer(specificLoki))
+                {
+                    _lastLokiKillLaughTime = now;
+                }
+
+                return;
+            }
+
+            List<Player> players = Player.GetAllPlayers();
+            if (players == null)
+            {
+                return;
+            }
+
+            Func<string, DeathrunRole> roleResolver = DeathrunCombatFirewall.ResolvePlayerRole;
+            for (int i = 0; i < players.Count; i++)
+            {
+                Player candidate = players[i];
+                if (candidate == null || candidate.IsDead())
+                {
+                    continue;
+                }
+
+                if (roleResolver != null)
+                {
+                    string peerId = DeathrunCombatFirewall.ResolveNormalizedPeerId(candidate);
+                    if (roleResolver(peerId) != DeathrunRole.Loki)
+                    {
+                        continue;
+                    }
+                }
+                else if (candidate != Player.m_localPlayer)
+                {
+                    continue;
+                }
+
+                if (TryFireStationaryLaughOnPlayer(candidate))
+                {
+                    _lastLokiKillLaughTime = now;
+                    break;
+                }
+            }
+        }
+
+        private static bool TryFireStationaryLaughOnPlayer(Player lokiPlayer)
+        {
+            if (lokiPlayer == null || lokiPlayer.IsDead())
+            {
+                return false;
+            }
+
+            if (lokiPlayer.m_moveDir != Vector3.zero)
+            {
+                return false;
+            }
+
+            bool isLocalOrOwner = lokiPlayer == Player.m_localPlayer ||
+                                  (lokiPlayer.m_nview != null && lokiPlayer.m_nview.IsValid() && lokiPlayer.m_nview.IsOwner());
+            if (!isLocalOrOwner)
+            {
+                return false;
+            }
+
+            lokiPlayer.StartEmote("laugh", true);
+            return true;
+        }
+
+        private static void TryFireLocalLokiInteractForStation(TrapRuntimeStation station)
+        {
+            if (GUIManager.IsHeadless() || station == null)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if ((now - _lastLocalLeverInteractTime) < 0.35f)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null || local.IsDead())
+            {
+                return;
+            }
+
+            Func<string, DeathrunRole> roleResolver = DeathrunCombatFirewall.ResolvePlayerRole;
+            if (roleResolver != null)
+            {
+                string peerId = DeathrunCombatFirewall.ResolveNormalizedPeerId(local);
+                if (roleResolver(peerId) != DeathrunRole.Loki)
+                {
+                    return;
+                }
+            }
+
+            if ((local.transform.position - station.LeverWorldPos).sqrMagnitude <= (16f * 16f))
+            {
+                _lastLocalLeverInteractTime = now;
+                local.m_zanim?.SetTrigger("interact");
+            }
+        }
 
         public static bool TryResolveTrapIndex(string trapKey, out int trapId)
         {
@@ -479,6 +789,7 @@ namespace ValheimDeathrun.Arena
 
             SpawnTelegraphVisual(station);
             SyncStationZdoState(station, active: true);
+            TryFireLocalLokiInteractForStation(station);
             NotifyStationState(station);
             return true;
         }
@@ -572,6 +883,7 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
+            bool wasTelegraphing = station.IsTelegraphing;
             bool wasActive = station.IsActive;
 
             station.IsTelegraphing = isTelegraphing;
@@ -582,6 +894,11 @@ namespace ValheimDeathrun.Arena
             if (station.Lever != null)
             {
                 station.Lever.ApplyState(isTelegraphing, isActive, cooldownRemaining, isSpent);
+            }
+
+            if (!wasTelegraphing && isTelegraphing)
+            {
+                TryFireLocalLokiInteractForStation(station);
             }
 
             if (isTelegraphing && station.TelegraphBeacon == null)
@@ -752,10 +1069,13 @@ namespace ValheimDeathrun.Arena
 
         private static LokiTrapLever SpawnLeverObject(TrapRuntimeStation station)
         {
-            GameObject leverObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            leverObj.name = "Deathrun_LokiLever_" + station.TrapId;
-            leverObj.transform.position = station.LeverWorldPos;
-            leverObj.transform.localScale = new Vector3(0.45f, 1.15f, 0.45f);
+            var leverObj = new GameObject("Deathrun_LokiLever_" + station.TrapId);
+            leverObj.transform.position = station.LeverWorldPos - new Vector3(0f, 0.55f, 0f);
+            leverObj.transform.localScale = Vector3.one;
+
+            BoxCollider col = leverObj.AddComponent<BoxCollider>();
+            col.center = new Vector3(0f, 0.65f, 0f);
+            col.size = new Vector3(0.60f, 1.35f, 0.60f);
 
             LokiTrapLever lever = leverObj.AddComponent<LokiTrapLever>();
             lever.TrapId = station.TrapId;
@@ -1729,6 +2049,7 @@ namespace ValheimDeathrun.Arena
                     {
                         string victimPeerId = ResolvePeerIdForPlayer(p);
                         OnTrapKillAttributed?.Invoke(victimPeerId, center, "Loki", causeLabel);
+                        TriggerStationaryLokiKillLaugh();
                     }
 
                     if (pushForce > 0f)

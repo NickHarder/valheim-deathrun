@@ -1,0 +1,89 @@
+#Name:MistlandsSpireRun
+#Creator:ValheimDeathrun
+#Description:Elevated blackmarble Mistlands sky-spire gauntlet spanning twin vertical grapple chasms, drawbridge drops, troll ambush pads, flanking Dvergr ballista turrets, and Thor lightning spires.
+#Category:DeathrunCourse
+#Center:blackmarble_floor
+#SnapPoints
+0;1.5;-46;0;0;0;1;RunnerSpawn
+12;7.0;-44;0;0;0;1;LokiSpawn
+0;1.5;48;0;0;0;1;FinalePortal
+-14;10.5;0;0;0;0;1;SpectatorSpawn
+#Pieces
+// Runner Start Blackmarble Spire Pad (6 pieces)
+blackmarble_floor;Building;-2;0;-48;0;0;0;1
+blackmarble_floor;Building;0;0;-48;0;0;0;1
+blackmarble_floor;Building;2;0;-48;0;0;0;1
+blackmarble_floor;Building;-2;0;-44;0;0;0;1
+blackmarble_floor;Building;0;0;-44;0;0;0;1
+blackmarble_floor;Building;2;0;-44;0;0;0;1
+// Section 1: Marble Drawbridge Span & Troll Snare Spire (11 pieces)
+blackmarble_floor;Building;0;0;-40;0;0;0;1
+blackmarble_floor;Building;0;0;-36;0;0;0;1
+blackmarble_floor;Building;0;0;-28;0;0;0;1
+blackmarble_floor;Building;-2;0;-20;0;0;0;1
+blackmarble_floor;Building;0;0;-20;0;0;0;1
+blackmarble_floor;Building;2;0;-20;0;0;0;1
+blackmarble_column_2;Building;-4;3;-20;0;0;0;1
+blackmarble_column_2;Building;4;3;-20;0;0;0;1
+blackmarble_column_2;Building;-4;5;-12;0;0;0;1
+blackmarble_column_2;Building;4;5;-12;0;0;0;1
+blackmarble_arch;Building;0;8;-12;0;0;0;1
+// Checkpoint 1 & Section 2: Flanking Dvergr Ballista Deck (13 pieces)
+blackmarble_floor;Building;-2;0;-6;0;0;0;1
+blackmarble_floor;Building;0;0;-6;0;0;0;1
+blackmarble_floor;Building;2;0;-6;0;0;0;1
+darkwood_gate;Building;0;1;-6;0;0;0;1
+dvergrprops_lantern;Furniture;-2;3;-6;0;0;0;1
+blackmarble_floor;Building;0;0;-2;0;0;0;1
+blackmarble_floor;Building;0;0;2;0;0;0;1
+blackmarble_floor;Building;0;0;6;0;0;0;1
+blackmarble_2x2x2;Building;-5;1;-2;0;0;0;1
+blackmarble_2x2x2;Building;5;1;-2;0;0;0;1
+blackmarble_2x2x2;Building;-5;1;4;0;0;0;1
+blackmarble_2x2x2;Building;5;1;4;0;0;0;1
+piece_dvergr_lantern;Furniture;-5;3;-2;0;0;0;1
+// Section 3: Stepped Marble Spine & Thor Obliterator Ridge (12 pieces)
+blackmarble_stair;Building;0;0.5;9;0;0;0;1
+blackmarble_floor;Building;-2;1.5;12;0;0;0;1
+blackmarble_floor;Building;0;1.5;12;0;0;0;1
+blackmarble_floor;Building;2;1.5;12;0;0;0;1
+blackmarble_floor;Building;0;1.5;14;0;0;0;1
+blackmarble_floor;Building;0;1.5;16;0;0;0;1
+blackmarble_floor;Building;0;1.5;18;0;0;0;1
+blackmarble_column_2;Building;-3;4;14;0;0;0;1
+blackmarble_column_2;Building;3;4;14;0;0;0;1
+blackmarble_column_2;Building;-4;5.5;24;0;0;0;1
+blackmarble_column_2;Building;4;5.5;24;0;0;0;1
+blackmarble_arch;Building;0;8.5;24;0;0;0;1
+// Checkpoint 2, Final Ballista Gauntlet & Valhalla Finale Deck (15 pieces)
+blackmarble_floor;Building;-2;0;30;0;0;0;1
+blackmarble_floor;Building;0;0;30;0;0;0;1
+blackmarble_floor;Building;2;0;30;0;0;0;1
+darkwood_gate;Building;0;1;30;0;0;0;1
+dvergrprops_lantern;Furniture;2;3;30;0;0;0;1
+blackmarble_floor;Building;0;0;34;0;0;0;1
+blackmarble_floor;Building;0;0;38;0;0;0;1
+blackmarble_floor;Building;0;0;42;0;0;0;1
+blackmarble_2x2x2;Building;-5;1;36;0;0;0;1
+blackmarble_2x2x2;Building;5;1;36;0;0;0;1
+blackmarble_floor;Building;-2;0;48;0;0;0;1
+blackmarble_floor;Building;0;0;48;0;0;0;1
+blackmarble_floor;Building;2;0;48;0;0;0;1
+darkwood_gate;Building;0;1;50;0;0;0;1
+piece_dvergr_lantern;Furniture;-3;3;48;0;0;0;1
+// Loki Elevated Blackmarble Catwalk at X=12, Y=6 (11 pieces)
+blackmarble_floor;Building;12;6;-44;0;0;0;1
+blackmarble_floor;Building;12;6;-32;0;0;0;1
+blackmarble_floor;Building;12;6;-20;0;0;0;1
+blackmarble_floor;Building;12;6;-12;0;0;0;1
+blackmarble_floor;Building;12;6;-2;0;0;0;1
+blackmarble_floor;Building;12;6;6;0;0;0;1
+blackmarble_floor;Building;12;6;14;0;0;0;1
+blackmarble_floor;Building;12;6;24;0;0;0;1
+blackmarble_floor;Building;12;6;30;0;0;0;1
+blackmarble_floor;Building;12;6;36;0;0;0;1
+dvergrprops_lantern;Furniture;12;8;14;0;0;0;1
+// West Spectator Gallery at X=-14, Y=9.5 (3 pieces)
+blackmarble_floor;Building;-14;9.5;-2;0;0;0;1
+blackmarble_floor;Building;-14;9.5;0;0;0;0;1
+blackmarble_floor;Building;-14;9.5;2;0;0;0;1

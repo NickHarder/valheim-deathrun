@@ -9,7 +9,9 @@ namespace ValheimDeathrun.Core
     {
         LokisGauntlet = 0,
         DraugrSiege = 1,
-        KnockbackDerby = 2
+        KnockbackDerby = 2,
+        RunicSpleef = 3,
+        HotPotato = 4
     }
 
     /// <summary>
@@ -97,7 +99,7 @@ namespace ValheimDeathrun.Core
     {
         public const string PluginGuid = "com.nharder.valheimdeathrun";
         public const string PluginName = "ValheimDeathrun";
-        public const string PluginVersion = "1.1.2";
+        public const string PluginVersion = "1.2.0";
 
         public const string CrossModMutexKey = "ValheimPartyMods.ActiveGamemode";
         public const string CrossModMutexToken = "Deathrun";
@@ -178,6 +180,8 @@ namespace ValheimDeathrun.Core
         public const string ForceDismount = "DR_ForceDismount";
         public const string MatchAwardsSync = "DR_MatchAwardsSync";
         public const string ObjectiveReq = "DR_ObjectiveReq";
+        public const string SpleefTileWarn = "DR_SpleefTileWarn";
+        public const string HotPotatoSync = "DR_HotPotatoSync";
 
         public static readonly string[] AllRpcNames =
         {
@@ -202,7 +206,9 @@ namespace ValheimDeathrun.Core
             KillcamEvent,
             ForceDismount,
             MatchAwardsSync,
-            ObjectiveReq
+            ObjectiveReq,
+            SpleefTileWarn,
+            HotPotatoSync
         };
     }
 

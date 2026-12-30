@@ -730,7 +730,7 @@ namespace ValheimDeathrun.Tests
                 Assert.NotNull(providers);
                 Assert.True(providers!.TryGetValue("Deathrun", out IDictionary<string, object>? reg));
                 Assert.Equal("Deathrun", reg!["ModId"]);
-                Assert.Equal("1.1.2", reg["Version"]);
+                Assert.Equal("1.2.0", reg["Version"]);
                 Assert.Equal("F8", reg["MenuKey"]);
 
                 // Normalize Steam_<id64>
@@ -778,7 +778,7 @@ namespace ValheimDeathrun.Tests
         [Fact]
         public void CompiledModAssembly_EnforcesV110StaticInvariantsViaMonoCecil()
         {
-            Assert.Equal("1.1.2", DeathrunConstants.PluginVersion);
+            Assert.Equal("1.2.0", DeathrunConstants.PluginVersion);
 
             var (modPath, _) = HookCheckTests.LocateArtifacts();
             using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
@@ -1095,7 +1095,7 @@ namespace ValheimDeathrun.Tests
 
                 // Simulate PartyHub leg taking a pre-leg snapshot and applying Chaos/DoubleSpeed twists
                 DeathrunBalanceData? snapshot = DeathrunBalanceConfig.Current.Clone();
-                var partyHubTwist = snapshot.Clone();
+                var partyHubTwist = snapshot!.Clone();
                 partyHubTwist.CheckpointLives = 3;
                 partyHubTwist.LokiCatwalkSpeedMultiplier = 2.5f;
                 partyHubTwist.EnableAsksvinLavaRodeoMutator = true;
@@ -1121,7 +1121,7 @@ namespace ValheimDeathrun.Tests
                 // Second call is an idempotent no-op
                 bool restoredAgain = DeathrunRoundPolicy.RestoreSnapshotIfPresent(
                     ref snapshot,
-                    s => s.Clone(),
+                    s => s!.Clone(),
                     bal => DeathrunBalanceConfig.SetCurrent(bal, raiseEvent: false));
                 Assert.False(restoredAgain);
             }

@@ -1,0 +1,35 @@
+{
+  "CourseName": "DeepNorthShatterRink",
+  "Mode": "KnockbackDerby",
+  "RunnerSpawn": { "X": 0.0, "Y": 25.5, "Z": 0.0 },
+  "LokiSpawn": { "X": 0.0, "Y": 28.5, "Z": -28.0 },
+  "PortalOffset": { "X": 0.0, "Y": 25.5, "Z": 0.0 },
+  "ExtractionOffset": { "X": 0.0, "Y": 25.5, "Z": 0.0 },
+  "SpectatorOffset": { "X": 0.0, "Y": 28.5, "Z": -28.0 },
+  "Traps": [],
+  "GrappleAnchors": [],
+  "IceZones": [
+    {
+      "CenterOffset": { "X": 0.0, "Y": 24.5, "Z": 0.0 },
+      "HalfExtents": { "X": 18.0, "Y": 3.0, "Z": 18.0 }
+    },
+    {
+      "CenterOffset": { "X": 0.0, "Y": 12.5, "Z": 0.0 },
+      "HalfExtents": { "X": 18.0, "Y": 3.0, "Z": 18.0 }
+    },
+    {
+      "CenterOffset": { "X": 0.0, "Y": 0.5, "Z": 0.0 },
+      "HalfExtents": { "X": 18.0, "Y": 3.0, "Z": 18.0 }
+    }
+  ],
+  "Checkpoints": [],
+  "Waypoints": [
+    { "X": -9.0, "Y": 25.0, "Z": -9.0 },
+    { "X": 9.0, "Y": 25.0, "Z": -9.0 },
+    { "X": 9.0, "Y": 25.0, "Z": 9.0 },
+    { "X": -9.0, "Y": 25.0, "Z": 9.0 },
+    { "X": 0.0, "Y": 13.0, "Z": 0.0 },
+    { "X": 0.0, "Y": 1.0, "Z": 0.0 }
+  ],
+  "SiegeSpawnPoints": []
+}

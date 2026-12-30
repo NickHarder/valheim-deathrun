@@ -200,6 +200,7 @@ namespace ValheimDeathrun.Match
         private static readonly List<DerbyActiveBombSample> DerbyBombsScratch = new List<DerbyActiveBombSample>(24);
         private static readonly List<DerbyPowerupSample> DerbyPowerupsScratch = new List<DerbyPowerupSample>(32);
         private static readonly List<DerbyRivalSample> DerbyRivalsScratch = new List<DerbyRivalSample>(16);
+        private static readonly List<HotPotatoRivalSample> HotPotatoRivalsScratch = new List<HotPotatoRivalSample>(16);
         private static readonly List<DeathrunBotSyncEntry> BotSyncOutScratch = new List<DeathrunBotSyncEntry>(24);
         private static readonly List<int> StaleProxyIdsScratch = new List<int>(16);
         private static readonly RaycastHit[] GroundHitScratch = new RaycastHit[8];
@@ -239,13 +240,80 @@ namespace ValheimDeathrun.Match
         public static Func<string, bool> TryTriggerTrapCallback;
         public static Func<bool> IsFreeRunActiveCallback;
         public static Func<DerbyGridSimulation> GetDerbyGridCallback;
+        public static Func<RunicSpleefSimulation> GetSpleefSimCallback;
+        public static Func<HotPotatoSimulation> GetHotPotatoSimCallback;
         public static Action<string, int, int, int, Vector3> OnDerbyBotDropBomb;
+        public static Action<string, int, int, int> OnSpleefBotChisel;
+        public static Action<string, string, Vector3, Vector3> OnHotPotatoBotPass;
+        public static Action<string, Vector3> OnHotPotatoBotJuke;
         public static Action<string> OnRunnerBotReachedPortal;
         public static Action<string> OnBotEliminated;
         public static Action<int> OnSiegeWaveAdvanced;
         public static Func<DeathrunFinaleMode> GetActiveFinaleModeCallback;
         public static Action<long, Vector3, float> OnBotPushPlayerPeer;
         public static Action<string> OnSiegeBarricadeRepairedByBot;
+
+        public static bool TryGetBotPositionByPeerId(string botPeerId, out Vector3 position)
+        {
+            position = Vector3.zero;
+            if (string.IsNullOrEmpty(botPeerId))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState bot = ActiveBots[i];
+                if (bot != null && DeathrunPeerIdHelper.AreSamePeer(bot.BotPeerId, botPeerId))
+                {
+                    position = bot.Position;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static void EliminateBotByPeerIdServer(string botPeerId)
+        {
+            if (string.IsNullOrEmpty(botPeerId))
+            {
+                return;
+            }
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState bot = ActiveBots[i];
+                if (bot != null && bot.IsAlive && DeathrunPeerIdHelper.AreSamePeer(bot.BotPeerId, botPeerId))
+                {
+                    EliminateBotServer(bot);
+                    return;
+                }
+            }
+        }
+
+        public static void ApplyImpulseToBotByPeerIdServer(string botPeerId, Vector3 impulse)
+        {
+            if (string.IsNullOrEmpty(botPeerId) || impulse.sqrMagnitude <= 0.001f)
+            {
+                return;
+            }
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState bot = ActiveBots[i];
+                if (bot != null && bot.IsAlive && DeathrunPeerIdHelper.AreSamePeer(bot.BotPeerId, botPeerId))
+                {
+                    bot.Velocity += impulse;
+                    if (impulse.y > 0.5f)
+                    {
+                        bot.IsGrounded = false;
+                    }
+
+                    return;
+                }
+            }
+        }
 
         public static void SetCourseOrigin(Vector3 origin)
         {
@@ -348,23 +416,38 @@ namespace ValheimDeathrun.Match
                     }
                 }
             }
-            else if (mode == DeathrunGameMode.KnockbackDerby)
+            else if (mode == DeathrunGameMode.KnockbackDerby ||
+                     mode == DeathrunGameMode.RunicSpleef ||
+                     mode == DeathrunGameMode.HotPotato)
             {
                 DerbyGridSimulation grid = GetDerbyGridCallback?.Invoke();
                 int count = _configuredBotCount;
                 for (int i = 0; i < count; i++)
                 {
-                    int row = 2 + ((i * 3) % Math.Max(3, (grid?.Rows ?? 11) - 4));
-                    int col = 2 + ((i * 5) % Math.Max(3, (grid?.Cols ?? 11) - 4));
-                    DerbyGridCell cell = grid?.GetCell(0, row, col);
-                    Vector3 pos = cell != null
-                        ? new Vector3(cell.WorldX, cell.WorldY + 0.35f, cell.WorldZ)
-                        : _courseOrigin + new Vector3((i - 1) * 4f, 24.5f, 0f);
+                    Vector3 pos;
+                    int row;
+                    int col;
+                    if (grid != null && grid.TryPickIntactTier0SpawnPosition(i + 4, _courseOrigin, out Vector3 safePos))
+                    {
+                        pos = safePos;
+                        MapWorldPosToDerbyCoords(grid, safePos, out _, out row, out col);
+                    }
+                    else
+                    {
+                        row = 2 + ((i * 3) % Math.Max(3, (grid?.Rows ?? 11) - 4));
+                        col = 2 + ((i * 5) % Math.Max(3, (grid?.Cols ?? 11) - 4));
+                        DerbyGridCell cell = grid?.GetCell(0, row, col);
+                        pos = cell != null
+                            ? new Vector3(cell.WorldX, cell.WorldY + 0.35f, cell.WorldZ)
+                            : _courseOrigin + new Vector3((i - 1) * 4f, 24.5f, 0f);
+                    }
 
                     SimulatedBotState bot = CreateBotState(
                         200 + i,
                         "bot_derby_" + (i + 1),
-                        "SkaterBot-" + (i + 1),
+                        mode == DeathrunGameMode.RunicSpleef
+                            ? ("SpleefBot-" + (i + 1))
+                            : (mode == DeathrunGameMode.HotPotato ? ("RunnerBot-" + (i + 1)) : ("SkaterBot-" + (i + 1))),
                         DeathrunRole.DerbySkater,
                         pos,
                         maxHp: 100f);
@@ -378,6 +461,15 @@ namespace ValheimDeathrun.Match
                     bot.BlastRange = bal.DerbyDefaultBlastRange;
                     bot.BasaltCharges = 1;
                     AssignRoleOutfit(bot, DeathrunRole.DerbySkater, isEinherjar: false, variantIndex: i);
+                    if (mode == DeathrunGameMode.RunicSpleef)
+                    {
+                        bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("PickaxeIron");
+                    }
+                    else if (mode == DeathrunGameMode.HotPotato)
+                    {
+                        bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("KnifeSilver");
+                    }
+
                     AttachPhysicalAvatar(bot);
                     ActiveBots.Add(bot);
                 }
@@ -497,6 +589,20 @@ namespace ValheimDeathrun.Match
                     if (phase == DeathrunPhase.DerbyActive)
                     {
                         TickDerbyBots(safeDt, cfg);
+                    }
+                    break;
+
+                case DeathrunGameMode.RunicSpleef:
+                    if (phase == DeathrunPhase.DerbyActive)
+                    {
+                        TickRunicSpleefBots(safeDt, cfg);
+                    }
+                    break;
+
+                case DeathrunGameMode.HotPotato:
+                    if (phase == DeathrunPhase.DerbyActive)
+                    {
+                        TickHotPotatoBots(safeDt, cfg);
                     }
                     break;
             }
@@ -774,7 +880,9 @@ namespace ValheimDeathrun.Match
 
             float totalDmg = hit.GetTotalDamage();
             bool isShoveMode = bot.IsFinaleDuelist && _activeFinaleMode == DeathrunFinaleMode.CrowbarShoveBridge;
-            bool isDerbyMode = _mode == DeathrunGameMode.KnockbackDerby;
+            bool isDerbyMode = _mode == DeathrunGameMode.KnockbackDerby ||
+                               _mode == DeathrunGameMode.RunicSpleef ||
+                               _mode == DeathrunGameMode.HotPotato;
 
             if (!isShoveMode)
             {
@@ -1848,6 +1956,320 @@ namespace ValheimDeathrun.Match
 
                 IntegrateGravityAndGround(bot, dt);
             }
+        }
+
+        private static void TickRunicSpleefBots(float dt, DeathrunBalanceData cfg)
+        {
+            DerbyGridSimulation grid = GetDerbyGridCallback?.Invoke();
+            RunicSpleefSimulation spleefSim = GetSpleefSimCallback?.Invoke();
+            if (grid == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState bot = ActiveBots[i];
+                if (bot == null || !bot.IsAlive || bot.Role != DeathrunRole.DerbySkater)
+                {
+                    continue;
+                }
+
+                if (bot.Position.y < DeathrunConstants.DerbyKillFloorY)
+                {
+                    EliminateBotServer(bot);
+                    continue;
+                }
+
+                if (bot.ActionCooldownSec > 0f) bot.ActionCooldownSec = Mathf.Max(0f, bot.ActionCooldownSec - dt);
+                if (bot.BasaltCooldownSec > 0f) bot.BasaltCooldownSec = Mathf.Max(0f, bot.BasaltCooldownSec - dt);
+                if (bot.BrainCooldownSec > 0f) bot.BrainCooldownSec = Mathf.Max(0f, bot.BrainCooldownSec - dt);
+
+                MapWorldPosToDerbyCoords(grid, bot.Position, out int curTier, out int curRow, out int curCol);
+                bot.DerbyTier = curTier;
+                bot.DerbyRow = curRow;
+                bot.DerbyCol = curCol;
+
+                DerbyGridCell currentCell = grid.GetCell(curTier, curRow, curCol);
+                bool tileIntact = currentCell != null && !currentCell.IsDestroyed;
+                bool currentDecaying = spleefSim != null && spleefSim.IsCellDecaying(curTier, curRow, curCol);
+
+                if (bot.ClutchBasaltPending)
+                {
+                    bot.ClutchBasaltDelaySec -= dt;
+                    if (bot.ClutchBasaltDelaySec <= 0f)
+                    {
+                        bot.ClutchBasaltPending = false;
+                        if (bot.BasaltCharges > 0)
+                        {
+                            Vector3 padPos = new Vector3(bot.Position.x, bot.Position.y - 1.0f, bot.Position.z);
+                            if (DeathrunMovementAndGadgets.TrySpawnBasaltPadServer(padPos, cfg.DerbyBasaltPadLifetimeSec))
+                            {
+                                bot.BasaltCharges--;
+                                bot.BasaltCooldownSec = 6.0f;
+                                bot.BombThrowFlagTimerSec = 0.5f;
+                                bot.Velocity.y = Mathf.Max(bot.Velocity.y, 6.5f);
+                                bot.IsGrounded = false;
+                            }
+                        }
+                    }
+                }
+
+                if (bot.BrainCooldownSec <= 0f || !tileIntact || currentDecaying)
+                {
+                    bot.BrainCooldownSec = 0.12f;
+                    PopulateDerbyRivalsForBot(grid, bot);
+                    float[,] decayMap = spleefSim != null ? spleefSim.BuildDecayRemainingMap(curTier) : null;
+                    bool chiselReady = bot.ActionCooldownSec <= 0f &&
+                                       (spleefSim == null || spleefSim.GetChiselCooldown(bot.BotPeerId) <= 0.01f);
+                    bool basaltAvailable = bot.BasaltCharges > 0 && bot.BasaltCooldownSec <= 0f && !bot.ClutchBasaltPending;
+
+                    SpleefBotDecision decision = DerbyBrain.DecideRunicSpleef(
+                        grid,
+                        curTier,
+                        curRow,
+                        curCol,
+                        chiselReady,
+                        basaltAvailable,
+                        decayMap,
+                        DerbyRivalsScratch);
+
+                    bot.DerbyTargetRow = decision.TargetRow;
+                    bot.DerbyTargetCol = decision.TargetCol;
+
+                    if (decision.ShouldClutchBasaltSave && !bot.ClutchBasaltPending)
+                    {
+                        bot.ClutchBasaltPending = true;
+                        bot.ClutchBasaltDelaySec = 0.20f + ((float)BotRng.NextDouble() * 0.20f);
+                    }
+
+                    if (decision.ShouldChisel && chiselReady)
+                    {
+                        bot.ActionCooldownSec = RunicSpleefSimulation.DefaultChiselCooldownSec;
+                        bot.AttackFlagTimerSec = 0.45f;
+                        OnSpleefBotChisel?.Invoke(bot.BotPeerId, decision.ChiselTier, decision.ChiselRow, decision.ChiselCol);
+                    }
+                }
+
+                DerbyGridCell targetCell = grid.GetCell(curTier, bot.DerbyTargetRow, bot.DerbyTargetCol);
+                Vector3 targetWorld = targetCell != null
+                    ? new Vector3(targetCell.WorldX, targetCell.WorldY, targetCell.WorldZ)
+                    : new Vector3(_courseOrigin.x, bot.Position.y, _courseOrigin.z);
+
+                Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
+                Vector3 desiredHoriz = toTarget.sqrMagnitude > 0.04f
+                    ? toTarget.normalized * RunnerBotBaseSpeed
+                    : Vector3.zero;
+                if (toTarget.sqrMagnitude > 0.04f)
+                {
+                    UpdateYawFromVector(bot, toTarget.normalized);
+                }
+
+                Vector3 curHoriz = new Vector3(bot.Velocity.x, 0f, bot.Velocity.z);
+                curHoriz = Vector3.MoveTowards(curHoriz, desiredHoriz, 24.0f * dt);
+                bot.Velocity.x = curHoriz.x;
+                bot.Velocity.z = curHoriz.z;
+
+                IntegrateGravityAndGround(bot, dt);
+            }
+        }
+
+        private static void TickHotPotatoBots(float dt, DeathrunBalanceData cfg)
+        {
+            DerbyGridSimulation grid = GetDerbyGridCallback?.Invoke();
+            HotPotatoSimulation hpSim = GetHotPotatoSimCallback?.Invoke();
+            if (grid == null || hpSim == null)
+            {
+                return;
+            }
+
+            PopulateHotPotatoParticipants(grid, hpSim);
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState bot = ActiveBots[i];
+                if (bot == null || !bot.IsAlive || bot.Role != DeathrunRole.DerbySkater)
+                {
+                    continue;
+                }
+
+                if (bot.Position.y < DeathrunConstants.DerbyKillFloorY)
+                {
+                    EliminateBotServer(bot);
+                    continue;
+                }
+
+                if (bot.ActionCooldownSec > 0f) bot.ActionCooldownSec = Mathf.Max(0f, bot.ActionCooldownSec - dt);
+                if (bot.BrainCooldownSec > 0f) bot.BrainCooldownSec = Mathf.Max(0f, bot.BrainCooldownSec - dt);
+
+                MapWorldPosToDerbyCoords(grid, bot.Position, out int curTier, out int curRow, out int curCol);
+                bot.DerbyTier = curTier;
+                bot.DerbyRow = curRow;
+                bot.DerbyCol = curCol;
+
+                bool isHolder = hpSim.TryGetHolderState(bot.BotPeerId, out HotPotatoHolderState holderState);
+
+                if (bot.BrainCooldownSec <= 0f)
+                {
+                    bot.BrainCooldownSec = 0.12f;
+                    bool jukeReady = !isHolder && hpSim.CanUseJuke(bot.BotPeerId);
+                    HotPotatoBotDecision decision = DerbyBrain.DecideHotPotato(
+                        grid,
+                        curTier,
+                        curRow,
+                        curCol,
+                        bot.Position.x,
+                        bot.Position.z,
+                        isHolder,
+                        holderState != null ? holderState.LastPasserPeerId : string.Empty,
+                        holderState != null ? holderState.PassBackImmunitySec : 0f,
+                        jukeReady,
+                        HotPotatoRivalsScratch);
+
+                    bot.DerbyTargetRow = decision.TargetRow;
+                    bot.DerbyTargetCol = decision.TargetCol;
+
+                    if (isHolder && decision.ShouldPassCore && !string.IsNullOrEmpty(decision.PassTargetPeerId) && bot.ActionCooldownSec <= 0f)
+                    {
+                        if (TryResolveHotPotatoSamplePos(decision.PassTargetPeerId, out Vector3 targetPos))
+                        {
+                            bot.ActionCooldownSec = 0.35f;
+                            bot.BombThrowFlagTimerSec = 0.45f;
+                            OnHotPotatoBotPass?.Invoke(bot.BotPeerId, decision.PassTargetPeerId, bot.Position, targetPos);
+                        }
+                    }
+
+                    if (!isHolder && decision.ShouldSmokeJuke && hpSim.TryUseJuke(bot.BotPeerId))
+                    {
+                        Vector3 jukeDir = new Vector3(decision.JukeDirX, 0.16f, decision.JukeDirZ).normalized;
+                        bot.Velocity += jukeDir * 10.5f;
+                        bot.IsGrounded = false;
+                        bot.BombThrowFlagTimerSec = 0.35f;
+                        OnHotPotatoBotJuke?.Invoke(bot.BotPeerId, bot.Position);
+                    }
+
+                    if (decision.ShouldJumpGap && bot.IsGrounded)
+                    {
+                        bot.Velocity.y = 9.2f;
+                        bot.IsGrounded = false;
+                    }
+                }
+
+                DerbyGridCell targetCell = grid.GetCell(curTier, bot.DerbyTargetRow, bot.DerbyTargetCol);
+                Vector3 targetWorld = targetCell != null
+                    ? new Vector3(targetCell.WorldX, targetCell.WorldY, targetCell.WorldZ)
+                    : new Vector3(_courseOrigin.x, bot.Position.y, _courseOrigin.z);
+
+                float moveSpeed = RunnerBotBaseSpeed * (isHolder ? hpSim.HolderSprintMultiplier : 1.0f);
+                Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
+                Vector3 desiredHoriz = toTarget.sqrMagnitude > 0.04f
+                    ? toTarget.normalized * moveSpeed
+                    : Vector3.zero;
+                if (toTarget.sqrMagnitude > 0.04f)
+                {
+                    UpdateYawFromVector(bot, toTarget.normalized);
+                }
+
+                Vector3 curHoriz = new Vector3(bot.Velocity.x, 0f, bot.Velocity.z);
+                curHoriz = Vector3.MoveTowards(curHoriz, desiredHoriz, 24.0f * dt);
+                bot.Velocity.x = curHoriz.x;
+                bot.Velocity.z = curHoriz.z;
+
+                IntegrateGravityAndGround(bot, dt);
+            }
+        }
+
+        private static void PopulateHotPotatoParticipants(DerbyGridSimulation grid, HotPotatoSimulation hpSim)
+        {
+            HotPotatoRivalsScratch.Clear();
+
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
+            {
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player p = players[i];
+                    if (p == null || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    Vector3 pos = p.transform.position;
+                    if (pos.y < DeathrunConstants.DerbyKillFloorY)
+                    {
+                        continue;
+                    }
+
+                    string pid = DeathrunCombatFirewall.ResolveNormalizedPeerId(p);
+                    if (string.IsNullOrEmpty(pid))
+                    {
+                        continue;
+                    }
+
+                    MapWorldPosToDerbyCoords(grid, pos, out int t, out int r, out int c);
+                    HotPotatoRivalsScratch.Add(new HotPotatoRivalSample
+                    {
+                        PeerId = pid,
+                        Tier = t,
+                        X = pos.x,
+                        Z = pos.z,
+                        Row = r,
+                        Col = c,
+                        IsHolder = hpSim.IsHolder(pid)
+                    });
+                }
+            }
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState b = ActiveBots[i];
+                if (b == null || !b.IsAlive || b.Role != DeathrunRole.DerbySkater)
+                {
+                    continue;
+                }
+
+                HotPotatoRivalsScratch.Add(new HotPotatoRivalSample
+                {
+                    PeerId = b.BotPeerId,
+                    Tier = b.DerbyTier,
+                    X = b.Position.x,
+                    Z = b.Position.z,
+                    Row = b.DerbyRow,
+                    Col = b.DerbyCol,
+                    IsHolder = hpSim.IsHolder(b.BotPeerId)
+                });
+            }
+        }
+
+        private static bool TryResolveHotPotatoSamplePos(string peerId, out Vector3 worldPos)
+        {
+            worldPos = Vector3.zero;
+            if (string.IsNullOrEmpty(peerId))
+            {
+                return false;
+            }
+
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
+            {
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player p = players[i];
+                    if (p == null || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    string pid = DeathrunCombatFirewall.ResolveNormalizedPeerId(p);
+                    if (DeathrunPeerIdHelper.AreSamePeer(pid, peerId))
+                    {
+                        worldPos = p.transform.position;
+                        return true;
+                    }
+                }
+            }
+
+            return TryGetBotPositionByPeerId(peerId, out worldPos);
         }
 
         private static void PopulateDerbySharedSamples(DerbyGridSimulation grid)

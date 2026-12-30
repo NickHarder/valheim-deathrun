@@ -1,24 +1,36 @@
-# ValheimDeathrun (`v1.1.2`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
+# ValheimDeathrun (`v1.2.0`) — Loki's Gauntlet, Draugr Siege, Knockback Derby, Runic Spleef & Hot Potato
 
-**ValheimDeathrun** brings three classic Garry's Mod party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery:
+**ValheimDeathrun** brings five classic Garry's Mod & arena party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery across **13 built-in sky courses & arenas**:
 
-1. **Loki's Gauntlet (`LokisGauntlet`)** — Asymmetric trap-master obstacle course (*GMod Deathrun*) with 6 authentic Valheim 1.0 traps, native `GrapplingPoint` chasms, `m_iceShoes` glacier speedways, `BombLava` basalt hops, optional **Mistlands Demister Gauntlet**, **PB Racing Ghost Wisp** + live checkpoint split badges, and a selectable **5-room Valhalla 1v1 Finale Duel** (including **Catapult Basket Duel** and **Asksvin Sky Joust**!).
-2. **Draugr Barricade Siege (`DraugrSiege`)** — Co-op barricade & holdout (*GMod Zombie Survival*) with a `60s` daylight Fortify phase (`200` Nail Budget, destructible `WearNTear` planks/shields/spikes, `[L]` plank repair, refuelable **Shield Generator Dome**, and allied **Einherjar Defender Guards**), `180s` midnight storm undead waves culminating in a **Wave 4 Forsaken Herald** (`Eikthyr` or `Abomination`) **plus** eliminated players respawning as 4 playable Undead classes (`FastDraugr`, `VenomOozer`, `FenringLeaper`, `SiegeBrute`), and a `25s` **Valkyrie Bifrost Extraction** sprint.
-3. **Ice-Skate & Basalt Knockback Derby (`KnockbackDerby`)** — Fast `90s` multi-tier crumbling tile arena (*GMod MelonBomber / Spleef*) across a zero-ZDO deterministic 3-tier `11 x 11` `Ice` & `Ashstone` grid (`46-byte` bitmask sync) with `m_iceShoes` carving, cardinal cross-blast `BombSiege` MelonBombs with chain detonations and pickups, knockback sledges & `SpearChitin` harpoons, optional **Asksvin Lava Rodeo** mutator, a clutch `[;]` `BombLava` `FloatingTerrain` save, and Sudden Death perimeter crumble.
+1. **Loki's Gauntlet (`LokisGauntlet`)** — Asymmetric trap-master obstacle course (*GMod Deathrun*) across **5** sky courses with 6 authentic Valheim 1.0 traps, pivoting rune levers, native `GrapplingPoint` chasms, `m_iceShoes` glacier speedways, `BombLava` basalt hops, optional **Mistlands Demister Gauntlet**, **PB Racing Ghost Wisp** + live checkpoint split badges, and a selectable **5-room Valhalla 1v1 Finale Duel** (including **Catapult Basket Duel** and **Asksvin Sky Joust**!).
+2. **Draugr Barricade Siege (`DraugrSiege`)** — Co-op barricade & holdout (*GMod Zombie Survival*) across **4** fortresses with a `60s` daylight Fortify phase (`200` Nail Budget, destructible `WearNTear` planks/shields/spikes, `[L]` plank repair, refuelable **Shield Generator Dome**, and allied **Einherjar Defender Guards**), `180s` midnight storm undead waves culminating in a **Wave 4 Forsaken Herald** (`Eikthyr` or `Abomination`) **plus** eliminated players respawning as 4 playable Undead classes (`FastDraugr`, `VenomOozer`, `FenringLeaper`, `SiegeBrute`), and a `25s` **Valkyrie Bifrost Extraction** pillar beam sprint.
+3. **Ice-Skate & Basalt Knockback Derby (`KnockbackDerby`)** — Fast `90s` multi-tier crumbling tile arena (*GMod MelonBomber*) across **4** zero-ZDO deterministic 3-tier `11 x 11` sky grids (`46-byte` bitmask sync) with `m_iceShoes` carving, cardinal cross-blast `BombSiege` MelonBombs with chain detonations and pickups, knockback sledges & `SpearChitin` harpoons, optional **Asksvin Lava Rodeo** mutator, a clutch `[;]` `BombLava` `FloatingTerrain` save, and Sudden Death perimeter crumble.
+4. **Runic Spleef (`RunicSpleef`)** — Pure sky-tile survival across all **4** carved/open sky grids where every footstep triggers a `0.55s` glowing jitter & tumbling crumble, paired with `[L]` Runic Frost-Pick Chisel knockback shoves (`1.8s` CD), `[;]` single-use Clutch Basalt Save Pads, and island-aware AI 2.0 skaters.
+5. **Hot Potato (`HotPotato`)** — High-voltage **Cursed Surtling Core** tag across all **4** sky grids with shrinking fuses (`12–16s` down to `7.0s` floor; dual cores for `>= 7` players), `+18%` holder sprint boost, `[L]` / melee `4.2m` core passes with `0.75s` anti-ping-pong pass-back immunity, `[;]` 1-per-fuse Smoke Juke Dash for clean runners, and blazing fireball pass arcs.
 
-Built for Steam PC friend groups (`1–16` players, listen-server and headless dedicated-server compatible) with **full 4-mod suite coexistence** alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and **`ValheimPartyHub`** inside the same r2modman / Gale profile.
+Built for Steam PC friend groups (`1–16` players, listen-server and headless dedicated-server compatible) with **full 5-mod suite coexistence** alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and **`ValheimPartyHub`** inside the same r2modman / Gale profile.
 
 ---
 
-## Game Modes & Courses (5 Built-In + Custom `/dr capture` Courses)
+## Game Modes & Courses (13 Built-In + Custom `/dr capture` Courses)
 
 | Mode | Built-In Courses | Core Loop & Signature Valheim 1.0 Mechanics |
 | --- | --- | --- |
-| **Loki's Gauntlet** (`LokisGauntlet`) | `BifrostRun`, `AshlandsForgeRun`, `DeepNorthGlacierRun` + custom captured courses | 1–2 **Loki** players sprint on an elevated catwalk pulling glowing rune levers (`[E]` or `[L]`) to trigger `DrawbridgeDrop`, `TrollSpringTrap`, `DvergrBallistaVolley`, `RollingCrushers` (`TreeLog` & Deep North `SnowRoller`), `ThorObliteratorStrike` (`Incinerator` `1.2s` telegraph), and `AshlandsFlameJet` (`Cinder`). Runners parkour, grapple (`GrapplingPoint`), ice-skate (`m_iceShoes`), race their cyan **PB Ghost Wisp**, and reach the Valhalla End-Portal for a 1v1 Finale (`CrowbarShoveBridge`, `CatapultBasketDuel`, `InstagibArbalest`, `VikingKnifePit`, or **`AsksvinSkyJoust`**) or Loki **Free-Run**. |
-| **Draugr Barricade Siege** (`DraugrSiege`) | `MeadhallHoldout` + custom captured courses | `60s` Daylight Fortify (`200` nails, `WearNTear` planks/beams/shields/spikes, `[L]` repairs `+80` HP for `8` nails, refuelable **Shield Generator Dome**, allied **Einherjar Guards**) -> `180s` Midnight Storm (`4` escalating undead waves + **Wave 4 Forsaken Herald** + fallen Survivors respawning as playable `FastDraugr`, `VenomOozer`, `FenringLeaper`, or `SiegeBrute`) -> `25s` **Valkyrie Bifrost Extraction** run. |
-| **Knockback Derby** (`KnockbackDerby`) | `GlacierDerbyGrid` + custom captured courses | `90s` rounds on 3 stacked `11 x 11` `Ice` (1-hit) & `Ashstone` (2-hit) zero-ZDO grids over molten lava (`46-byte` bitmask sync). Permanent `m_iceShoes` skating, `[L]` `BombSiege` cardinal cross-blast MelonBombs + chain detonation + `ExtraBomb` / `BlastRange` / `SkateSpeed` pickups, knockback sledges, `SpearChitin` harpoons, optional **Asksvin Lava Rodeo**, `[;]` emergency `BombLava` `FloatingTerrain` tile, and `20s` Sudden Death crumble. |
+| **Loki's Gauntlet** (`LokisGauntlet`) | `BifrostRun`, `AshlandsForgeRun`, `DeepNorthGlacierRun`, `MistlandsSpireRun`, `SunkenCryptRun` + custom captured courses | 1–2 **Loki** players sprint on an elevated catwalk pulling pivoting rune levers (`[E]` or `[L]`) to trigger `DrawbridgeDrop`, `TrollSpringTrap`, `DvergrBallistaVolley`, `RollingCrushers` (`TreeLog` & Deep North `SnowRoller`), `ThorObliteratorStrike` (`Incinerator` `1.2s` telegraph), and `AshlandsFlameJet` (`Cinder`). Runners parkour, grapple (`GrapplingPoint`), ice-skate (`m_iceShoes`), race their cyan **PB Ghost Wisp**, and reach the Valhalla End-Portal for a 1v1 Finale (`CrowbarShoveBridge`, `CatapultBasketDuel`, `InstagibArbalest`, `VikingKnifePit`, or **`AsksvinSkyJoust`**) or Loki **Free-Run**. |
+| **Draugr Barricade Siege** (`DraugrSiege`) | `MeadhallHoldout`, `AshlandsCharredBastion`, `MistlandsDvergrKeep`, `DeepNorthFrosthold` + custom captured courses | `60s` Daylight Fortify (`200` nails, `WearNTear` planks/beams/shields/spikes, `[L]` repairs `+80` HP for `8` nails, refuelable **Shield Generator Dome**, allied **Einherjar Guards**) -> `180s` Midnight Storm (`4` escalating undead waves + **Wave 4 Forsaken Herald** + fallen Survivors respawning as playable `FastDraugr`, `VenomOozer`, `FenringLeaper`, or `SiegeBrute`) -> `25s` **Valkyrie Bifrost Extraction** run. |
+| **Knockback Derby** (`KnockbackDerby`) | `GlacierDerbyGrid`, `AshlandsMagmaDonut`, `BifrostIslandPads`, `DeepNorthShatterRink` + custom captured courses | `90s` rounds on 3 stacked `11 x 11` `Ice` (1-hit) & `Ashstone` (2-hit) zero-ZDO grids over molten lava (`46-byte` bitmask sync). Permanent `m_iceShoes` skating, `[L]` `BombSiege` cardinal cross-blast MelonBombs + chain detonation + `ExtraBomb` / `BlastRange` / `SkateSpeed` pickups, knockback sledges, `SpearChitin` harpoons, optional **Asksvin Lava Rodeo**, `[;]` emergency `BombLava` `FloatingTerrain` tile, and `20s` Sudden Death crumble. |
+| **Runic Spleef** (`RunicSpleef`) | `GlacierDerbyGrid`, `AshlandsMagmaDonut`, `BifrostIslandPads`, `DeepNorthShatterRink` | `0.55s` footstep tile crumble with warning glow/jitter, `[L]` Frost-Pick Chisel (`1.8s` CD) to cut bridges and shove rivals, `[;]` single-use Clutch Basalt Save Pad, and Sudden Death ring collapse. |
+| **Hot Potato** (`HotPotato`) | `GlacierDerbyGrid`, `AshlandsMagmaDonut`, `BifrostIslandPads`, `DeepNorthShatterRink` | Indestructible parkour sky grids with overhead spinning **Cursed Surtling Core**, shrinking fuses (`12–16s` -> `7.0s`), `+18%` carrier speed, `[L]` / melee `4.2m` pass (`0.75s` pass-back immunity), and `[;]` Smoke Juke Dash for clean runners. |
 
 ---
+
+## What's New in `v1.2.0` (Phase-3 Expansion)
+
+- **+8 New Built-In Courses (`13` Total)**: Added `MistlandsSpireRun` & `SunkenCryptRun` (`LokisGauntlet`), `AshlandsCharredBastion`, `MistlandsDvergrKeep` & `DeepNorthFrosthold` (`DraugrSiege`), and `AshlandsMagmaDonut`, `BifrostIslandPads` & `DeepNorthShatterRink` (carved sky grids for `KnockbackDerby`, `RunicSpleef` & `HotPotato`).
+- **2 New Bonus Submodes (`RunicSpleef` & `HotPotato`)**: Zero new hotkeys (`[L]` / `[;]` contextual reuse), dedicated HUD panels, AI 2.0 `DerbyBotBrain` support, and `DR_SpleefTileWarn` / `DR_HotPotatoSync` network channels.
+- **28-Icon Procedural `4x-SSAA` SDF Icon Atlas (`DeathrunIconAtlas`)**: Crisp headless-gated `GUI.DrawTextureWithTexCoords` icons across the HUD, `[F8]` Host Menu (5 mode crests), Killcam banners, Siege Undead classes, Derby powerups, and `[1]-[5]` Finale Duel vote cards.
+- **Animation & Prefab Hardening**: Fixed Valheim 1.0 case-sensitive `Piece_grausten_*` & `woodwall` prefab aliasing, fixed `VikingVisualCloneFactory` Animator hashes (`"onGround"`, `"swing_longsword0"`, `"knife_stab0"`, `"throw_bomb"`, `"statei"`/`"statef"`), disabled `fireEvents` on stripped mythic visuals, and added pivoting trap levers, Loki killcam laugh, AI grapple ropes, and the continuous Valkyrie Extraction pillar beam.
+- **`140+` Automated Tests**: Seeded property fuzzing, malformed `ZPackage` decode tests, 13-course & Siege causeway checks, and `Mono.Cecil 0.11.6` static audits.
 
 ## What's New in `v1.1.2` (Hardening Release)
 
@@ -65,14 +77,14 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 
 ## 4-Mod Suite Coexistence Contract (Zero Collisions)
 
-`ValheimDeathrun v1.1.2` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
+`ValheimDeathrun v1.2.0` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
 
 - **BepInEx GUID**: `com.nharder.valheimdeathrun` (depends on `BepInExPack_Valheim 5.4.2360` & `Jötunn 2.30.3`).
 - **4 Conflict-Free Default Hotkeys** (rebindable via BepInEx config):
   - **`F8`** — Host Control & Live Balance Studio Menu
   - **`F9`** — Live Match Scoreboard, Speedrun Splits & Match Awards
-  - **`L`** — Primary Action (Loki quick-trigger lever / Runner `GrapplingPoint` cast / Siege `+80 HP` barricade repair / Derby drop `BombSiege` MelonBomb)
-  - **`;` (`Semicolon`)** — Secondary Action (Spectator orbit cycle alongside `LMB` & `RMB` Freecam / Siege Undead class cycle / Derby clutch `BombLava` `FloatingTerrain` save)
+  - **`L`** — Primary Action (Loki quick-trigger lever / Runner `GrapplingPoint` cast / Siege `+80 HP` barricade repair / Derby drop `BombSiege` MelonBomb / Runic Spleef Frost-Pick Chisel / Hot Potato pass Cursed Core)
+  - **`;` (`Semicolon`)** — Secondary Action (Spectator orbit cycle alongside `LMB` & `RMB` Freecam / Siege Undead class cycle / Derby & Spleef clutch `BombLava` `FloatingTerrain` save / Hot Potato Smoke Juke Dash)
 - **Disjoint World Sector (SE Quadrant)**: Sky sector centered at **`(4096, 5600, -4096)`** (`>= 8,192m` from Prop Hunt & TTT, `11,585m` from Flood, `5,793m` from world spawn `(0, 0)`).
 - **AppDomain Cross-Mod Mutex**: Guards `AppDomain.CurrentDomain` key `"ValheimPartyMods.ActiveGamemode"` with token `"Deathrun"` and stays 100% dormant when idle.
 - **Character & World Safety**: Crash-safe pre-match snapshots (`BepInEx/config/ValheimDeathrun/Snapshots/`), `Game.SavePlayerProfile(bool, bool)` / `Skills.OnDeath()` / `Player.CreateTombStone()` protection during matches, `Player.RemovePiece` / `WearNTear.RPC_Remove` piece firewall, strict `dr_*` ZDO keys, ownership-claiming ZDO teardown, and full `EnvMan` & `m_iceShoes` physics restoration.
@@ -81,9 +93,9 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 
 ## Commands
 
-- `/dr start [gauntlet|siege|derby] [course]` — Start selected mode & built-in/custom course.
+- `/dr start [gauntlet|siege|derby|spleef|hotpotato] [course]` — Start selected mode & built-in/custom course.
 - `/dr stop` — Gracefully end match, restore player snapshots, sweep sky ZDOs, and release the suite mutex.
-- `/dr practice [runner|loki|siege|derby]` — Launch solo or co-op practice with AI 2.0 bots.
+- `/dr practice [runner|loki|siege|derby|spleef|hotpotato]` — Launch solo or co-op practice with AI 2.0 bots.
 - `/dr capture <courseName> [gauntlet|siege|derby]` — Capture nearby world pieces & `#` marker signs into a playable custom course.
 - `/dr freerun` — Loki toggles Free-Run mode (disables traps for a pure race + melee finale).
 - `/dr pb [course]` — Display Personal Best speedrun records.
@@ -96,7 +108,7 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 ## Installation
 
 1. Install **`denikson-BepInExPack_Valheim` (`5.4.2360`)** and **`ValheimModding-Jotunn` (`2.30.3`)** in r2modman, Gale, or your Valheim dedicated server.
-2. Import `ValheimDeathrun-1.1.2.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
+2. Import `ValheimDeathrun-1.2.0.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
 3. For dedicated servers, launch via `./start_server_bepinex.sh` with `-crossplay` disabled.
 
 ---

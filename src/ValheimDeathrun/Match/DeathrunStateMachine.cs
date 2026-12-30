@@ -38,6 +38,8 @@ namespace ValheimDeathrun.Match
         private const float MaxPortalObjectiveDistanceMeters = 10.0f;
         private const float MaxCheckpointObjectiveDistanceMeters = 14.0f;
         private const float MaxDerbyPowerupDistanceMeters = 10.0f;
+        private const float MaxSpleefChiselDistanceMeters = 5.5f;
+        private const float HotPotatoSyncIntervalSec = 0.25f;
 
         private const byte TeleportReasonCourseStart = 0;
         private const byte TeleportReasonCheckpoint = 1;
@@ -69,10 +71,15 @@ namespace ValheimDeathrun.Match
         private static readonly List<string> ClientDemisterLeaders = new List<string>(4);
         private static readonly List<(string PeerId, float Progress)> LeaderSortScratch = new List<(string PeerId, float Progress)>(16);
         private static readonly HashSet<string> ConnectedPeerIdsScratch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<string> AliveSkatersScratch = new List<string>(16);
+        private static readonly List<string> ClientHotPotatoHolderPeerIds = new List<string>(4);
+        private static readonly HashSet<string> ClientHotPotatoUsedJukePeerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private static bool _initialized;
         private static CourseSidecarData _activeCourse;
         private static DerbyGridSimulation _derbyGrid;
+        private static RunicSpleefSimulation _spleefSim;
+        private static HotPotatoSimulation _hotPotatoSim;
         private static string _finaleWinnerPeerId = string.Empty;
         private static string _finaleLokiPeerId = string.Empty;
         private static bool _practiceSoloLoki;
@@ -81,10 +88,13 @@ namespace ValheimDeathrun.Match
         private static float _stateSyncTimerSec;
         private static float _scoreboardSyncTimerSec;
         private static float _suddenDeathRingTimerSec;
+        private static float _hotPotatoSyncTimerSec;
         private static float _demisterLeaderTimerSec;
         private static float _disconnectPruneTimerSec;
         private static bool _hostBalanceDirty;
         private static float _hostBalanceDebounceSec;
+        private static int _lastHotPotatoPassArcId;
+        private static int _lastClientHotPotatoCycleIndex = -1;
 
         // PartyHub leg orchestration state
         private static bool _partyHubLegActive;
@@ -131,6 +141,25 @@ namespace ValheimDeathrun.Match
         public static string SpectatingTargetName { get; private set; } = string.Empty;
 
         public static DeathrunMatchAwardsData LatestMatchAwards { get; private set; }
+
+        // v1.2.0 RunicSpleef & HotPotato Client-Visible Synced State & Events
+        public static IReadOnlyList<string> HotPotatoHolderPeerIds => ClientHotPotatoHolderPeerIds;
+        public static float HotPotatoFuseRemaining { get; private set; }
+        public static float HotPotatoFuseMax { get; private set; }
+        public static bool IsLocalHotPotatoHolder { get; private set; }
+        public static float LocalSpleefChiselCooldown { get; private set; }
+        public static float LocalJukeCooldown { get; private set; }
+
+        public static event Action<int, float> OnSpleefTileWarnedClient;
+        public static event Action<string, string, Vector3, Vector3> OnHotPotatoPassedClient;
+        public static event Action<string, string, Vector3> OnHotPotatoExplodedClient;
+
+        public static bool IsSkyGridMode(DeathrunGameMode mode)
+        {
+            return mode == DeathrunGameMode.KnockbackDerby ||
+                   mode == DeathrunGameMode.RunicSpleef ||
+                   mode == DeathrunGameMode.HotPotato;
+        }
 
         public static bool IsMatchActive =>
             CurrentPhase != DeathrunPhase.Idle && CurrentPhase != DeathrunPhase.Lobby;
@@ -319,7 +348,7 @@ namespace ValheimDeathrun.Match
                 changed = true;
             }
 
-            if (_partyHubLegDoubleSpeed && mode == DeathrunGameMode.KnockbackDerby)
+            if (_partyHubLegDoubleSpeed && IsSkyGridMode(mode))
             {
                 foreach (PlayerRecord rec in ServerPlayers.Values)
                 {
@@ -386,7 +415,12 @@ namespace ValheimDeathrun.Match
                 trapKey => TrapController.TryTriggerTrapServer(trapKey, DeathrunBalanceConfig.Current, out _);
             DeathrunBotController.IsFreeRunActiveCallback = () => IsFreeRunActive;
             DeathrunBotController.GetDerbyGridCallback = () => _derbyGrid;
+            DeathrunBotController.GetSpleefSimCallback = () => _spleefSim;
+            DeathrunBotController.GetHotPotatoSimCallback = () => _hotPotatoSim;
             DeathrunBotController.OnDerbyBotDropBomb = HandleDerbyBotDropBombServer;
+            DeathrunBotController.OnSpleefBotChisel = HandleSpleefBotChiselServer;
+            DeathrunBotController.OnHotPotatoBotPass = HandleHotPotatoBotPassServer;
+            DeathrunBotController.OnHotPotatoBotJuke = HandleHotPotatoBotJukeServer;
             DeathrunBotController.OnRunnerBotReachedPortal = HandleRunnerBotReachedPortalServer;
             DeathrunBotController.OnBotEliminated = HandleBotEliminatedServer;
             DeathrunBotController.OnSiegeWaveAdvanced = HandleSiegeWaveAdvancedServer;
@@ -394,7 +428,7 @@ namespace ValheimDeathrun.Match
             DeathrunBotController.OnBotPushPlayerPeer = HandleTrapImpulsePeerRequestedServer;
             DeathrunBotController.OnSiegeBarricadeRepairedByBot = HandleBarricadeRepairedTelemetryServer;
 
-            // Wire v1.1.0 DeathrunRpcBus client events
+            // Wire v1.1.0 + v1.2.0 DeathrunRpcBus client events
             DeathrunRpcBus.OnDerbyBitmaskSyncClient += HandleDerbyBitmaskSyncClient;
             DeathrunRpcBus.OnDemisterLeadersSyncClient += HandleDemisterLeadersSyncClient;
             DeathrunRpcBus.OnTeleportPeerClient += HandleTeleportPeerClient;
@@ -404,6 +438,7 @@ namespace ValheimDeathrun.Match
             DeathrunRpcBus.OnKillcamEventClient += HandleKillcamEventClient;
             DeathrunRpcBus.OnForceDismountClient += HandleForceDismountClient;
             DeathrunRpcBus.OnMatchAwardsClient += HandleMatchAwardsClient;
+            DeathrunRpcBus.OnSpleefTileWarnClient += HandleSpleefTileWarnClient;
             DeathrunRpcBus.OnObjectiveReqServer += HandleObjectiveReqServer;
 
             string menuKeyLabel = DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value.ToString() : "F8";
@@ -411,7 +446,7 @@ namespace ValheimDeathrun.Match
                 "Valheim Deathrun, Siege & Derby",
                 DeathrunConstants.PluginVersion,
                 menuKeyLabel,
-                new[] { "LokisGauntlet", "DraugrSiege", "KnockbackDerby" },
+                new[] { "LokisGauntlet", "DraugrSiege", "KnockbackDerby", "RunicSpleef", "HotPotato" },
                 DeathrunCourseManager.ListAvailableCourses,
                 StartLegFromPartyHub,
                 StopLegFromPartyHub,
@@ -436,6 +471,7 @@ namespace ValheimDeathrun.Match
                 DeathrunRpcBus.OnKillcamEventClient -= HandleKillcamEventClient;
                 DeathrunRpcBus.OnForceDismountClient -= HandleForceDismountClient;
                 DeathrunRpcBus.OnMatchAwardsClient -= HandleMatchAwardsClient;
+                DeathrunRpcBus.OnSpleefTileWarnClient -= HandleSpleefTileWarnClient;
                 DeathrunRpcBus.OnObjectiveReqServer -= HandleObjectiveReqServer;
 
                 _initialized = false;
@@ -472,6 +508,9 @@ namespace ValheimDeathrun.Match
 
             _activeCourse = null;
             _derbyGrid = null;
+            _spleefSim = null;
+            _hotPotatoSim = null;
+            ResetSubmodeClientState();
             _hostBalanceDirty = false;
             _partyHubLegActive = false;
             _clientLoadedCourseKey = string.Empty;
@@ -604,8 +643,10 @@ namespace ValheimDeathrun.Match
                     DeathrunMythicTwistsController.SpawnSiegeDomeWardServer(origin + new Vector3(0f, 0.5f, 0f), 5f);
                 }
             }
-            else if (mode == DeathrunGameMode.KnockbackDerby)
+            else if (IsSkyGridMode(mode))
             {
+                DerbyGridLayoutKind layoutKind = DerbyGridSimulation.ResolveLayoutKind(sidecar.CourseName);
+                float dropChance = mode == DeathrunGameMode.KnockbackDerby ? bal.DerbyPowerupDropChance : 0f;
                 _derbyGrid = new DerbyGridSimulation(
                     DerbyGridSimulation.DefaultTiers,
                     DerbyGridSimulation.DefaultRows,
@@ -613,12 +654,23 @@ namespace ValheimDeathrun.Match
                     origin.x,
                     origin.y,
                     origin.z,
-                    bal.DerbyPowerupDropChance,
-                    Environment.TickCount);
+                    dropChance,
+                    Environment.TickCount,
+                    layoutKind);
+
+                _spleefSim = mode == DeathrunGameMode.RunicSpleef
+                    ? new RunicSpleefSimulation(_derbyGrid)
+                    : null;
+                _hotPotatoSim = mode == DeathrunGameMode.HotPotato
+                    ? new HotPotatoSimulation(Environment.TickCount)
+                    : null;
+                ResetSubmodeClientState();
+
                 DeathrunCourseManager.SpawnDerbyGridLocalDeterministic(_derbyGrid, origin);
                 _suddenDeathRingTimerSec = SuddenDeathRingIntervalSec;
+                _hotPotatoSyncTimerSec = 0f;
 
-                if (bal.EnableAsksvinLavaRodeoMutator)
+                if (mode == DeathrunGameMode.KnockbackDerby && bal.EnableAsksvinLavaRodeoMutator)
                 {
                     var mountPositions = BuildDerbyMountSpawnPositions(origin, Math.Max(2, ServerPlayers.Count));
                     DeathrunMythicTwistsController.SpawnAsksvinRodeoMountsServer(mountPositions, 800f);
@@ -627,6 +679,9 @@ namespace ValheimDeathrun.Match
             else
             {
                 _derbyGrid = null;
+                _spleefSim = null;
+                _hotPotatoSim = null;
+                ResetSubmodeClientState();
             }
 
             bool aiLoki = mode == DeathrunGameMode.LokisGauntlet && !HasHumanLoki();
@@ -694,6 +749,9 @@ namespace ValheimDeathrun.Match
             ActiveWaveNumber = 1;
             _activeCourse = null;
             _derbyGrid = null;
+            _spleefSim = null;
+            _hotPotatoSim = null;
+            ResetSubmodeClientState();
             _clientLoadedCourseKey = string.Empty;
             _clientDerbyGridSpawned = false;
             _partyHubLegActive = false;
@@ -823,7 +881,7 @@ namespace ValheimDeathrun.Match
             }
 
             DeathrunMythicTwistsController.TickServerPruneFallenMounts(
-                CurrentMode == DeathrunGameMode.KnockbackDerby
+                IsSkyGridMode(CurrentMode)
                     ? DeathrunConstants.DerbyKillFloorY
                     : DeathrunConstants.KillFloorY);
 
@@ -851,6 +909,14 @@ namespace ValheimDeathrun.Match
             else if (CurrentMode == DeathrunGameMode.KnockbackDerby)
             {
                 TickDerbyServer(dt, bal);
+            }
+            else if (CurrentMode == DeathrunGameMode.RunicSpleef)
+            {
+                TickRunicSpleefServer(dt, bal);
+            }
+            else if (CurrentMode == DeathrunGameMode.HotPotato)
+            {
+                TickHotPotatoServer(dt, bal);
             }
 
             DeathrunBotController.TickServer(dt, CurrentPhase, _phaseElapsedSec, bal);
@@ -1095,6 +1161,212 @@ namespace ValheimDeathrun.Match
             }
         }
 
+        private static void TickRunicSpleefServer(float dt, DeathrunBalanceData bal)
+        {
+            if (CurrentPhase == DeathrunPhase.Prep && PhaseRemainingSec <= 0f)
+            {
+                RoundElapsedSec = 0f;
+                EnterPhaseServer(DeathrunPhase.DerbyActive, bal.DerbyDurationSec);
+                NotifyLocalBannerAndToast("RUNIC SPLEEF! TILES CRUMBLE IN 0.55s — [L] FROST-PICK CHISEL | [;] BASALT SAVE!");
+                return;
+            }
+
+            if (CurrentPhase == DeathrunPhase.DerbyActive && _derbyGrid != null && _spleefSim != null)
+            {
+                SampleRunicSpleefFootstepsServer();
+                SpleefTickResult spleefTick = _spleefSim.Tick(dt);
+
+                if (spleefTick.WarningStartedCellIndices.Count > 0)
+                {
+                    DeathrunRpcBus.BroadcastSpleefTileWarn(
+                        spleefTick.WarningStartedCellIndices,
+                        _spleefSim.TileDecaySec);
+                }
+
+                if (spleefTick.NewlyCrumbledCells.Count > 0)
+                {
+                    for (int i = 0; i < spleefTick.NewlyCrumbledCells.Count; i++)
+                    {
+                        DerbyGridCell c = spleefTick.NewlyCrumbledCells[i];
+                        DeathrunCourseManager.DestroyDerbyTileVisualServer(c.Tier, c.Row, c.Col);
+                    }
+
+                    BroadcastCurrentMatchState();
+                }
+
+                // Sudden Death perimeter crumble when PhaseRemainingSec <= DerbySuddenDeathSec
+                if (PhaseRemainingSec <= bal.DerbySuddenDeathSec)
+                {
+                    _suddenDeathRingTimerSec -= dt;
+                    if (_suddenDeathRingTimerSec <= 0f)
+                    {
+                        _suddenDeathRingTimerSec = SuddenDeathRingIntervalSec;
+                        List<DerbyGridCell> crumbled = _derbyGrid.AdvanceSuddenDeathRing();
+                        if (crumbled.Count > 0)
+                        {
+                            for (int i = 0; i < crumbled.Count; i++)
+                            {
+                                DerbyGridCell c = crumbled[i];
+                                DeathrunCourseManager.DestroyDerbyTileVisualServer(c.Tier, c.Row, c.Col);
+                            }
+
+                            BroadcastCurrentMatchState();
+                        }
+                    }
+                }
+
+                int aliveSkaters = CountAliveByRole(DeathrunRole.DerbySkater);
+                if ((ServerPlayers.Count > 1 && aliveSkaters <= 1) ||
+                    (ServerPlayers.Count == 1 && aliveSkaters == 0) ||
+                    PhaseRemainingSec <= 0f)
+                {
+                    AwardLastStandingDerbyWin();
+                    EnterRoundEndServer(DeathrunRole.DerbySkater, "Runic Spleef Complete", bal);
+                    NotifyLocalBannerAndToast("RUNIC SPLEEF COMPLETE!");
+                    return;
+                }
+            }
+            else if (CurrentPhase == DeathrunPhase.RoundEnd && PhaseRemainingSec <= 0f)
+            {
+                HandleRoundEndTransitionServer();
+            }
+        }
+
+        private static void SampleRunicSpleefFootstepsServer()
+        {
+            if (_derbyGrid == null || _spleefSim == null)
+            {
+                return;
+            }
+
+            Vector3 origin = DeathrunCourseManager.CourseOrigin;
+
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (rec == null || !rec.IsAlive || rec.Role != DeathrunRole.DerbySkater)
+                {
+                    continue;
+                }
+
+                if (!TryResolveParticipantWorldPositionServer(rec.PeerId, out Vector3 pos))
+                {
+                    continue;
+                }
+
+                if (pos.y < DeathrunConstants.DerbyKillFloorY)
+                {
+                    continue;
+                }
+
+                MapWorldPosToDerbyCell(pos, out int tier, out int row, out int col);
+                float tierWorldY = origin.y + ((_derbyGrid.Tiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY);
+                if (Mathf.Abs(pos.y - tierWorldY) <= 1.45f)
+                {
+                    _spleefSim.TriggerFootstepDecay(tier, row, col, out _);
+                }
+            }
+        }
+
+        private static void TickHotPotatoServer(float dt, DeathrunBalanceData bal)
+        {
+            if (CurrentPhase == DeathrunPhase.Prep && PhaseRemainingSec <= 0f)
+            {
+                RoundElapsedSec = 0f;
+                EnterPhaseServer(DeathrunPhase.DerbyActive, Mathf.Max(bal.DerbyDurationSec, 120f));
+                CollectAliveSkaterPeerIds(AliveSkatersScratch);
+                if (_hotPotatoSim != null && AliveSkatersScratch.Count > 1)
+                {
+                    _hotPotatoSim.StartNextCycle(AliveSkatersScratch);
+                    BroadcastHotPotatoSyncServer();
+                }
+
+                _hotPotatoSyncTimerSec = HotPotatoSyncIntervalSec;
+                NotifyLocalBannerAndToast("HOT POTATO! PASS THE CURSED CORE [L] BEFORE DETONATION! CLEAN RUNNERS: [;] SMOKE JUKE!");
+                return;
+            }
+
+            if (CurrentPhase == DeathrunPhase.DerbyActive && _hotPotatoSim != null)
+            {
+                CollectAliveSkaterPeerIds(AliveSkatersScratch);
+                if (_hotPotatoSim.ActiveHolders.Count == 0 && !_hotPotatoSim.IsRoundComplete && AliveSkatersScratch.Count > 1)
+                {
+                    _hotPotatoSim.StartNextCycle(AliveSkatersScratch);
+                    BroadcastHotPotatoSyncServer();
+                }
+
+                HotPotatoTickResult hpRes = _hotPotatoSim.Tick(dt, AliveSkatersScratch);
+                if (hpRes.EliminatedPeerIds.Count > 0)
+                {
+                    for (int i = 0; i < hpRes.EliminatedPeerIds.Count; i++)
+                    {
+                        string victimId = hpRes.EliminatedPeerIds[i];
+                        string victimName = ServerPlayers.TryGetValue(victimId, out PlayerRecord vRec)
+                            ? vRec.DisplayName
+                            : victimId;
+                        Vector3 boomPos = TryResolveParticipantWorldPositionServer(victimId, out Vector3 resolvedPos)
+                            ? resolvedPos
+                            : DeathrunCourseManager.CourseOrigin + new Vector3(0f, 25.5f, 0f);
+
+                        if (vRec != null && vRec.IsBot)
+                        {
+                            DeathrunBotController.EliminateBotByPeerIdServer(victimId);
+                            vRec.IsAlive = false;
+                        }
+                        else if (vRec != null)
+                        {
+                            vRec.IsAlive = false;
+                            vRec.Role = DeathrunRole.Spectator;
+                            if (_activeCourse != null)
+                            {
+                                TeleportPeerToServer(
+                                    vRec.PeerId,
+                                    DeathrunCourseManager.ToWorld(_activeCourse.SpectatorOffset),
+                                    Quaternion.identity,
+                                    TeleportReasonSpectator);
+                            }
+                        }
+
+                        BroadcastHotPotatoSyncServer(
+                            hasExplosion: true,
+                            victimPeerId: victimId,
+                            victimName: victimName,
+                            boomPos: boomPos);
+                        NotifyLocalBannerAndToast($"{victimName} DETONATED WITH THE CURSED CORE!");
+                    }
+
+                    BroadcastCurrentMatchState();
+                    BroadcastCurrentScoreboard();
+                }
+                else if (hpRes.StartedNewCycle)
+                {
+                    BroadcastHotPotatoSyncServer();
+                }
+
+                _hotPotatoSyncTimerSec -= dt;
+                if (_hotPotatoSyncTimerSec <= 0f)
+                {
+                    _hotPotatoSyncTimerSec = HotPotatoSyncIntervalSec;
+                    BroadcastHotPotatoSyncServer();
+                }
+
+                int aliveSkaters = CountAliveByRole(DeathrunRole.DerbySkater);
+                if (hpRes.RoundComplete ||
+                    (ServerPlayers.Count > 1 && aliveSkaters <= 1) ||
+                    (ServerPlayers.Count == 1 && aliveSkaters == 0) ||
+                    PhaseRemainingSec <= 0f)
+                {
+                    AwardLastStandingDerbyWin();
+                    EnterRoundEndServer(DeathrunRole.DerbySkater, "Hot Potato Complete", bal);
+                    NotifyLocalBannerAndToast("HOT POTATO COMPLETE!");
+                    return;
+                }
+            }
+            else if (CurrentPhase == DeathrunPhase.RoundEnd && PhaseRemainingSec <= 0f)
+            {
+                HandleRoundEndTransitionServer();
+            }
+        }
+
         private static void EnterRoundEndServer(DeathrunRole winningRole, string summary, DeathrunBalanceData bal)
         {
             _roundWinningRole = winningRole;
@@ -1182,12 +1454,27 @@ namespace ValheimDeathrun.Match
                 {
                     RoundElapsedSec += dt;
                 }
+
+                if (CurrentMode == DeathrunGameMode.HotPotato && CurrentPhase == DeathrunPhase.DerbyActive && HotPotatoFuseRemaining > 0f)
+                {
+                    HotPotatoFuseRemaining = Mathf.Max(0f, HotPotatoFuseRemaining - dt);
+                }
+            }
+
+            if (LocalSpleefChiselCooldown > 0f)
+            {
+                LocalSpleefChiselCooldown = Mathf.Max(0f, LocalSpleefChiselCooldown - dt);
+            }
+
+            if (LocalJukeCooldown > 0f)
+            {
+                LocalJukeCooldown = Mathf.Max(0f, LocalJukeCooldown - dt);
             }
 
             HandleGlobalHotkeys();
 
             DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
-            bool isDerbySuddenDeath = CurrentMode == DeathrunGameMode.KnockbackDerby &&
+            bool isDerbySuddenDeath = (CurrentMode == DeathrunGameMode.KnockbackDerby || CurrentMode == DeathrunGameMode.RunicSpleef) &&
                                       CurrentPhase == DeathrunPhase.DerbyActive &&
                                       PhaseRemainingSec <= bal.DerbySuddenDeathSec;
 
@@ -1206,8 +1493,47 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
+            if (IsMatchActive && CurrentMode == DeathrunGameMode.HotPotato && CurrentPhase == DeathrunPhase.DerbyActive && ClientHotPotatoHolderPeerIds.Count > 0)
+            {
+                Player primaryHolder = null;
+                if (IsLocalHotPotatoHolder)
+                {
+                    primaryHolder = localPlayer;
+                }
+                else
+                {
+                    List<Player> allPlayers = Player.GetAllPlayers();
+                    if (allPlayers != null)
+                    {
+                        string primaryPeerId = ClientHotPotatoHolderPeerIds[0];
+                        for (int i = 0; i < allPlayers.Count; i++)
+                        {
+                            Player candidate = allPlayers[i];
+                            if (candidate == null || candidate.IsDead())
+                            {
+                                continue;
+                            }
+
+                            string candidateKey = DeathrunCombatFirewall.ResolveNormalizedPeerId(candidate);
+                            if (!string.IsNullOrEmpty(candidateKey) && DeathrunPeerIdHelper.AreSamePeer(candidateKey, primaryPeerId))
+                            {
+                                primaryHolder = candidate;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                DeathrunMovementAndGadgets.UpdateHotPotatoOverheadCore(primaryHolder, HotPotatoFuseRemaining, HotPotatoFuseMax);
+            }
+            else if (CurrentMode != DeathrunGameMode.HotPotato || CurrentPhase != DeathrunPhase.DerbyActive)
+            {
+                DeathrunMovementAndGadgets.UpdateHotPotatoOverheadCore(null, 0f, 1f);
+            }
+
             if (!IsMatchActive)
             {
+                DeathrunMovementAndGadgets.CleanupArcadeModeVisuals();
                 DeathrunHudOverlay.SetReticleHint(string.Empty, false);
                 DeathrunTacticalRadar.UpdateRadar(
                     dt,
@@ -1243,6 +1569,26 @@ namespace ValheimDeathrun.Match
                 bal,
                 _activeCourse,
                 DeathrunCourseManager.CourseOrigin);
+
+            // v1.2.0 RunicSpleef & HotPotato traction + +18% Cursed Core holder sprint multiplier
+            if (LocalRole == DeathrunRole.DerbySkater)
+            {
+                if (CurrentMode == DeathrunGameMode.RunicSpleef)
+                {
+                    localPlayer.m_iceShoes = false;
+                    localPlayer.m_airControl = Mathf.Max(localPlayer.m_airControl, 0.55f);
+                }
+                else if (CurrentMode == DeathrunGameMode.HotPotato)
+                {
+                    localPlayer.m_iceShoes = false;
+                    localPlayer.m_airControl = Mathf.Max(localPlayer.m_airControl, 0.65f);
+                    if (IsLocalHotPotatoHolder)
+                    {
+                        localPlayer.m_runSpeed *= HotPotatoSimulation.DefaultHolderSprintMultiplier;
+                        localPlayer.m_speed *= HotPotatoSimulation.DefaultHolderSprintMultiplier;
+                    }
+                }
+            }
 
             // PB Racing Ghost Wisp tick
             if (CurrentMode == DeathrunGameMode.LokisGauntlet &&
@@ -1455,6 +1801,49 @@ namespace ValheimDeathrun.Match
                 MapWorldPosToDerbyCell(localPlayer.transform.position, out int tier, out int row, out int col);
                 DeathrunRpcBus.SendDerbyBombDropRequest(tier, row, col, localPlayer.transform.position);
             }
+            else if (CurrentMode == DeathrunGameMode.RunicSpleef && LocalRole == DeathrunRole.DerbySkater)
+            {
+                if (LocalSpleefChiselCooldown > 0.01f)
+                {
+                    ShowLocalMessage(localPlayer, $"Frost-Pick Chisel recharging ({LocalSpleefChiselCooldown:0.0}s)...");
+                    return;
+                }
+
+                Vector3 lookDir = localPlayer.GetLookDir();
+                lookDir.y = 0f;
+                if (lookDir.sqrMagnitude < 0.01f)
+                {
+                    lookDir = localPlayer.transform.forward;
+                    lookDir.y = 0f;
+                }
+
+                lookDir = lookDir.sqrMagnitude > 0.001f ? lookDir.normalized : Vector3.forward;
+                Vector3 targetWorld = localPlayer.transform.position + (lookDir * DerbyGridSimulation.DefaultTileSpacing);
+                MapWorldPosToDerbyCell(targetWorld, out int tier, out int row, out int col);
+                int cellIndex = DeathrunRoundPolicy.PackDerbyCellIndex(tier, row, col);
+                LocalSpleefChiselCooldown = RunicSpleefSimulation.DefaultChiselCooldownSec;
+                DeathrunRpcBus.SendObjectiveReq(DeathrunRpcBus.ObjectiveOpSpleefChisel, cellIndex, targetWorld);
+            }
+            else if (CurrentMode == DeathrunGameMode.HotPotato && LocalRole == DeathrunRole.DerbySkater)
+            {
+                if (!IsLocalHotPotatoHolder)
+                {
+                    ShowLocalMessage(localPlayer, "You are clean — press [;] for Smoke Juke when chased!");
+                    return;
+                }
+
+                Vector3 lookDir = localPlayer.GetLookDir();
+                lookDir.y = 0f;
+                if (lookDir.sqrMagnitude < 0.01f)
+                {
+                    lookDir = localPlayer.transform.forward;
+                    lookDir.y = 0f;
+                }
+
+                lookDir = lookDir.sqrMagnitude > 0.001f ? lookDir.normalized : Vector3.forward;
+                Vector3 aimPos = localPlayer.transform.position + (lookDir * 2.5f);
+                DeathrunRpcBus.SendObjectiveReq(DeathrunRpcBus.ObjectiveOpHotPotatoPass, 0, aimPos);
+            }
         }
 
         private static void ExecuteLocalSecondaryAction(Player localPlayer)
@@ -1475,7 +1864,36 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            if ((CurrentMode == DeathrunGameMode.KnockbackDerby && LocalRole == DeathrunRole.DerbySkater) ||
+            if (CurrentMode == DeathrunGameMode.HotPotato && LocalRole == DeathrunRole.DerbySkater)
+            {
+                if (IsLocalHotPotatoHolder)
+                {
+                    ShowLocalMessage(localPlayer, "Core holders cannot Smoke Juke — press [L] to PASS!");
+                    return;
+                }
+
+                string localKey = GetLocalPeerKey();
+                if (LocalJukeCooldown > 0.01f || ClientHotPotatoUsedJukePeerIds.Contains(localKey))
+                {
+                    ShowLocalMessage(localPlayer, "Smoke Juke recharging (resets on next fuse)!");
+                    return;
+                }
+
+                Vector3 dashDir = localPlayer.GetLookDir();
+                dashDir.y = 0f;
+                if (dashDir.sqrMagnitude < 0.01f)
+                {
+                    dashDir = localPlayer.transform.forward;
+                    dashDir.y = 0f;
+                }
+
+                dashDir = dashDir.sqrMagnitude > 0.001f ? dashDir.normalized : Vector3.forward;
+                LocalJukeCooldown = HotPotatoSimulation.DefaultJukeCooldownSec;
+                DeathrunRpcBus.SendObjectiveReq(DeathrunRpcBus.ObjectiveOpHotPotatoJuke, 0, dashDir);
+                return;
+            }
+
+            if (((CurrentMode == DeathrunGameMode.KnockbackDerby || CurrentMode == DeathrunGameMode.RunicSpleef) && LocalRole == DeathrunRole.DerbySkater) ||
                 (CurrentMode == DeathrunGameMode.LokisGauntlet && LocalRole == DeathrunRole.Runner))
             {
                 if (LocalBasaltCharges <= 0)
@@ -1485,7 +1903,7 @@ namespace ValheimDeathrun.Match
                 }
 
                 Vector3 padPos = localPlayer.transform.position + new Vector3(0f, -1.2f, 0f);
-                DeathrunRpcBus.SendBasaltPadRequest(padPos, CurrentMode == DeathrunGameMode.KnockbackDerby);
+                DeathrunRpcBus.SendBasaltPadRequest(padPos, CurrentMode == DeathrunGameMode.KnockbackDerby || CurrentMode == DeathrunGameMode.RunicSpleef);
             }
         }
 
@@ -1568,6 +1986,29 @@ namespace ValheimDeathrun.Match
                 }
             }
 
+            else if (CurrentMode == DeathrunGameMode.RunicSpleef && LocalRole == DeathrunRole.DerbySkater)
+            {
+                if (LocalSpleefChiselCooldown <= 0.01f)
+                {
+                    DeathrunHudOverlay.SetReticleHint("[L] FROST-PICK CHISEL | [;] BASALT SAVE", true);
+                    return;
+                }
+            }
+            else if (CurrentMode == DeathrunGameMode.HotPotato && LocalRole == DeathrunRole.DerbySkater)
+            {
+                if (IsLocalHotPotatoHolder)
+                {
+                    DeathrunHudOverlay.SetReticleHint($"[L] PASS CURSED CORE! ({HotPotatoFuseRemaining:0.0}s)", true);
+                    return;
+                }
+
+                if (LocalJukeCooldown <= 0.01f && !ClientHotPotatoUsedJukePeerIds.Contains(GetLocalPeerKey()))
+                {
+                    DeathrunHudOverlay.SetReticleHint("[;] SMOKE JUKE READY", true);
+                    return;
+                }
+            }
+
             DeathrunHudOverlay.SetReticleHint(string.Empty, false);
         }
 
@@ -1583,7 +2024,7 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            float killFloor = CurrentMode == DeathrunGameMode.KnockbackDerby
+            float killFloor = IsSkyGridMode(CurrentMode)
                 ? DeathrunConstants.DerbyKillFloorY
                 : DeathrunConstants.KillFloorY;
 
@@ -1726,10 +2167,23 @@ namespace ValheimDeathrun.Match
                 {
                     if (ZNet.instance == null || !ZNet.instance.IsServer())
                     {
-                        string derbyStartToast = bal.EnableAsksvinLavaRodeoMutator
-                            ? "ASKSVIN LAVA RODEO! MOUNT ASKSVINS [E], DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!"
-                            : "SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!";
-                        NotifyLocalBannerAndToast(derbyStartToast);
+                        string startToast;
+                        if (CurrentMode == DeathrunGameMode.RunicSpleef)
+                        {
+                            startToast = "RUNIC SPLEEF! TILES CRUMBLE IN 0.55s — [L] FROST-PICK CHISEL | [;] BASALT SAVE!";
+                        }
+                        else if (CurrentMode == DeathrunGameMode.HotPotato)
+                        {
+                            startToast = "HOT POTATO! PASS THE CURSED CORE [L] BEFORE DETONATION! CLEAN RUNNERS: [;] SMOKE JUKE!";
+                        }
+                        else
+                        {
+                            startToast = bal.EnableAsksvinLavaRodeoMutator
+                                ? "ASKSVIN LAVA RODEO! MOUNT ASKSVINS [E], DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!"
+                                : "SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!";
+                        }
+
+                        NotifyLocalBannerAndToast(startToast);
                     }
                 }
                 else if (CurrentPhase == DeathrunPhase.Running)
@@ -1797,7 +2251,7 @@ namespace ValheimDeathrun.Match
         {
             if (args == null || args.Length == 0)
             {
-                return "Usage: /dr <start [gauntlet|siege|derby] [course] | stop | capture <name> [gauntlet|siege|derby] | practice [runner|loki|siege|derby] [course] | freerun | pb [course] | profile <save|load|list|reset> [name] | status | menu>";
+                return "Usage: /dr <start [gauntlet|siege|derby|spleef|hotpotato] [course] | stop | capture <name> [gauntlet|siege|derby] | practice [runner|loki|siege|derby|spleef|hotpotato] [course] | freerun | pb [course] | profile <save|load|list|reset> [name] | status | menu>";
             }
 
             string sub = args[0].Trim().ToLowerInvariant();
@@ -1925,7 +2379,19 @@ namespace ValheimDeathrun.Match
 
                     if (kind == "derby")
                     {
-                        StartMatchServer(DeathrunGameMode.KnockbackDerby, "GlacierDerbyGrid", defaultBots, practiceSoloLoki: false, out string fb);
+                        StartMatchServer(DeathrunGameMode.KnockbackDerby, string.IsNullOrEmpty(courseArg) ? "GlacierDerbyGrid" : courseArg, defaultBots, practiceSoloLoki: false, out string fb);
+                        return fb;
+                    }
+
+                    if (kind == "spleef" || kind == "runicspleef")
+                    {
+                        StartMatchServer(DeathrunGameMode.RunicSpleef, string.IsNullOrEmpty(courseArg) ? "GlacierDerbyGrid" : courseArg, defaultBots, practiceSoloLoki: false, out string fb);
+                        return fb;
+                    }
+
+                    if (kind == "hotpotato" || kind == "potato")
+                    {
+                        StartMatchServer(DeathrunGameMode.HotPotato, string.IsNullOrEmpty(courseArg) ? "GlacierDerbyGrid" : courseArg, defaultBots, practiceSoloLoki: false, out string fb);
                         return fb;
                     }
 
@@ -2051,6 +2517,7 @@ namespace ValheimDeathrun.Match
             if (!IsMatchActive)
             {
                 LatestMatchAwards = null;
+                ResetSubmodeClientState();
             }
 
             if (!IsMatchActive && !GUIManager.IsHeadless())
@@ -2633,6 +3100,127 @@ namespace ValheimDeathrun.Match
             LatestMatchAwards = awards;
         }
 
+        private static void HandleSpleefTileWarnClient(int cellIndex, float durationSec)
+        {
+            if (!GUIManager.IsHeadless() &&
+                DeathrunCourseManager.TryGetDerbyTileObjectByCellIndex(cellIndex, out GameObject tileObj))
+            {
+                DeathrunMovementAndGadgets.TriggerSpleefTileWarningAndCrumble(tileObj, durationSec);
+            }
+
+            OnSpleefTileWarnedClient?.Invoke(cellIndex, durationSec);
+        }
+
+        public static void OnRpcHotPotatoSync(long sender, ZPackage pkg)
+        {
+            if (pkg == null)
+            {
+                return;
+            }
+
+            pkg.SetPos(0);
+            int cycleIndex = pkg.ReadInt();
+            int holderCount = Mathf.Clamp(pkg.ReadInt(), 0, DeathrunRpcBus.MaxHotPotatoHolders);
+
+            ClientHotPotatoHolderPeerIds.Clear();
+            string localKey = GetLocalPeerKey();
+            bool localIsHolder = false;
+            float minFuseRem = float.MaxValue;
+            float minFuseMax = HotPotatoSimulation.DefaultInitialFuseSec;
+
+            for (int i = 0; i < holderCount && pkg.GetPos() < pkg.Size(); i++)
+            {
+                string holderId = pkg.ReadString();
+                float fuseRem = Mathf.Max(0f, pkg.ReadSingle());
+                float fuseMax = Mathf.Max(1f, pkg.ReadSingle());
+                float _ = pkg.ReadSingle(); // immunitySec
+
+                if (!string.IsNullOrEmpty(holderId))
+                {
+                    ClientHotPotatoHolderPeerIds.Add(holderId);
+                    if (DeathrunPeerIdHelper.AreSamePeer(holderId, localKey))
+                    {
+                        localIsHolder = true;
+                    }
+                }
+
+                if (fuseRem < minFuseRem)
+                {
+                    minFuseRem = fuseRem;
+                    minFuseMax = fuseMax;
+                }
+            }
+
+            IsLocalHotPotatoHolder = localIsHolder;
+            HotPotatoFuseRemaining = holderCount > 0 && minFuseRem < float.MaxValue ? minFuseRem : 0f;
+            HotPotatoFuseMax = holderCount > 0 ? minFuseMax : HotPotatoSimulation.DefaultInitialFuseSec;
+
+            if (cycleIndex != _lastClientHotPotatoCycleIndex)
+            {
+                _lastClientHotPotatoCycleIndex = cycleIndex;
+                LocalJukeCooldown = 0f;
+            }
+
+            bool hasPass = pkg.GetPos() < pkg.Size() && pkg.ReadBool();
+            if (hasPass)
+            {
+                int arcId = pkg.ReadInt();
+                string fromPeer = pkg.ReadString();
+                string toPeer = pkg.ReadString();
+                Vector3 fromPos = pkg.ReadVector3();
+                Vector3 toPos = pkg.ReadVector3();
+                if (arcId != _lastHotPotatoPassArcId)
+                {
+                    _lastHotPotatoPassArcId = arcId;
+                    if (!GUIManager.IsHeadless())
+                    {
+                        DeathrunMovementAndGadgets.SpawnHotPotatoPassArc(fromPos, toPos);
+                    }
+                    OnHotPotatoPassedClient?.Invoke(fromPeer, toPeer, fromPos, toPos);
+                }
+            }
+
+            bool hasExplosion = pkg.GetPos() < pkg.Size() && pkg.ReadBool();
+            if (hasExplosion)
+            {
+                string victimPeer = pkg.ReadString();
+                string victimName = pkg.ReadString();
+                Vector3 boomPos = pkg.ReadVector3();
+                OnHotPotatoExplodedClient?.Invoke(victimPeer, victimName, boomPos);
+                if (!GUIManager.IsHeadless() && !string.IsNullOrEmpty(victimName))
+                {
+                    DeathrunHudOverlay.SetTransientBanner($"{victimName} DETONATED WITH THE CURSED CORE!", 3.0f);
+                }
+            }
+
+            ClientHotPotatoUsedJukePeerIds.Clear();
+            if (pkg.GetPos() < pkg.Size())
+            {
+                int usedCount = Mathf.Clamp(pkg.ReadInt(), 0, DeathrunRpcBus.MaxHotPotatoUsedJukes);
+                for (int i = 0; i < usedCount && pkg.GetPos() < pkg.Size(); i++)
+                {
+                    string usedPeer = pkg.ReadString();
+                    if (!string.IsNullOrEmpty(usedPeer))
+                    {
+                        ClientHotPotatoUsedJukePeerIds.Add(DeathrunPeerIdHelper.NormalizePeerId(usedPeer));
+                    }
+                }
+            }
+        }
+
+        private static void ResetSubmodeClientState()
+        {
+            ClientHotPotatoHolderPeerIds.Clear();
+            ClientHotPotatoUsedJukePeerIds.Clear();
+            HotPotatoFuseRemaining = 0f;
+            HotPotatoFuseMax = HotPotatoSimulation.DefaultInitialFuseSec;
+            IsLocalHotPotatoHolder = false;
+            LocalSpleefChiselCooldown = 0f;
+            LocalJukeCooldown = 0f;
+            _lastHotPotatoPassArcId = 0;
+            _lastClientHotPotatoCycleIndex = -1;
+        }
+
         private static void HandleTrapImpulsePeerRequestedServer(long peerUid, Vector3 impulse, float stunSec)
         {
             if (ZNet.instance != null && !ZNet.instance.IsServer())
@@ -2789,7 +3377,420 @@ namespace ValheimDeathrun.Match
                 case DeathrunRpcBus.ObjectiveOpDerbyPowerupClaim:
                     HandleDerbyPowerupClaimServer(senderPeerId, peerId, intArg, clientPos);
                     break;
+                case DeathrunRpcBus.ObjectiveOpSpleefChisel:
+                    HandleSpleefChiselServer(senderPeerId, peerId, intArg, clientPos);
+                    break;
+                case DeathrunRpcBus.ObjectiveOpHotPotatoPass:
+                    HandleHotPotatoPassServer(senderPeerId, peerId, clientPos);
+                    break;
+                case DeathrunRpcBus.ObjectiveOpHotPotatoJuke:
+                    HandleHotPotatoJukeServer(senderPeerId, peerId, clientPos);
+                    break;
             }
+        }
+
+        private static void HandleSpleefChiselServer(
+            long senderPeerId,
+            string peerId,
+            int cellIndex,
+            Vector3 clientTargetPos)
+        {
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            if (CurrentMode != DeathrunGameMode.RunicSpleef ||
+                CurrentPhase != DeathrunPhase.DerbyActive ||
+                _spleefSim == null ||
+                _derbyGrid == null)
+            {
+                return;
+            }
+
+            if (!ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) ||
+                rec.Role != DeathrunRole.DerbySkater ||
+                !rec.IsAlive)
+            {
+                return;
+            }
+
+            if (!DeathrunRoundPolicy.UnpackDerbyCellIndex(cellIndex, out int tier, out int row, out int col))
+            {
+                return;
+            }
+
+            DerbyGridCell cell = _derbyGrid.GetCell(tier, row, col);
+            if (cell == null || cell.IsDestroyed)
+            {
+                return;
+            }
+
+            Vector3 cellPos = new Vector3(cell.WorldX, cell.WorldY, cell.WorldZ);
+            if (TryResolveAuthoritativeSenderPositionServer(senderPeerId, out Vector3 authPos) &&
+                Vector3.Distance(authPos, cellPos) > MaxSpleefChiselDistanceMeters)
+            {
+                return;
+            }
+
+            ExecuteSpleefChiselServer(peerId, tier, row, col);
+        }
+
+        private static void HandleSpleefBotChiselServer(string botPeerId, int tier, int row, int col)
+        {
+            if (CurrentMode != DeathrunGameMode.RunicSpleef || CurrentPhase != DeathrunPhase.DerbyActive)
+            {
+                return;
+            }
+
+            ExecuteSpleefChiselServer(botPeerId, tier, row, col);
+        }
+
+        private static void ExecuteSpleefChiselServer(string actorPeerId, int tier, int row, int col)
+        {
+            if (_spleefSim == null || _derbyGrid == null)
+            {
+                return;
+            }
+
+            if (!_spleefSim.TryChiselTile(actorPeerId, tier, row, col, out DerbyGridCell chiseled, out int chiseledIdx))
+            {
+                return;
+            }
+
+            DeathrunCourseManager.DestroyDerbyTileVisualServer(tier, row, col);
+            DeathrunRpcBus.BroadcastSpleefTileWarn(chiseledIdx, 0f);
+
+            // Mild non-lethal knockback shove to rivals near the chiseled cell
+            Vector3 cellPos = new Vector3(chiseled.WorldX, chiseled.WorldY, chiseled.WorldZ);
+            Vector3 actorPos = TryResolveParticipantWorldPositionServer(actorPeerId, out Vector3 resolvedActor)
+                ? resolvedActor
+                : cellPos;
+
+            foreach (PlayerRecord rival in ServerPlayers.Values)
+            {
+                if (rival == null || !rival.IsAlive || rival.Role != DeathrunRole.DerbySkater ||
+                    DeathrunPeerIdHelper.AreSamePeer(rival.PeerId, actorPeerId))
+                {
+                    continue;
+                }
+
+                if (!TryResolveParticipantWorldPositionServer(rival.PeerId, out Vector3 rivalPos))
+                {
+                    continue;
+                }
+
+                if (Vector3.Distance(rivalPos, cellPos) <= 3.2f)
+                {
+                    Vector3 dir = rivalPos - actorPos;
+                    dir.y = 0f;
+                    dir = dir.sqrMagnitude > 0.01f ? dir.normalized : Vector3.forward;
+                    Vector3 impulse = (dir * RunicSpleefSimulation.DefaultChiselKnockbackForce) + (Vector3.up * 3.5f);
+
+                    if (rival.IsBot)
+                    {
+                        DeathrunBotController.ApplyImpulseToBotByPeerIdServer(rival.PeerId, impulse);
+                    }
+                    else
+                    {
+                        long rivalUid = ResolvePeerUidByPeerId(rival.PeerId);
+                        DeathrunRpcBus.SendTrapImpulse(rivalUid, impulse, 0.2f);
+                    }
+                }
+            }
+
+            BroadcastCurrentMatchState();
+        }
+
+        private static void HandleHotPotatoPassServer(long senderPeerId, string peerId, Vector3 aimHintPos)
+        {
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            if (CurrentMode != DeathrunGameMode.HotPotato ||
+                CurrentPhase != DeathrunPhase.DerbyActive ||
+                _hotPotatoSim == null ||
+                !_hotPotatoSim.TryGetHolderState(peerId, out HotPotatoHolderState holderState))
+            {
+                return;
+            }
+
+            if (!TryResolveAuthoritativeSenderPositionServer(senderPeerId, out Vector3 fromPos))
+            {
+                if (!TryResolveParticipantWorldPositionServer(peerId, out fromPos))
+                {
+                    return;
+                }
+            }
+
+            Vector3 aimDir = aimHintPos - fromPos;
+            aimDir.y = 0f;
+            bool hasAim = aimDir.sqrMagnitude > 0.01f;
+            if (hasAim)
+            {
+                aimDir.Normalize();
+            }
+
+            float maxRange = _hotPotatoSim.PassRadiusMeters + 0.35f;
+            string bestTargetPeer = string.Empty;
+            Vector3 bestTargetPos = Vector3.zero;
+            float bestScore = float.MaxValue;
+
+            foreach (PlayerRecord candidate in ServerPlayers.Values)
+            {
+                if (candidate == null || !candidate.IsAlive || candidate.Role != DeathrunRole.DerbySkater)
+                {
+                    continue;
+                }
+
+                if (DeathrunPeerIdHelper.AreSamePeer(candidate.PeerId, peerId) ||
+                    _hotPotatoSim.IsHolder(candidate.PeerId))
+                {
+                    continue;
+                }
+
+                if (holderState.PassBackImmunitySec > 0.001f &&
+                    !string.IsNullOrEmpty(holderState.LastPasserPeerId) &&
+                    DeathrunPeerIdHelper.AreSamePeer(holderState.LastPasserPeerId, candidate.PeerId))
+                {
+                    continue;
+                }
+
+                if (!TryResolveParticipantWorldPositionServer(candidate.PeerId, out Vector3 candPos))
+                {
+                    continue;
+                }
+
+                float dist = Vector3.Distance(fromPos, candPos);
+                if (dist > maxRange)
+                {
+                    continue;
+                }
+
+                float score = dist;
+                if (hasAim)
+                {
+                    Vector3 toCand = candPos - fromPos;
+                    toCand.y = 0f;
+                    if (toCand.sqrMagnitude > 0.001f)
+                    {
+                        float dot = Vector3.Dot(aimDir, toCand.normalized);
+                        score -= dot * 1.25f;
+                    }
+                }
+
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestTargetPeer = candidate.PeerId;
+                    bestTargetPos = candPos;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(bestTargetPeer))
+            {
+                TryExecuteHotPotatoPassServer(peerId, bestTargetPeer, fromPos, bestTargetPos, 0.35f);
+            }
+        }
+
+        private static void HandleHotPotatoBotPassServer(
+            string fromBotPeerId,
+            string toPeerId,
+            Vector3 fromPos,
+            Vector3 toPos)
+        {
+            if (CurrentMode != DeathrunGameMode.HotPotato || CurrentPhase != DeathrunPhase.DerbyActive)
+            {
+                return;
+            }
+
+            TryExecuteHotPotatoPassServer(fromBotPeerId, toPeerId, fromPos, toPos, 0.25f);
+        }
+
+        private static void TryExecuteHotPotatoPassServer(
+            string fromPeerId,
+            string toPeerId,
+            Vector3 fromPos,
+            Vector3 toPos,
+            float rangeTolerance)
+        {
+            if (_hotPotatoSim == null)
+            {
+                return;
+            }
+
+            CollectAliveSkaterPeerIds(AliveSkatersScratch);
+            if (!_hotPotatoSim.TryPassCore(
+                    fromPeerId,
+                    toPeerId,
+                    new Vec3Data(fromPos.x, fromPos.y, fromPos.z),
+                    new Vec3Data(toPos.x, toPos.y, toPos.z),
+                    AliveSkatersScratch,
+                    out HotPotatoPassEvent passEvt,
+                    rangeTolerance))
+            {
+                return;
+            }
+
+            // Mild tag recoil on receiver
+            Vector3 pushDir = toPos - fromPos;
+            pushDir.y = 0f;
+            pushDir = pushDir.sqrMagnitude > 0.01f ? pushDir.normalized : Vector3.forward;
+            Vector3 impulse = (pushDir * 4.5f) + (Vector3.up * 1.8f);
+
+            if (ServerPlayers.TryGetValue(toPeerId, out PlayerRecord targetRec))
+            {
+                if (targetRec.IsBot)
+                {
+                    DeathrunBotController.ApplyImpulseToBotByPeerIdServer(toPeerId, impulse);
+                }
+                else
+                {
+                    long uid = ResolvePeerUidByPeerId(toPeerId);
+                    DeathrunRpcBus.SendTrapImpulse(uid, impulse, 0.2f);
+                }
+            }
+
+            BroadcastHotPotatoSyncServer(
+                hasPass: true,
+                passArcId: passEvt.ArcId,
+                passFromPeerId: passEvt.FromPeerId,
+                passToPeerId: passEvt.ToPeerId,
+                passFromPos: fromPos,
+                passToPos: toPos);
+        }
+
+        private static void HandleHotPotatoJukeServer(long senderPeerId, string peerId, Vector3 dashDir)
+        {
+            if (ZNet.instance != null && !ZNet.instance.IsServer())
+            {
+                return;
+            }
+
+            if (CurrentMode != DeathrunGameMode.HotPotato ||
+                CurrentPhase != DeathrunPhase.DerbyActive ||
+                _hotPotatoSim == null)
+            {
+                return;
+            }
+
+            if (!ServerPlayers.TryGetValue(peerId, out PlayerRecord rec) ||
+                rec.Role != DeathrunRole.DerbySkater ||
+                !rec.IsAlive)
+            {
+                return;
+            }
+
+            if (!_hotPotatoSim.TryUseJuke(peerId))
+            {
+                return;
+            }
+
+            Vector3 horiz = new Vector3(dashDir.x, 0f, dashDir.z);
+            horiz = horiz.sqrMagnitude > 0.01f ? horiz.normalized : Vector3.forward;
+            Vector3 impulse = (horiz * 10.5f) + (Vector3.up * 2.2f);
+            DeathrunRpcBus.SendTrapImpulse(senderPeerId, impulse, 0f);
+            BroadcastHotPotatoSyncServer();
+        }
+
+        private static void HandleHotPotatoBotJukeServer(string botPeerId, Vector3 botPos)
+        {
+            if (CurrentMode == DeathrunGameMode.HotPotato && CurrentPhase == DeathrunPhase.DerbyActive)
+            {
+                BroadcastHotPotatoSyncServer();
+            }
+        }
+
+        private static void BroadcastHotPotatoSyncServer(
+            bool hasPass = false,
+            int passArcId = 0,
+            string passFromPeerId = "",
+            string passToPeerId = "",
+            Vector3 passFromPos = default,
+            Vector3 passToPos = default,
+            bool hasExplosion = false,
+            string victimPeerId = "",
+            string victimName = "",
+            Vector3 boomPos = default)
+        {
+            if (_hotPotatoSim == null)
+            {
+                return;
+            }
+
+            List<string> usedJukes = _hotPotatoSim.CopyUsedJukePeerIds();
+            DeathrunRpcBus.BroadcastHotPotatoSync(
+                _hotPotatoSim.CycleIndex,
+                _hotPotatoSim.ActiveHolders,
+                hasPass,
+                passArcId,
+                passFromPeerId,
+                passToPeerId,
+                passFromPos,
+                passToPos,
+                hasExplosion,
+                victimPeerId,
+                victimName,
+                boomPos,
+                usedJukes);
+        }
+
+        private static void CollectAliveSkaterPeerIds(List<string> dest)
+        {
+            dest.Clear();
+            foreach (PlayerRecord rec in ServerPlayers.Values)
+            {
+                if (rec != null && rec.IsAlive && !rec.IsDisconnected && rec.Role == DeathrunRole.DerbySkater)
+                {
+                    dest.Add(rec.PeerId);
+                }
+            }
+        }
+
+        private static bool TryResolveParticipantWorldPositionServer(string peerId, out Vector3 worldPos)
+        {
+            worldPos = Vector3.zero;
+            if (string.IsNullOrEmpty(peerId))
+            {
+                return false;
+            }
+
+            if (DeathrunBotController.TryGetBotPositionByPeerId(peerId, out worldPos))
+            {
+                return true;
+            }
+
+            if (!GUIManager.IsHeadless() &&
+                Player.m_localPlayer != null &&
+                DeathrunPeerIdHelper.AreSamePeer(peerId, GetLocalPeerKey()))
+            {
+                worldPos = Player.m_localPlayer.transform.position;
+                return true;
+            }
+
+            long uid = ResolvePeerUidByPeerId(peerId);
+            if (uid != 0L && TryResolveAuthoritativeSenderPositionServer(uid, out worldPos))
+            {
+                return true;
+            }
+
+            List<Player> players = Player.GetAllPlayers();
+            if (players != null)
+            {
+                for (int i = 0; i < players.Count; i++)
+                {
+                    Player p = players[i];
+                    if (p != null && DeathrunPeerIdHelper.AreSamePeer(DeathrunCombatFirewall.ResolveNormalizedPeerId(p), peerId))
+                    {
+                        worldPos = p.transform.position;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static void HandleValhallaPortalReachedServer(
@@ -3396,6 +4397,17 @@ namespace ValheimDeathrun.Match
                 }
             }
 
+            if (CurrentMode == DeathrunGameMode.HotPotato &&
+                CurrentPhase == DeathrunPhase.DerbyActive &&
+                _hotPotatoSim != null)
+            {
+                CollectAliveSkaterPeerIds(AliveSkatersScratch);
+                if (_hotPotatoSim.HandleParticipantEliminatedExternally(rec.PeerId, AliveSkatersScratch))
+                {
+                    BroadcastHotPotatoSyncServer();
+                }
+            }
+
             BroadcastCurrentMatchState();
             BroadcastCurrentScoreboard();
         }
@@ -3405,6 +4417,17 @@ namespace ValheimDeathrun.Match
             if (ServerPlayers.TryGetValue(botPeerId, out PlayerRecord rec))
             {
                 rec.IsAlive = false;
+                if (CurrentMode == DeathrunGameMode.HotPotato &&
+                    CurrentPhase == DeathrunPhase.DerbyActive &&
+                    _hotPotatoSim != null)
+                {
+                    CollectAliveSkaterPeerIds(AliveSkatersScratch);
+                    if (_hotPotatoSim.HandleParticipantEliminatedExternally(botPeerId, AliveSkatersScratch))
+                    {
+                        BroadcastHotPotatoSyncServer();
+                    }
+                }
+
                 BroadcastCurrentScoreboard();
             }
         }
@@ -3731,7 +4754,7 @@ namespace ValheimDeathrun.Match
 
                 bool won = rec.Role == _roundWinningRole ||
                            (_roundWinningRole == DeathrunRole.Survivor && rec.Extracted) ||
-                           (CurrentMode == DeathrunGameMode.KnockbackDerby && rec.Role == DeathrunRole.DerbySkater && rec.IsAlive);
+                           (IsSkyGridMode(CurrentMode) && rec.Role == DeathrunRole.DerbySkater && rec.IsAlive);
 
                 DeathrunPlayerTelemetry tel = RoundTelemetry.TryGetValue(rec.PeerId, out DeathrunPlayerTelemetry existingTel)
                     ? existingTel
@@ -3857,7 +4880,7 @@ namespace ValheimDeathrun.Match
                     ServerPlayers[humanIds[i]].Role = DeathrunRole.Survivor;
                 }
             }
-            else if (mode == DeathrunGameMode.KnockbackDerby)
+            else if (IsSkyGridMode(mode))
             {
                 for (int i = 0; i < humanIds.Count; i++)
                 {
@@ -4013,7 +5036,7 @@ namespace ValheimDeathrun.Match
                 pkg.Write(rec.BasaltCharges);
             }
 
-            byte[] derbyBitmask = CurrentMode == DeathrunGameMode.KnockbackDerby && _derbyGrid != null
+            byte[] derbyBitmask = IsSkyGridMode(CurrentMode) && _derbyGrid != null
                 ? _derbyGrid.ExportIntactBitmask()
                 : null;
 
@@ -4151,13 +5174,14 @@ namespace ValheimDeathrun.Match
                 }
             }
 
-            // DR-4: Deterministically spawn zero-ZDO 363-tile Derby grid on remote clients
-            if (CurrentMode == DeathrunGameMode.KnockbackDerby &&
+            // DR-4: Deterministically spawn zero-ZDO 363-tile Derby/Spleef/HotPotato grid on remote clients
+            if (IsSkyGridMode(CurrentMode) &&
                 !_clientDerbyGridSpawned &&
                 (ZNet.instance == null || !ZNet.instance.IsServer()))
             {
                 _clientDerbyGridSpawned = true;
                 Vector3 origin = DeathrunCourseManager.CourseOrigin;
+                DerbyGridLayoutKind layoutKind = DerbyGridSimulation.ResolveLayoutKind(ActiveCourseName);
                 _derbyGrid = new DerbyGridSimulation(
                     DerbyGridSimulation.DefaultTiers,
                     DerbyGridSimulation.DefaultRows,
@@ -4166,13 +5190,15 @@ namespace ValheimDeathrun.Match
                     origin.y,
                     origin.z,
                     0f,
-                    1337);
+                    1337,
+                    layoutKind);
                 DeathrunCourseManager.SpawnDerbyGridLocalDeterministic(_derbyGrid, origin);
             }
         }
 
         private static void TeleportAllHumanPeersToRoleSpawnsServer(byte reasonCode)
         {
+            int slotIndex = 0;
             foreach (PlayerRecord rec in ServerPlayers.Values)
             {
                 if (rec == null || rec.IsBot)
@@ -4180,12 +5206,12 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                Vector3 spawnPos = ResolveSpawnPositionForRole(rec.Role);
+                Vector3 spawnPos = ResolveSpawnPositionForRole(rec.Role, slotIndex++);
                 TeleportPeerToServer(rec.PeerId, spawnPos, Quaternion.identity, reasonCode);
             }
         }
 
-        private static Vector3 ResolveSpawnPositionForRole(DeathrunRole role)
+        private static Vector3 ResolveSpawnPositionForRole(DeathrunRole role, int slotIndex = 0)
         {
             if (_activeCourse == null)
             {
@@ -4210,8 +5236,14 @@ namespace ValheimDeathrun.Match
                 return DeathrunCourseManager.ToWorld(sp);
             }
 
-            if (CurrentMode == DeathrunGameMode.KnockbackDerby)
+            if (IsSkyGridMode(CurrentMode))
             {
+                if (_derbyGrid != null &&
+                    _derbyGrid.TryPickIntactTier0SpawnPosition(slotIndex, DeathrunCourseManager.CourseOrigin, out Vector3 intactPos))
+                {
+                    return intactPos;
+                }
+
                 return DeathrunCourseManager.CourseOrigin + new Vector3(0f, 25.5f, 0f);
             }
 
@@ -4349,6 +5381,12 @@ namespace ValheimDeathrun.Match
 
             for (int i = 0; i < clamped; i++)
             {
+                if (_derbyGrid != null && _derbyGrid.TryPickIntactTier0SpawnPosition(i, origin, out Vector3 safePos))
+                {
+                    list.Add(safePos);
+                    continue;
+                }
+
                 float angle = (i / (float)clamped) * Mathf.PI * 2f;
                 list.Add(new Vector3(
                     origin.x + Mathf.Cos(angle) * radius,
@@ -4544,17 +5582,27 @@ namespace ValheimDeathrun.Match
             }
 
             string t = token.Trim().ToLowerInvariant();
+            if (t.Contains("spleef") || t.Contains("runicspleef") || t == "rs")
+            {
+                return DeathrunGameMode.RunicSpleef;
+            }
+
+            if (t.Contains("potato") || t.Contains("hotpotato") || t.Contains("surtling") || t == "hp")
+            {
+                return DeathrunGameMode.HotPotato;
+            }
+
             if (t.StartsWith("g") || t.Contains("loki") || t.Contains("deathrun"))
             {
                 return DeathrunGameMode.LokisGauntlet;
             }
 
-            if (t.StartsWith("s") || t.Contains("draugr") || t.Contains("zombie"))
+            if (t.StartsWith("s") || t.Contains("draugr") || t.Contains("zombie") || t.Contains("siege"))
             {
                 return DeathrunGameMode.DraugrSiege;
             }
 
-            if (t.StartsWith("d") || t.Contains("derby") || t.Contains("melon") || t.Contains("spleef"))
+            if (t.StartsWith("d") || t.Contains("derby") || t.Contains("melon"))
             {
                 return DeathrunGameMode.KnockbackDerby;
             }
@@ -4567,7 +5615,9 @@ namespace ValheimDeathrun.Match
             if (!string.IsNullOrWhiteSpace(requested))
             {
                 string trimmed = requested.Trim();
-                if (DeathrunCourseManager.IsCourseCompatibleWithMode(trimmed, mode))
+                bool compatible = DeathrunCourseManager.IsCourseCompatibleWithMode(trimmed, mode) ||
+                                  (IsSkyGridMode(mode) && DeathrunCourseManager.IsCourseCompatibleWithMode(trimmed, DeathrunGameMode.KnockbackDerby));
+                if (compatible)
                 {
                     return trimmed;
                 }
@@ -4581,6 +5631,8 @@ namespace ValheimDeathrun.Match
                 case DeathrunGameMode.DraugrSiege:
                     return "MeadhallHoldout";
                 case DeathrunGameMode.KnockbackDerby:
+                case DeathrunGameMode.RunicSpleef:
+                case DeathrunGameMode.HotPotato:
                     return "GlacierDerbyGrid";
                 default:
                     string configuredDefault = DeathrunConfig.DefaultCourseName != null
@@ -4599,7 +5651,33 @@ namespace ValheimDeathrun.Match
         private static string PickNextCourse(DeathrunGameMode mode, string current)
         {
             if (mode == DeathrunGameMode.DraugrSiege) return "MeadhallHoldout";
-            if (mode == DeathrunGameMode.KnockbackDerby) return "GlacierDerbyGrid";
+            if (IsSkyGridMode(mode))
+            {
+                string[] gridCandidates = { "GlacierDerbyGrid", "AshlandsMagmaDonut", "BifrostIslandPads", "DeepNorthShatterRink" };
+                var available = new List<string>(gridCandidates.Length);
+                for (int i = 0; i < gridCandidates.Length; i++)
+                {
+                    if (DeathrunCourseManager.IsCourseCompatibleWithMode(gridCandidates[i], DeathrunGameMode.KnockbackDerby))
+                    {
+                        available.Add(gridCandidates[i]);
+                    }
+                }
+
+                if (available.Count == 0)
+                {
+                    return "GlacierDerbyGrid";
+                }
+
+                for (int i = 0; i < available.Count; i++)
+                {
+                    if (string.Equals(available[i], current, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return available[(i + 1) % available.Count];
+                    }
+                }
+
+                return available[0];
+            }
 
             string[] courses = DeathrunCourseManager.GauntletCourseNames;
             for (int i = 0; i < courses.Length; i++)

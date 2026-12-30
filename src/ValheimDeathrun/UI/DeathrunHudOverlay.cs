@@ -11,14 +11,16 @@ using ValheimDeathrun.Match;
 namespace ValheimDeathrun.UI
 {
     /// <summary>
-    /// Near-zero-GC IMGUI HUD overlay for ValheimDeathrun v1.1.1:
+    /// Near-zero-GC IMGUI HUD overlay for ValheimDeathrun v1.2.0:
+    /// - Procedural 4x-SSAA DeathrunIconAtlas crests &amp; trap/class/powerup badges (zero-GC GUI.DrawTextureWithTexCoords)
     /// - Cached static GUILayoutOption[] arrays &amp; dirty-checked HUD strings (DR-6)
     /// - Resolution-adaptive 1440p/4K/Steam Deck GUI.matrix scaling via DeathrunConfig.UiScale
     /// - Speedrun timer, PB delta &amp; PB Ghost checkpoint split badge (#44FF88 / #FF6655)
-    /// - Killcam subtle edge vignette &amp; center-bottom attribution banner ([Space] Skip)
+    /// - Killcam subtle edge vignette &amp; center-bottom attribution banner with trap icon ([Space] Skip)
     /// - Dual-mode Spectator Camera bar (Freecam [RMB] / Orbit [LMB or ;])
-    /// - Draugr Siege Nail Budget, Wave 1-4, Hearth Dome &amp; Extraction countdown HUD
+    /// - Draugr Siege Nail Budget, Wave 1-4, Hearth Dome, Undead class &amp; Extraction countdown HUD
     /// - Knockback Derby MelonBomb, Blast Range, Basalt Clutch, Asksvin Rodeo &amp; Sudden Death HUD
+    /// - Dedicated Runic Spleef (0.55s crumble / [L] Frost-Pick / [;] Basalt) &amp; Hot Potato (Cursed Surtling Core fuse) HUDs
     /// - [F9] Scoreboard overlay &amp; RoundEnd Superlative Match Awards card
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
@@ -38,8 +40,22 @@ namespace ValheimDeathrun.UI
         private static bool _initialized;
         private static string _transientBannerText = string.Empty;
         private static float _transientBannerUntil;
+        private static float _clutchSaveUntil;
+        private static float _clutchSaveDuration = 1.4f;
         private static string _reticleHintText = string.Empty;
+        private static string _reticleTrapIconKey = string.Empty;
         private static bool _reticleHighlighted;
+
+        // Spleef & HotPotato HUD state pushed by match controllers (safe defaults when idle)
+        private static float _spleefChiselCooldownSec;
+        private static int _spleefIntactTiles = DerbyGridSimulation.DefaultTiers * DerbyGridSimulation.DefaultRows * DerbyGridSimulation.DefaultCols;
+        private static int _spleefTotalTiles = DerbyGridSimulation.DefaultTiers * DerbyGridSimulation.DefaultRows * DerbyGridSimulation.DefaultCols;
+        private static bool _hotPotatoLocalIsHolder;
+        private static string _hotPotatoHolderName = string.Empty;
+        private static float _hotPotatoFuseRemainingSec;
+        private static float _hotPotatoFuseMaxSec = 14f;
+        private static bool _hotPotatoSmokeJukeReady = true;
+        private static int _hotPotatoCycleIndex;
 
         // Dirty-checked cached HUD strings (DR-6)
         private static DeathrunGameMode _cachedTopMode = (DeathrunGameMode)(-1);
@@ -96,6 +112,25 @@ namespace ValheimDeathrun.UI
         private static string _cachedDerbyLine1Text = string.Empty;
         private static string _cachedDerbyLine2Text = string.Empty;
 
+        private static int _cachedSpleefRemSec = -1;
+        private static bool _cachedSpleefSuddenDeath;
+        private static string _cachedSpleefHeaderText = string.Empty;
+        private static int _cachedSpleefChiselDeci = -1;
+        private static int _cachedSpleefBasalt = -1;
+        private static int _cachedSpleefIntact = -1;
+        private static int _cachedSpleefTotal = -1;
+        private static string _cachedSpleefLine1Text = string.Empty;
+        private static string _cachedSpleefLine2Text = string.Empty;
+
+        private static bool _cachedPotatoHolder;
+        private static string _cachedPotatoHolderName = string.Empty;
+        private static int _cachedPotatoFuseDeci = -1;
+        private static bool _cachedPotatoJukeReady;
+        private static int _cachedPotatoCycle = -1;
+        private static string _cachedPotatoBannerText = string.Empty;
+        private static string _cachedPotatoCardLine1 = string.Empty;
+        private static string _cachedPotatoCardLine2 = string.Empty;
+
         private static bool _cachedSpecCamActive;
         private static bool _cachedSpecFreecam;
         private static string _cachedSpecTarget = string.Empty;
@@ -137,6 +172,9 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _awardsWinnerStyle;
         private static GUIStyle _awardsMetricStyle;
         private static GUIStyle _twistHintStyle;
+        private static GUIStyle _hotPotatoHolderStyle;
+        private static GUIStyle _hotPotatoSafeStyle;
+        private static GUIStyle _clutchSaveStyle;
 
         private static Texture2D _panelTex;
         private static Texture2D _bannerTex;
@@ -145,6 +183,10 @@ namespace ValheimDeathrun.UI
         private static Texture2D _splitAheadTex;
         private static Texture2D _splitBehindTex;
         private static Texture2D _awardsBoxTex;
+        private static Texture2D _hotPotatoDangerTex;
+        private static Texture2D _hotPotatoSafeTex;
+        private static Texture2D _fuseFillTex;
+        private static Texture2D _clutchGoldTex;
 
         public static bool IsScoreboardVisible { get; set; }
 
@@ -159,8 +201,11 @@ namespace ValheimDeathrun.UI
             IsScoreboardVisible = false;
             _transientBannerText = string.Empty;
             _transientBannerUntil = 0f;
+            _clutchSaveUntil = 0f;
             _reticleHintText = string.Empty;
+            _reticleTrapIconKey = string.Empty;
             _reticleHighlighted = false;
+            ResetModeTransientStates();
             ResetDirtyCaches();
         }
 
@@ -169,8 +214,12 @@ namespace ValheimDeathrun.UI
             _initialized = false;
             IsScoreboardVisible = false;
             _transientBannerText = string.Empty;
+            _clutchSaveUntil = 0f;
             _reticleHintText = string.Empty;
+            _reticleTrapIconKey = string.Empty;
             _panelStyle = null;
+            DeathrunIconAtlas.Dispose();
+            ResetModeTransientStates();
             ResetDirtyCaches();
         }
 
@@ -185,7 +234,23 @@ namespace ValheimDeathrun.UI
             _transientBannerUntil = Time.unscaledTime + Mathf.Max(0.5f, durationSec);
         }
 
+        public static void SetClutchSaveFlash(float durationSec = 1.4f)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            _clutchSaveDuration = Mathf.Max(0.4f, durationSec);
+            _clutchSaveUntil = Time.unscaledTime + _clutchSaveDuration;
+        }
+
         public static void SetReticleHint(string hint, bool isHighlighted)
+        {
+            SetReticleTrapHint(hint, isHighlighted, null);
+        }
+
+        public static void SetReticleTrapHint(string hint, bool isHighlighted, TrapArchetype? trapArchetype)
         {
             if (GUIManager.IsHeadless())
             {
@@ -194,6 +259,55 @@ namespace ValheimDeathrun.UI
 
             _reticleHintText = hint ?? string.Empty;
             _reticleHighlighted = isHighlighted;
+            _reticleTrapIconKey = trapArchetype.HasValue
+                ? DeathrunIconAtlas.GetTrapKey(trapArchetype.Value)
+                : DeathrunIconAtlas.TryResolveTrapKeyFromBanner(_reticleHintText);
+        }
+
+        public static void SetSpleefHudState(float chiselCooldownRemainingSec, int intactTileCount, int totalTileCount = 363)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            _spleefChiselCooldownSec = Mathf.Max(0f, chiselCooldownRemainingSec);
+            _spleefTotalTiles = Mathf.Max(1, totalTileCount);
+            _spleefIntactTiles = Mathf.Clamp(intactTileCount, 0, _spleefTotalTiles);
+        }
+
+        public static void SetHotPotatoHudState(
+            bool localIsHolder,
+            string holderDisplayName,
+            float fuseRemainingSec,
+            float fuseMaxSec,
+            bool smokeJukeReady,
+            int cycleIndex)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            _hotPotatoLocalIsHolder = localIsHolder;
+            _hotPotatoHolderName = holderDisplayName ?? string.Empty;
+            _hotPotatoFuseRemainingSec = Mathf.Max(0f, fuseRemainingSec);
+            _hotPotatoFuseMaxSec = Mathf.Max(0.5f, fuseMaxSec);
+            _hotPotatoSmokeJukeReady = smokeJukeReady;
+            _hotPotatoCycleIndex = Mathf.Max(0, cycleIndex);
+        }
+
+        private static void ResetModeTransientStates()
+        {
+            _spleefChiselCooldownSec = 0f;
+            _spleefTotalTiles = DerbyGridSimulation.DefaultTiers * DerbyGridSimulation.DefaultRows * DerbyGridSimulation.DefaultCols;
+            _spleefIntactTiles = _spleefTotalTiles;
+            _hotPotatoLocalIsHolder = false;
+            _hotPotatoHolderName = string.Empty;
+            _hotPotatoFuseRemainingSec = 0f;
+            _hotPotatoFuseMaxSec = 14f;
+            _hotPotatoSmokeJukeReady = true;
+            _hotPotatoCycleIndex = 0;
         }
 
         internal static Matrix4x4 BeginGuiScale(out float vw, out float vh)
@@ -236,8 +350,9 @@ namespace ValheimDeathrun.UI
                                   (inMatch && DeathrunStateMachine.CurrentPhase == DeathrunPhase.RoundEnd);
             bool showTransient = !string.IsNullOrEmpty(_transientBannerText) &&
                                  Time.unscaledTime < _transientBannerUntil;
+            bool showClutchFlash = Time.unscaledTime < _clutchSaveUntil;
 
-            if (!inMatch && !showScoreboard && !showTransient && !killcamActive && !specCamActive && !hasSplitBadge && !showAwards)
+            if (!inMatch && !showScoreboard && !showTransient && !showClutchFlash && !killcamActive && !specCamActive && !hasSplitBadge && !showAwards)
             {
                 return;
             }
@@ -275,6 +390,11 @@ namespace ValheimDeathrun.UI
                     DrawSpectatorBanner(specCamActive, vw, vh);
                 }
 
+                if (showClutchFlash)
+                {
+                    DrawClutchSaveFlash(vw, vh);
+                }
+
                 if (showTransient)
                 {
                     DrawTransientBanner(vw);
@@ -301,12 +421,16 @@ namespace ValheimDeathrun.UI
 
         private static void DrawTopStatusBar(int aliveCount, int localCheckpoint, float vw)
         {
-            float barWidth = 580f;
+            float barWidth = 616f;
             float barHeight = 56f;
             Rect rect = new Rect((vw - barWidth) * 0.5f, 14f, barWidth, barHeight);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
             DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
+            DeathrunIconAtlas.DrawIcon(
+                new Rect(rect.x + 10f, rect.y + 10f, 36f, 36f),
+                DeathrunIconAtlas.GetModeKey(mode));
+
             DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
             DeathrunFinaleMode finale = DeathrunStateMachine.ActiveFinaleMode;
             string course = DeathrunStateMachine.ActiveCourseName ?? string.Empty;
@@ -358,7 +482,7 @@ namespace ValheimDeathrun.UI
                 }
             }
 
-            GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 6f, rect.width - 24f, rect.height - 12f));
+            GUILayout.BeginArea(new Rect(rect.x + 54f, rect.y + 6f, rect.width - 66f, rect.height - 12f));
             GUILayout.Label(_cachedTopTitleText, _topTitleStyle);
             GUILayout.Label(_cachedRoleBarText, _roleStyle);
             GUILayout.EndArea();
@@ -376,6 +500,12 @@ namespace ValheimDeathrun.UI
                     break;
                 case DeathrunGameMode.KnockbackDerby:
                     DrawDerbyHud(vw);
+                    break;
+                case DeathrunGameMode.RunicSpleef:
+                    DrawRunicSpleefHud(vw);
+                    break;
+                case DeathrunGameMode.HotPotato:
+                    DrawHotPotatoHud(vw);
                     break;
             }
         }
@@ -480,8 +610,8 @@ namespace ValheimDeathrun.UI
         private static void DrawSiegeHud(float vw)
         {
             bool showDomeHint = DeathrunBalanceConfig.Current.EnableSiegeShieldGeneratorDome;
-            float boxW = showDomeHint ? 356f : 280f;
-            float boxH = showDomeHint ? 114f : 96f;
+            float boxW = showDomeHint ? 392f : 316f;
+            float boxH = showDomeHint ? 118f : 98f;
             Rect rect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
@@ -543,11 +673,25 @@ namespace ValheimDeathrun.UI
                 }
             }
 
+            string primaryIconKey = phase == DeathrunPhase.Extraction
+                ? DeathrunIconAtlas.KeyUtilValkyrieWings
+                : (role == DeathrunRole.Undead
+                    ? DeathrunIconAtlas.GetUndeadClassKey(undeadClass)
+                    : DeathrunIconAtlas.KeySiegeNails);
+            DeathrunIconAtlas.DrawIcon(new Rect(rect.x + 10f, rect.y + 12f, 34f, 34f), primaryIconKey);
+
+            if (showDomeHint)
+            {
+                DeathrunIconAtlas.DrawIcon(
+                    new Rect(rect.x + 14f, rect.y + boxH - 28f, 22f, 22f),
+                    DeathrunIconAtlas.KeySiegeDomeWard);
+            }
+
             GUIStyle headerStyle = phase == DeathrunPhase.Siege
                 ? _pbBehindStyle
                 : (phase == DeathrunPhase.Extraction ? _pbAheadStyle : _topTitleStyle);
 
-            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
+            GUILayout.BeginArea(new Rect(rect.x + 48f, rect.y + 8f, rect.width - 58f, rect.height - 16f));
             GUILayout.Label(_cachedSiegeHeaderText, headerStyle);
             GUILayout.Label(_cachedSiegeLine1Text, role == DeathrunRole.Undead ? _pbBehindStyle : _pbAheadStyle);
             GUILayout.Label(_cachedSiegeLine2Text, _roleStyle);
@@ -561,8 +705,8 @@ namespace ValheimDeathrun.UI
         private static void DrawDerbyHud(float vw)
         {
             bool showAsksvinHint = DeathrunBalanceConfig.Current.EnableAsksvinLavaRodeoMutator;
-            float boxW = showAsksvinHint ? 290f : 276f;
-            float boxH = showAsksvinHint ? 114f : 96f;
+            float boxW = showAsksvinHint ? 326f : 316f;
+            float boxH = showAsksvinHint ? 136f : 118f;
             Rect rect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
@@ -601,7 +745,15 @@ namespace ValheimDeathrun.UI
                 _cachedDerbyLine2Text = $"[;] Clutch Basalt Pad: {basalt}   |   Ice Skates: ON";
             }
 
-            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
+            // 4 Derby powerup icon badges along top-left strip of card
+            float badgeY = rect.y + 8f;
+            float badgeX = rect.x + 10f;
+            DeathrunIconAtlas.DrawIcon(new Rect(badgeX, badgeY, 22f, 22f), DeathrunIconAtlas.KeyPowerupExtraBomb);
+            DeathrunIconAtlas.DrawIcon(new Rect(badgeX + 26f, badgeY, 22f, 22f), DeathrunIconAtlas.KeyPowerupBlastRange);
+            DeathrunIconAtlas.DrawIcon(new Rect(badgeX + 52f, badgeY, 22f, 22f), DeathrunIconAtlas.KeyPowerupSkateSpeed);
+            DeathrunIconAtlas.DrawIcon(new Rect(badgeX + 78f, badgeY, 22f, 22f), DeathrunIconAtlas.KeyPowerupBasalt);
+
+            GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 34f, rect.width - 20f, rect.height - 40f));
             GUILayout.Label(_cachedDerbyHeaderText, suddenDeath ? _pbBehindStyle : _topTitleStyle);
             GUILayout.Label(_cachedDerbyLine1Text, _pbAheadStyle);
             GUILayout.Label(_cachedDerbyLine2Text, _roleStyle);
@@ -610,6 +762,206 @@ namespace ValheimDeathrun.UI
                 GUILayout.Label(DerbyAsksvinHintText, _twistHintStyle);
             }
             GUILayout.EndArea();
+        }
+
+        private static void DrawRunicSpleefHud(float vw)
+        {
+            float boxW = 336f;
+            float boxH = 104f;
+            Rect rect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
+            GUI.Box(rect, GUIContent.none, _panelStyle);
+
+            DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
+            int remSec = Mathf.CeilToInt(Mathf.Max(0f, DeathrunStateMachine.PhaseRemainingSec));
+            bool suddenDeath = phase == DeathrunPhase.DerbyActive &&
+                               DeathrunStateMachine.PhaseRemainingSec <= DeathrunBalanceConfig.Current.DerbySuddenDeathSec;
+
+            if (remSec != _cachedSpleefRemSec || suddenDeath != _cachedSpleefSuddenDeath)
+            {
+                _cachedSpleefRemSec = remSec;
+                _cachedSpleefSuddenDeath = suddenDeath;
+                _cachedSpleefHeaderText = suddenDeath
+                    ? $"RUNIC SPLEEF — SUDDEN DEATH ({remSec}s)"
+                    : $"RUNIC SPLEEF — {FormatMinutesSecondsInt(remSec)}";
+            }
+
+            float liveChiselCd = Mathf.Max(_spleefChiselCooldownSec, DeathrunStateMachine.LocalSpleefChiselCooldown);
+            int chiselDeci = Mathf.CeilToInt(Mathf.Max(0f, liveChiselCd) * 10f);
+            int basalt = DeathrunStateMachine.LocalBasaltCharges;
+            if (chiselDeci != _cachedSpleefChiselDeci ||
+                basalt != _cachedSpleefBasalt ||
+                _spleefIntactTiles != _cachedSpleefIntact ||
+                _spleefTotalTiles != _cachedSpleefTotal)
+            {
+                _cachedSpleefChiselDeci = chiselDeci;
+                _cachedSpleefBasalt = basalt;
+                _cachedSpleefIntact = _spleefIntactTiles;
+                _cachedSpleefTotal = _spleefTotalTiles;
+
+                string chiselStatus = chiselDeci <= 0
+                    ? "Ready"
+                    : string.Format(CultureInfo.InvariantCulture, "{0:0.0}s", chiselDeci * 0.1f);
+                _cachedSpleefLine1Text = $"[L] Frost-Pick Chisel ({chiselStatus})  |  [;] Basalt: {basalt}/1";
+                _cachedSpleefLine2Text = $"Tiles Intact: {_spleefIntactTiles}/{_spleefTotalTiles}  |  0.55s Crumble";
+            }
+
+            DeathrunIconAtlas.DrawIcon(new Rect(rect.x + 10f, rect.y + 12f, 34f, 34f), DeathrunIconAtlas.KeyModeRunicSpleef);
+            DeathrunIconAtlas.DrawIcon(new Rect(rect.x + 14f, rect.y + 54f, 24f, 24f), DeathrunIconAtlas.KeyPowerupBasalt);
+
+            GUILayout.BeginArea(new Rect(rect.x + 48f, rect.y + 10f, rect.width - 58f, rect.height - 16f));
+            GUILayout.Label(_cachedSpleefHeaderText, suddenDeath ? _pbBehindStyle : _topTitleStyle);
+            GUILayout.Label(_cachedSpleefLine1Text, chiselDeci <= 0 ? _pbAheadStyle : _roleStyle);
+            GUILayout.Label(_cachedSpleefLine2Text, _twistHintStyle);
+            GUILayout.EndArea();
+        }
+
+        private static void DrawHotPotatoHud(float vw)
+        {
+            bool localIsHolder = _hotPotatoLocalIsHolder || DeathrunStateMachine.IsLocalHotPotatoHolder;
+            float fuseRem = DeathrunStateMachine.HotPotatoFuseRemaining > 0f
+                ? DeathrunStateMachine.HotPotatoFuseRemaining
+                : (_hotPotatoFuseRemainingSec > 0f
+                    ? _hotPotatoFuseRemainingSec
+                    : Mathf.Max(0f, DeathrunStateMachine.PhaseRemainingSec));
+            float fuseMax = DeathrunStateMachine.HotPotatoFuseMax > 0.5f
+                ? DeathrunStateMachine.HotPotatoFuseMax
+                : Mathf.Max(0.5f, _hotPotatoFuseMaxSec);
+            bool smokeJukeReady = DeathrunStateMachine.LocalJukeCooldown <= 0.05f && _hotPotatoSmokeJukeReady;
+            int fuseDeci = Mathf.CeilToInt(fuseRem * 10f);
+            string holderName = ResolveHotPotatoHolderName();
+
+            if (localIsHolder != _cachedPotatoHolder ||
+                !string.Equals(holderName, _cachedPotatoHolderName, StringComparison.Ordinal) ||
+                fuseDeci != _cachedPotatoFuseDeci ||
+                smokeJukeReady != _cachedPotatoJukeReady ||
+                _hotPotatoCycleIndex != _cachedPotatoCycle)
+            {
+                _cachedPotatoHolder = localIsHolder;
+                _cachedPotatoHolderName = holderName;
+                _cachedPotatoFuseDeci = fuseDeci;
+                _cachedPotatoJukeReady = smokeJukeReady;
+                _cachedPotatoCycle = _hotPotatoCycleIndex;
+
+                string fuseStr = string.Format(CultureInfo.InvariantCulture, "{0:0.0}s", fuseDeci * 0.1f);
+                if (localIsHolder)
+                {
+                    _cachedPotatoBannerText = $"YOU HAVE THE CURSED CORE! PASS [L] — {fuseStr}";
+                    _cachedPotatoCardLine1 = "[L] Pass Cursed Core (4.2m)  |  +18% Sprint";
+                    _cachedPotatoCardLine2 = $"Cycle #{_hotPotatoCycleIndex + 1}  |  Fuse: {fuseStr}";
+                }
+                else
+                {
+                    string jukeLabel = smokeJukeReady ? "[;] SMOKE JUKE READY" : "[;] SMOKE JUKE SPENT";
+                    _cachedPotatoBannerText = $"CLEAN RUNNER — {jukeLabel}  |  CORE HOLDER: {holderName} ({fuseStr})";
+                    _cachedPotatoCardLine1 = smokeJukeReady
+                        ? "[;] Smoke Juke Dash: READY (1/1)"
+                        : "[;] Smoke Juke Dash: SPENT (0/1)";
+                    _cachedPotatoCardLine2 = $"Holder: {holderName}  |  Fuse: {fuseStr}";
+                }
+            }
+
+            // Center-top pulsing fiery fuse bar below top status bar
+            float bannerW = 616f;
+            float bannerH = 44f;
+            Rect bannerRect = new Rect((vw - bannerW) * 0.5f, 76f, bannerW, bannerH);
+
+            float pulse = localIsHolder
+                ? (0.78f + (0.22f * Mathf.Sin(Time.unscaledTime * (fuseRem <= 3.5f ? 14f : 6f))))
+                : 1.0f;
+            Color prevColor = GUI.color;
+            GUI.color = new Color(1f, pulse, pulse, 1f);
+            Texture2D bannerBg = localIsHolder ? _hotPotatoDangerTex : _hotPotatoSafeTex;
+            if (bannerBg != null)
+            {
+                GUI.DrawTexture(bannerRect, bannerBg);
+            }
+            else
+            {
+                GUI.Box(bannerRect, GUIContent.none, _panelStyle);
+            }
+            GUI.color = prevColor;
+
+            // Progress fuse strip along bottom edge of banner
+            float fuseRatio = Mathf.Clamp01(fuseRem / fuseMax);
+            if (_fuseFillTex != null && fuseRatio > 0.005f)
+            {
+                Color prevFill = GUI.color;
+                GUI.color = localIsHolder
+                    ? new Color(1f, Mathf.Lerp(0.18f, 0.78f, fuseRatio), 0.12f, 0.95f)
+                    : new Color(0.95f, 0.62f, 0.18f, 0.85f);
+                GUI.DrawTexture(new Rect(bannerRect.x + 2f, bannerRect.yMax - 6f, (bannerRect.width - 4f) * fuseRatio, 4f), _fuseFillTex);
+                GUI.color = prevFill;
+            }
+
+            DeathrunIconAtlas.DrawIcon(
+                new Rect(bannerRect.x + 8f, bannerRect.y + 6f, 28f, 28f),
+                DeathrunIconAtlas.KeyModeHotPotato);
+            GUI.Label(
+                new Rect(bannerRect.x + 42f, bannerRect.y + 4f, bannerRect.width - 50f, 30f),
+                _cachedPotatoBannerText,
+                localIsHolder ? _hotPotatoHolderStyle : _hotPotatoSafeStyle);
+
+            // Top-right compact mode card
+            float boxW = 326f;
+            float boxH = 92f;
+            Rect cardRect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
+            GUI.Box(cardRect, GUIContent.none, _panelStyle);
+            DeathrunIconAtlas.DrawIcon(new Rect(cardRect.x + 10f, cardRect.y + 12f, 34f, 34f), DeathrunIconAtlas.KeyModeHotPotato);
+
+            GUILayout.BeginArea(new Rect(cardRect.x + 48f, cardRect.y + 8f, cardRect.width - 58f, cardRect.height - 14f));
+            GUILayout.Label("CURSED SURTLING CORE", localIsHolder ? _pbBehindStyle : _topTitleStyle);
+            GUILayout.Label(_cachedPotatoCardLine1, localIsHolder ? _pbBehindStyle : _pbAheadStyle);
+            GUILayout.Label(_cachedPotatoCardLine2, _roleStyle);
+            GUILayout.EndArea();
+        }
+
+        private static string ResolveHotPotatoHolderName()
+        {
+            if (!string.IsNullOrWhiteSpace(_hotPotatoHolderName))
+            {
+                return _hotPotatoHolderName;
+            }
+
+            IReadOnlyList<string> holders = DeathrunStateMachine.HotPotatoHolderPeerIds;
+            if (holders != null && holders.Count > 0)
+            {
+                string firstPeerId = holders[0];
+                List<PlayerRecord> board = DeathrunStateMachine.CachedScoreboard;
+                for (int i = 0; i < board.Count; i++)
+                {
+                    PlayerRecord rec = board[i];
+                    if (rec != null && DeathrunPeerIdHelper.AreSamePeer(rec.PeerId, firstPeerId))
+                    {
+                        return string.IsNullOrWhiteSpace(rec.DisplayName) ? firstPeerId : rec.DisplayName;
+                    }
+                }
+
+                return firstPeerId;
+            }
+
+            return "Core Carrier";
+        }
+
+        private static void DrawClutchSaveFlash(float vw, float vh)
+        {
+            float remaining = Mathf.Max(0f, _clutchSaveUntil - Time.unscaledTime);
+            float t = 1f - Mathf.Clamp01(remaining / Mathf.Max(0.1f, _clutchSaveDuration));
+            float alpha = t < 0.75f ? 1f : Mathf.Clamp01((1f - t) / 0.25f);
+            float scaleBoost = t < 0.20f ? Mathf.Lerp(1.22f, 1.0f, t / 0.20f) : 1.0f;
+
+            float w = 280f * scaleBoost;
+            float h = 44f * scaleBoost;
+            Rect rect = new Rect((vw - w) * 0.5f, (vh * 0.28f) - (h * 0.5f), w, h);
+
+            Color prev = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            if (_clutchGoldTex != null)
+            {
+                GUI.DrawTexture(rect, _clutchGoldTex);
+            }
+            DeathrunIconAtlas.DrawIcon(new Rect(rect.x + 10f, rect.y + 8f, 28f, 28f), DeathrunIconAtlas.KeyPowerupBasalt);
+            GUI.Label(new Rect(rect.x + 40f, rect.y, rect.width - 48f, rect.height), "CLUTCH SAVE!", _clutchSaveStyle);
+            GUI.color = prev;
         }
 
         private static void DrawPbSplitBadge(float vw, bool inMatch)
@@ -662,7 +1014,15 @@ namespace ValheimDeathrun.UI
                 : DeathrunKillcamController.ActiveCauseBanner;
             string killer = DeathrunKillcamController.ActiveKillerBanner ?? string.Empty;
 
-            GUILayout.BeginArea(new Rect(rect.x + 14f, rect.y + 8f, rect.width - 28f, rect.height - 14f));
+            string killIconKey = DeathrunIconAtlas.TryResolveTrapKeyFromBanner(cause);
+            bool hasIcon = !string.IsNullOrEmpty(killIconKey);
+            if (hasIcon)
+            {
+                DeathrunIconAtlas.DrawIcon(new Rect(rect.x + 14f, rect.y + 18f, 48f, 48f), killIconKey);
+            }
+
+            float contentOffset = hasIcon ? 68f : 14f;
+            GUILayout.BeginArea(new Rect(rect.x + contentOffset, rect.y + 8f, rect.width - contentOffset - 14f, rect.height - 14f));
             GUILayout.Label(cause, _killcamCauseStyle);
             if (!string.IsNullOrEmpty(killer))
             {
@@ -679,10 +1039,21 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
-            float w = 340f;
+            float w = 368f;
             float h = 28f;
             Rect rect = new Rect((vw - w) * 0.5f, (vh * 0.5f) + 26f, w, h);
-            GUI.Label(rect, _reticleHintText, _reticleHighlighted ? _reticleHotStyle : _reticleStyle);
+            if (!string.IsNullOrEmpty(_reticleTrapIconKey))
+            {
+                DeathrunIconAtlas.DrawIcon(new Rect(rect.x, rect.y + 2f, 24f, 24f), _reticleTrapIconKey);
+                GUI.Label(
+                    new Rect(rect.x + 28f, rect.y, rect.width - 28f, rect.height),
+                    _reticleHintText,
+                    _reticleHighlighted ? _reticleHotStyle : _reticleStyle);
+            }
+            else
+            {
+                GUI.Label(rect, _reticleHintText, _reticleHighlighted ? _reticleHotStyle : _reticleStyle);
+            }
         }
 
         private static void DrawSpectatorBanner(bool specCamActive, float vw, float vh)
@@ -812,6 +1183,14 @@ namespace ValheimDeathrun.UI
                 else if (mode == DeathrunGameMode.KnockbackDerby)
                 {
                     modeStat = $"B:{r.MaxBombs} R:{r.BlastRange} S:{r.BasaltCharges}";
+                }
+                else if (mode == DeathrunGameMode.RunicSpleef)
+                {
+                    modeStat = $"Basalt:{r.BasaltCharges}";
+                }
+                else if (mode == DeathrunGameMode.HotPotato)
+                {
+                    modeStat = r.IsAlive ? "SURVIVING" : "DETONATED";
                 }
                 else
                 {
@@ -966,6 +1345,25 @@ namespace ValheimDeathrun.UI
             _cachedDerbyLine1Text = string.Empty;
             _cachedDerbyLine2Text = string.Empty;
 
+            _cachedSpleefRemSec = -1;
+            _cachedSpleefSuddenDeath = false;
+            _cachedSpleefHeaderText = string.Empty;
+            _cachedSpleefChiselDeci = -1;
+            _cachedSpleefBasalt = -1;
+            _cachedSpleefIntact = -1;
+            _cachedSpleefTotal = -1;
+            _cachedSpleefLine1Text = string.Empty;
+            _cachedSpleefLine2Text = string.Empty;
+
+            _cachedPotatoHolder = false;
+            _cachedPotatoHolderName = string.Empty;
+            _cachedPotatoFuseDeci = -1;
+            _cachedPotatoJukeReady = false;
+            _cachedPotatoCycle = -1;
+            _cachedPotatoBannerText = string.Empty;
+            _cachedPotatoCardLine1 = string.Empty;
+            _cachedPotatoCardLine2 = string.Empty;
+
             _cachedSpecCamActive = false;
             _cachedSpecFreecam = false;
             _cachedSpecTarget = string.Empty;
@@ -991,6 +1389,10 @@ namespace ValheimDeathrun.UI
                     return "DRAUGR SIEGE";
                 case DeathrunGameMode.KnockbackDerby:
                     return "KNOCKBACK DERBY";
+                case DeathrunGameMode.RunicSpleef:
+                    return "RUNIC SPLEEF";
+                case DeathrunGameMode.HotPotato:
+                    return "HOT POTATO";
                 default:
                     return "LOKI'S GAUNTLET";
             }
@@ -1041,6 +1443,10 @@ namespace ValheimDeathrun.UI
             _splitAheadTex = MakeSolidTexture(new Color(0.06f, 0.22f, 0.12f, 0.92f));
             _splitBehindTex = MakeSolidTexture(new Color(0.26f, 0.07f, 0.07f, 0.92f));
             _awardsBoxTex = MakeSolidTexture(new Color(0.08f, 0.09f, 0.14f, 0.92f));
+            _hotPotatoDangerTex = MakeSolidTexture(new Color(0.42f, 0.08f, 0.05f, 0.94f));
+            _hotPotatoSafeTex = MakeSolidTexture(new Color(0.07f, 0.14f, 0.19f, 0.90f));
+            _fuseFillTex = MakeSolidTexture(Color.white);
+            _clutchGoldTex = MakeSolidTexture(new Color(0.62f, 0.40f, 0.06f, 0.94f));
 
             _panelStyle = new GUIStyle(GUI.skin.box) { normal = { background = _panelTex } };
             _topTitleStyle = new GUIStyle(GUI.skin.label)
@@ -1199,11 +1605,33 @@ namespace ValheimDeathrun.UI
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = new Color(1.0f, 0.88f, 0.48f, 1f) }
             };
+            _hotPotatoHolderStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 14,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.92f, 0.42f, 1f) }
+            };
+            _hotPotatoSafeStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 13,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(0.64f, 0.94f, 1.0f, 1f) }
+            };
+            _clutchSaveStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 18,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.95f, 0.65f, 1f) }
+            };
         }
 
         private static Texture2D MakeSolidTexture(Color color)
         {
             var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            tex.hideFlags = HideFlags.HideAndDontSave;
             tex.SetPixel(0, 0, color);
             tex.Apply();
             return tex;

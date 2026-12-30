@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using Jotunn.Managers;
 using UnityEngine;
 using ValheimDeathrun.Arena;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
+using ValheimDeathrun.Match;
 
 namespace ValheimDeathrun.Combat
 {
@@ -27,6 +29,10 @@ namespace ValheimDeathrun.Combat
         private const float GrappleConeMinDot = 0.72f;
         private const float BarricadeRepairRange = 6.5f;
         private const int MaxDerbyVfxBurstsPerDetonation = 16;
+        private const float BasaltClutchVfxDebounceSec = 0.25f;
+        private const float SpleefTileFallDurationSec = 0.70f;
+        private const float HotPotatoCoreOffsetY = 2.25f;
+        private const float HotPotatoPassArcDurationSec = 0.14f;
 
         private sealed class BasaltPadEntry
         {
@@ -35,6 +41,20 @@ namespace ValheimDeathrun.Combat
         }
 
         private static readonly List<BasaltPadEntry> ActiveBasaltPads = new List<BasaltPadEntry>();
+        private static readonly List<SpleefTileCrumbleRunner> ActiveSpleefCrumblers = new List<SpleefTileCrumbleRunner>(32);
+        private static readonly List<HotPotatoPassArcRunner> ActiveHotPotatoPassArcs = new List<HotPotatoPassArcRunner>(8);
+        private static readonly List<Material> OwnedArcadeMaterials = new List<Material>(8);
+
+        private static GameObject _vfxStagingHolder;
+        private static GameObject _hotPotatoCoreRoot;
+        private static Transform _hotPotatoCoreVisual;
+        private static Vector3 _hotPotatoCoreBaseScale = Vector3.one;
+        private static ParticleSystem _hotPotatoCoreEmbers;
+        private static Light _hotPotatoCoreLight;
+        private static Player _lastHotPotatoHolder;
+        private static float _hotPotatoAnimTime;
+        private static float _hotPotatoSpinDeg;
+        private static float _lastBasaltClutchVfxTime = -10f;
 
         private static readonly string[] BasaltPadPrefabs =
         {
@@ -135,6 +155,7 @@ namespace ValheimDeathrun.Combat
                         player.m_runSpeed = _origRunSpeed * speedMult;
                         player.m_speed = _origWalkSpeed * speedMult;
                         AimedGrappleAnchor = FindAimedGrappleAnchor(player, 24f);
+                        CheckLocalMidAirBasaltClutchKey(player);
                     }
 
                     break;
@@ -171,6 +192,7 @@ namespace ValheimDeathrun.Combat
                     player.m_jumpForceForward = _origJumpForceForward;
                     player.m_runSpeed = _origRunSpeed * skateMult;
                     player.m_speed = _origWalkSpeed * skateMult;
+                    CheckLocalMidAirBasaltClutchKey(player);
                     break;
                 }
 
@@ -202,6 +224,7 @@ namespace ValheimDeathrun.Combat
 
             _hasCachedDefaults = false;
             _cachedPlayerId = 0L;
+            CleanupArcadeModeVisuals();
         }
 
         public static void ForceDetachAllGrapples(Player player)
@@ -347,7 +370,266 @@ namespace ValheimDeathrun.Combat
                 }
             }
 
+            if (!GUIManager.IsHeadless())
+            {
+                Player local = Player.m_localPlayer;
+                if (local != null &&
+                    !local.IsDead() &&
+                    !local.IsOnGround() &&
+                    (local.transform.position - pos).sqrMagnitude <= 16f)
+                {
+                    TriggerLocalBasaltClutchSaveVisual(local, pos);
+                }
+            }
+
             return true;
+        }
+
+        /// <summary>
+        /// Fires the Basalt Pad mid-air clutch-save downward <c>"throw_bomb"</c> animation
+        /// and spawns a zero-ZDO <c>"vfx_fireball_explode"</c> magma splash at <paramref name="padPos"/>.
+        /// </summary>
+        public static void TriggerLocalBasaltClutchSaveVisual(Player localPlayer)
+        {
+            if (localPlayer == null)
+            {
+                return;
+            }
+
+            TriggerLocalBasaltClutchSaveVisual(localPlayer, localPlayer.transform.position + new Vector3(0f, -1.2f, 0f));
+        }
+
+        /// <summary>
+        /// Fires the Basalt Pad mid-air clutch-save downward <c>"throw_bomb"</c> animation
+        /// and spawns a zero-ZDO <c>"vfx_fireball_explode"</c> magma splash at <paramref name="padPos"/>.
+        /// </summary>
+        public static void TriggerLocalBasaltClutchSaveVisual(Player localPlayer, Vector3 padPos)
+        {
+            if (GUIManager.IsHeadless() || localPlayer == null || localPlayer.IsDead())
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if ((now - _lastBasaltClutchVfxTime) < BasaltClutchVfxDebounceSec)
+            {
+                return;
+            }
+
+            _lastBasaltClutchVfxTime = now;
+            localPlayer.m_zanim?.SetTrigger("throw_bomb");
+            SpawnZeroZdoStrippedVfx("vfx_fireball_explode", padPos + (Vector3.up * 0.25f), 2.5f);
+        }
+
+        /// <summary>
+        /// Client-side zero-ZDO RunicSpleef tile warning &amp; crumble sequence:
+        /// <paramref name="warningSec"/> (default 0.55s) of molten orange glow + high-frequency
+        /// XZ jitter (±0.09m) + ±3.5° wobble, then disables colliders and runs a 0.7s accelerating
+        /// tumbling free-fall.
+        /// </summary>
+        public static void TriggerSpleefTileWarningAndCrumble(GameObject tileGo, float warningSec = 0.55f)
+        {
+            if (GUIManager.IsHeadless() || tileGo == null)
+            {
+                return;
+            }
+
+            if (tileGo.GetComponent<SpleefTileCrumbleRunner>() != null)
+            {
+                return;
+            }
+
+            SpleefTileCrumbleRunner runner = tileGo.AddComponent<SpleefTileCrumbleRunner>();
+            runner.Begin(warningSec, SpleefTileFallDurationSec);
+        }
+
+        /// <summary>
+        /// Updates or spawns the zero-ZDO spinning/pulsing HotPotato overhead SurtlingCore
+        /// (or glowing fiery orb fallback) + rising embers + warm->red point Light 2.25m above
+        /// <paramref name="holder"/>'s head. Pass <c>null</c> or <c>fuseRemaining &lt;= 0f</c> to hide.
+        /// </summary>
+        public static void UpdateHotPotatoOverheadCore(Player holder, float fuseRemaining, float fuseMax)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (holder == null || holder.IsDead() || fuseRemaining <= 0f)
+            {
+                DestroyHotPotatoCoreVisual();
+                _lastHotPotatoHolder = null;
+                return;
+            }
+
+            if (_lastHotPotatoHolder != holder)
+            {
+                if (_lastHotPotatoHolder != null)
+                {
+                    TriggerPlayerAnimIfOwned(holder, "stagger");
+                }
+
+                _lastHotPotatoHolder = holder;
+            }
+
+            if (_hotPotatoCoreRoot == null)
+            {
+                BuildHotPotatoCoreVisual(holder.transform.position + new Vector3(0f, HotPotatoCoreOffsetY, 0f));
+            }
+
+            if (_hotPotatoCoreRoot == null)
+            {
+                return;
+            }
+
+            float dt = Mathf.Clamp(Time.deltaTime, 0.001f, 0.05f);
+            float safeMax = Mathf.Max(0.1f, fuseMax);
+            float remainingFrac = Mathf.Clamp01(fuseRemaining / safeMax);
+            float urgency = 1.0f - remainingFrac;
+
+            _hotPotatoAnimTime += dt;
+            _hotPotatoSpinDeg += Mathf.Lerp(140f, 620f, urgency) * dt;
+
+            float bobY = Mathf.Sin(_hotPotatoAnimTime * Mathf.Lerp(3.0f, 11.0f, urgency)) * 0.08f;
+            _hotPotatoCoreRoot.transform.position = holder.transform.position + new Vector3(0f, HotPotatoCoreOffsetY + bobY, 0f);
+
+            if (_hotPotatoCoreVisual != null)
+            {
+                float pulseHz = Mathf.Lerp(2.2f, 10.5f, urgency);
+                float pulseAmp = Mathf.Lerp(0.10f, 0.28f, urgency);
+                float pulse = 1.0f + (Mathf.Sin(_hotPotatoAnimTime * pulseHz * Mathf.PI * 2f) * pulseAmp);
+                _hotPotatoCoreVisual.localScale = _hotPotatoCoreBaseScale * pulse;
+                _hotPotatoCoreVisual.localRotation = Quaternion.Euler(
+                    Mathf.Sin(_hotPotatoAnimTime * 4.2f) * 18f,
+                    _hotPotatoSpinDeg,
+                    Mathf.Cos(_hotPotatoAnimTime * 3.5f) * 12f);
+            }
+
+            Color lightColor = Color.Lerp(
+                new Color(1.0f, 0.68f, 0.18f),
+                new Color(1.0f, 0.10f, 0.03f),
+                urgency);
+
+            if (_hotPotatoCoreLight != null)
+            {
+                float flicker = Mathf.Sin(_hotPotatoAnimTime * Mathf.Lerp(8f, 28f, urgency)) * 0.35f;
+                _hotPotatoCoreLight.color = lightColor;
+                _hotPotatoCoreLight.range = Mathf.Lerp(4.5f, 7.8f, urgency);
+                _hotPotatoCoreLight.intensity = Mathf.Lerp(2.2f, 5.2f, urgency) + flicker;
+            }
+
+            if (_hotPotatoCoreEmbers != null)
+            {
+                ParticleSystem.EmissionModule emission = _hotPotatoCoreEmbers.emission;
+                emission.rateOverTime = new ParticleSystem.MinMaxCurve(Mathf.Lerp(14f, 52f, urgency));
+            }
+        }
+
+        /// <summary>
+        /// Spawns a 0.14s zero-ZDO quadratic-Bezier fireball pass streak from <paramref name="fromPos"/>
+        /// to <paramref name="toPos"/> and triggers <c>"throw_bomb"</c> / <c>"stagger"</c> on matching
+        /// owned local players.
+        /// </summary>
+        public static void SpawnHotPotatoPassArc(Vector3 fromPos, Vector3 toPos)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Player passer = null;
+            Player receiver = null;
+            Player local = Player.m_localPlayer;
+            if (local != null && !local.IsDead())
+            {
+                float distFromSq = (local.transform.position - fromPos).sqrMagnitude;
+                float distToSq = (local.transform.position - toPos).sqrMagnitude;
+                if (distFromSq <= 9.0f && distFromSq <= distToSq)
+                {
+                    passer = local;
+                }
+                else if (distToSq <= 9.0f)
+                {
+                    receiver = local;
+                }
+            }
+
+            SpawnHotPotatoPassArc(fromPos, toPos, passer, receiver);
+        }
+
+        /// <summary>
+        /// Spawns a 0.14s zero-ZDO quadratic-Bezier fireball pass streak with explicit passer/receiver
+        /// references for <c>"throw_bomb"</c> and <c>"stagger"</c> triggers.
+        /// </summary>
+        public static void SpawnHotPotatoPassArc(Vector3 fromPos, Vector3 toPos, Player passer, Player receiver)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            TriggerPlayerAnimIfOwned(passer, "throw_bomb");
+            TriggerPlayerAnimIfOwned(receiver, "stagger");
+
+            Vector3 p0 = LiftPassEndpointIfFootLevel(fromPos, passer);
+            Vector3 p2 = LiftPassEndpointIfFootLevel(toPos, receiver);
+
+            var arcGo = new GameObject("DR_HotPotatoPassArc");
+            arcGo.hideFlags = HideFlags.HideAndDontSave;
+            arcGo.transform.position = p0;
+
+            HotPotatoPassArcRunner runner = arcGo.AddComponent<HotPotatoPassArcRunner>();
+            runner.Begin(p0, p2, HotPotatoPassArcDurationSec);
+        }
+
+        /// <summary>
+        /// Destroys all client-side zero-ZDO arcade mode visuals (HotPotato overhead core,
+        /// pass fireball arcs, Spleef crumble runners, owned materials, and staging holder).
+        /// </summary>
+        public static void CleanupArcadeModeVisuals()
+        {
+            DestroyHotPotatoCoreVisual();
+            _lastHotPotatoHolder = null;
+            _hotPotatoAnimTime = 0f;
+            _hotPotatoSpinDeg = 0f;
+
+            for (int i = ActiveHotPotatoPassArcs.Count - 1; i >= 0; i--)
+            {
+                HotPotatoPassArcRunner arc = ActiveHotPotatoPassArcs[i];
+                if (arc != null && arc.gameObject != null)
+                {
+                    UnityEngine.Object.Destroy(arc.gameObject);
+                }
+            }
+
+            ActiveHotPotatoPassArcs.Clear();
+
+            for (int i = ActiveSpleefCrumblers.Count - 1; i >= 0; i--)
+            {
+                SpleefTileCrumbleRunner crumbler = ActiveSpleefCrumblers[i];
+                if (crumbler != null)
+                {
+                    UnityEngine.Object.Destroy(crumbler);
+                }
+            }
+
+            ActiveSpleefCrumblers.Clear();
+
+            for (int i = 0; i < OwnedArcadeMaterials.Count; i++)
+            {
+                if (OwnedArcadeMaterials[i] != null)
+                {
+                    UnityEngine.Object.Destroy(OwnedArcadeMaterials[i]);
+                }
+            }
+
+            OwnedArcadeMaterials.Clear();
+
+            if (_vfxStagingHolder != null)
+            {
+                UnityEngine.Object.Destroy(_vfxStagingHolder);
+                _vfxStagingHolder = null;
+            }
         }
 
         public static void TickServerBasaltPads(float dt)
@@ -1065,6 +1347,673 @@ namespace ValheimDeathrun.Combat
             }
 
             return inv.GetItemAt(x, y) ?? clone;
+        }
+
+        private static void CheckLocalMidAirBasaltClutchKey(Player player)
+        {
+            if (GUIManager.IsHeadless() ||
+                player == null ||
+                player != Player.m_localPlayer ||
+                player.IsDead() ||
+                player.IsOnGround())
+            {
+                return;
+            }
+
+            if (DeathrunStateMachine.LocalBasaltCharges <= 0)
+            {
+                return;
+            }
+
+            if (global::Console.IsVisible() ||
+                TextInput.IsVisible() ||
+                (Chat.instance != null && Chat.instance.HasFocus()))
+            {
+                return;
+            }
+
+            KeyCode secondaryKey = DeathrunConfig.SecondaryKey != null
+                ? DeathrunConfig.SecondaryKey.Value
+                : KeyCode.Semicolon;
+
+            if (Input.GetKeyDown(secondaryKey))
+            {
+                Vector3 padPos = player.transform.position + new Vector3(0f, -1.2f, 0f);
+                TriggerLocalBasaltClutchSaveVisual(player, padPos);
+            }
+        }
+
+        private static Transform EnsureVfxStagingHolder()
+        {
+            if (_vfxStagingHolder == null)
+            {
+                _vfxStagingHolder = new GameObject("DR_MovementArcadeStaging");
+                _vfxStagingHolder.hideFlags = HideFlags.HideAndDontSave;
+                _vfxStagingHolder.SetActive(false);
+                UnityEngine.Object.DontDestroyOnLoad(_vfxStagingHolder);
+            }
+            else if (_vfxStagingHolder.activeSelf)
+            {
+                _vfxStagingHolder.SetActive(false);
+            }
+
+            return _vfxStagingHolder.transform;
+        }
+
+        private static GameObject SpawnZeroZdoStrippedVfx(string prefabName, Vector3 worldPos, float lifetimeSec)
+        {
+            if (GUIManager.IsHeadless() || string.IsNullOrEmpty(prefabName) || ZNetScene.instance == null)
+            {
+                return null;
+            }
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(prefabName);
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            Transform staging = EnsureVfxStagingHolder();
+            GameObject fx = null;
+
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                fx = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity, staging);
+                if (fx != null)
+                {
+                    StripNetworkAndPhysicsImmediate(fx);
+                    DisableChildAnimatorEvents(fx);
+                    fx.transform.SetParent(null, true);
+                    fx.SetActive(true);
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
+            }
+
+            if (fx != null && lifetimeSec > 0f)
+            {
+                UnityEngine.Object.Destroy(fx, lifetimeSec);
+            }
+
+            return fx;
+        }
+
+        private static void StripNetworkAndPhysicsImmediate(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            ItemDrop[] drops = root.GetComponentsInChildren<ItemDrop>(true);
+            for (int i = 0; i < drops.Length; i++)
+            {
+                if (drops[i] != null) UnityEngine.Object.DestroyImmediate(drops[i]);
+            }
+
+            ZSyncAnimation[] animSyncs = root.GetComponentsInChildren<ZSyncAnimation>(true);
+            for (int i = 0; i < animSyncs.Length; i++)
+            {
+                if (animSyncs[i] != null) UnityEngine.Object.DestroyImmediate(animSyncs[i]);
+            }
+
+            ZSyncTransform[] syncs = root.GetComponentsInChildren<ZSyncTransform>(true);
+            for (int i = 0; i < syncs.Length; i++)
+            {
+                if (syncs[i] != null) UnityEngine.Object.DestroyImmediate(syncs[i]);
+            }
+
+            ZNetView[] nviews = root.GetComponentsInChildren<ZNetView>(true);
+            for (int i = 0; i < nviews.Length; i++)
+            {
+                if (nviews[i] != null) UnityEngine.Object.DestroyImmediate(nviews[i]);
+            }
+
+            Floating[] floaters = root.GetComponentsInChildren<Floating>(true);
+            for (int i = 0; i < floaters.Length; i++)
+            {
+                if (floaters[i] != null) UnityEngine.Object.DestroyImmediate(floaters[i]);
+            }
+
+            Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] != null) UnityEngine.Object.DestroyImmediate(colliders[i]);
+            }
+
+            Rigidbody[] bodies = root.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                if (bodies[i] != null) UnityEngine.Object.DestroyImmediate(bodies[i]);
+            }
+        }
+
+        private static void DisableChildAnimatorEvents(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            Animator[] animators = root.GetComponentsInChildren<Animator>(true);
+            for (int i = 0; i < animators.Length; i++)
+            {
+                if (animators[i] != null)
+                {
+                    animators[i].fireEvents = false;
+                    animators[i].applyRootMotion = false;
+                    animators[i].cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                }
+            }
+        }
+
+        private static void TriggerPlayerAnimIfOwned(Player player, string triggerName)
+        {
+            if (player == null || player.IsDead() || string.IsNullOrEmpty(triggerName))
+            {
+                return;
+            }
+
+            bool owned = player == Player.m_localPlayer ||
+                         (player.m_nview != null && player.m_nview.IsValid() && player.m_nview.IsOwner());
+            if (owned)
+            {
+                player.m_zanim?.SetTrigger(triggerName);
+            }
+        }
+
+        private static Vector3 LiftPassEndpointIfFootLevel(Vector3 pos, Player playerHint)
+        {
+            if (playerHint != null && Mathf.Abs(pos.y - playerHint.transform.position.y) < 0.75f)
+            {
+                return pos + (Vector3.up * 1.65f);
+            }
+
+            return pos + (Vector3.up * 1.45f);
+        }
+
+        private static void BuildHotPotatoCoreVisual(Vector3 worldPos)
+        {
+            DestroyHotPotatoCoreVisual();
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            _hotPotatoCoreRoot = new GameObject("DR_HotPotatoOverheadCore");
+            _hotPotatoCoreRoot.hideFlags = HideFlags.HideAndDontSave;
+            _hotPotatoCoreRoot.transform.position = worldPos;
+
+            GameObject visualChild = null;
+            GameObject surtlingPrefab = ZNetScene.instance != null ? ZNetScene.instance.GetPrefab("SurtlingCore") : null;
+            if (surtlingPrefab != null)
+            {
+                Transform staging = EnsureVfxStagingHolder();
+                bool prevForceDisable = ZNetView.m_forceDisableInit;
+                ZNetView.m_forceDisableInit = true;
+                try
+                {
+                    visualChild = UnityEngine.Object.Instantiate(surtlingPrefab, Vector3.zero, Quaternion.identity, staging);
+                    if (visualChild != null)
+                    {
+                        StripNetworkAndPhysicsImmediate(visualChild);
+                        DisableChildAnimatorEvents(visualChild);
+                        visualChild.transform.SetParent(_hotPotatoCoreRoot.transform, false);
+                        visualChild.transform.localPosition = Vector3.zero;
+                        visualChild.transform.localScale = Vector3.one * 1.8f;
+                        visualChild.SetActive(true);
+                    }
+                }
+                finally
+                {
+                    ZNetView.m_forceDisableInit = prevForceDisable;
+                }
+            }
+
+            if (visualChild == null)
+            {
+                visualChild = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                visualChild.name = "HotPotatoCoreOrb";
+                visualChild.hideFlags = HideFlags.HideAndDontSave;
+                Collider col = visualChild.GetComponent<Collider>();
+                if (col != null)
+                {
+                    UnityEngine.Object.Destroy(col);
+                }
+
+                visualChild.transform.SetParent(_hotPotatoCoreRoot.transform, false);
+                visualChild.transform.localPosition = Vector3.zero;
+                visualChild.transform.localScale = Vector3.one * 0.42f;
+
+                Renderer r = visualChild.GetComponent<Renderer>();
+                Material orbMat = CreateOwnedArcadeMaterial(new Color(1.0f, 0.36f, 0.06f, 1f), emissive: true);
+                if (r != null && orbMat != null)
+                {
+                    r.sharedMaterial = orbMat;
+                }
+            }
+
+            _hotPotatoCoreVisual = visualChild.transform;
+            _hotPotatoCoreBaseScale = _hotPotatoCoreVisual.localScale;
+
+            // Rising embers ParticleSystem
+            var emberObj = new GameObject("HotPotatoEmbers");
+            emberObj.hideFlags = HideFlags.HideAndDontSave;
+            emberObj.transform.SetParent(_hotPotatoCoreRoot.transform, false);
+            ParticleSystem ps = emberObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = 0.55f;
+            main.startSpeed = 1.6f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.14f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1.0f, 0.85f, 0.22f, 0.95f),
+                new Color(1.0f, 0.18f, 0.04f, 0.90f));
+            main.maxParticles = 90;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(18f);
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.26f;
+
+            ParticleSystemRenderer psr = emberObj.GetComponent<ParticleSystemRenderer>();
+            Material emberMat = CreateOwnedArcadeMaterial(new Color(1.0f, 0.65f, 0.18f, 0.95f), emissive: false);
+            if (psr != null && emberMat != null)
+            {
+                psr.sharedMaterial = emberMat;
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
+            }
+
+            _hotPotatoCoreEmbers = ps;
+
+            // Warm->Red Point Light
+            var lightObj = new GameObject("HotPotatoCoreLight");
+            lightObj.hideFlags = HideFlags.HideAndDontSave;
+            lightObj.transform.SetParent(_hotPotatoCoreRoot.transform, false);
+            Light lightComp = lightObj.AddComponent<Light>();
+            lightComp.type = LightType.Point;
+            lightComp.color = new Color(1.0f, 0.68f, 0.18f);
+            lightComp.range = 5.0f;
+            lightComp.intensity = 2.4f;
+            _hotPotatoCoreLight = lightComp;
+        }
+
+        private static void DestroyHotPotatoCoreVisual()
+        {
+            if (_hotPotatoCoreRoot != null)
+            {
+                UnityEngine.Object.Destroy(_hotPotatoCoreRoot);
+                _hotPotatoCoreRoot = null;
+            }
+
+            _hotPotatoCoreVisual = null;
+            _hotPotatoCoreEmbers = null;
+            _hotPotatoCoreLight = null;
+        }
+
+        private static Material CreateOwnedArcadeMaterial(Color color, bool emissive)
+        {
+            Shader shader = emissive
+                ? (Shader.Find("Standard") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color"))
+                : (Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard"));
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader);
+            mat.hideFlags = HideFlags.HideAndDontSave;
+            mat.color = color;
+            if (emissive && mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", color * 1.8f);
+            }
+
+            OwnedArcadeMaterials.Add(mat);
+            return mat;
+        }
+
+        private sealed class SpleefTileCrumbleRunner : MonoBehaviour
+        {
+            private float _warningSec = 0.55f;
+            private float _fallSec = 0.70f;
+            private float _elapsed;
+            private float _fallElapsed;
+            private float _fallVelY;
+            private float _seed;
+            private bool _isFalling;
+            private bool _hasNetView;
+
+            private Vector3 _basePos;
+            private Quaternion _baseRot;
+            private Vector3 _baseScale;
+            private Vector3 _driftVelXZ;
+            private Vector3 _tumbleAngularVel;
+
+            private Renderer[] _renderers;
+            private readonly List<Material> _runtimeMaterials = new List<Material>(4);
+            private readonly List<Color> _originalColors = new List<Color>(4);
+
+            public void Begin(float warningSec, float fallSec)
+            {
+                _warningSec = Mathf.Max(0.05f, warningSec);
+                _fallSec = Mathf.Max(0.15f, fallSec);
+                _elapsed = 0f;
+                _fallElapsed = 0f;
+                _isFalling = false;
+                _hasNetView = GetComponent<ZNetView>() != null;
+
+                _basePos = transform.position;
+                _baseRot = transform.rotation;
+                _baseScale = transform.localScale;
+
+                int hash = gameObject.GetInstanceID();
+                _seed = (hash & 0xFFFF) * 0.0137f;
+                float s1 = ((hash & 1) == 0) ? 1f : -1f;
+                float s2 = ((hash & 2) == 0) ? 1f : -1f;
+                float s3 = ((hash & 4) == 0) ? 1f : -1f;
+                _tumbleAngularVel = new Vector3(175f * s1, 145f * s2, 160f * s3);
+                _driftVelXZ = new Vector3(0.45f * s1, 0f, 0.45f * s3);
+
+                _renderers = GetComponentsInChildren<Renderer>(true);
+                if (_renderers != null)
+                {
+                    for (int i = 0; i < _renderers.Length; i++)
+                    {
+                        Renderer rend = _renderers[i];
+                        if (rend == null || rend.sharedMaterial == null)
+                        {
+                            continue;
+                        }
+
+                        var matCopy = new Material(rend.sharedMaterial);
+                        matCopy.hideFlags = HideFlags.HideAndDontSave;
+                        rend.sharedMaterial = matCopy;
+                        _runtimeMaterials.Add(matCopy);
+                        _originalColors.Add(matCopy.HasProperty("_Color") ? matCopy.color : Color.white);
+                    }
+                }
+
+                ActiveSpleefCrumblers.Add(this);
+            }
+
+            private void Update()
+            {
+                float dt = Mathf.Min(Time.deltaTime, 0.05f);
+                if (dt <= 0f)
+                {
+                    return;
+                }
+
+                if (!_isFalling)
+                {
+                    _elapsed += dt;
+                    float u = Mathf.Clamp01(_elapsed / _warningSec);
+
+                    // Molten orange glow ramp
+                    Color moltenTint = Color.Lerp(
+                        new Color(1.0f, 0.56f, 0.12f, 1f),
+                        new Color(1.0f, 0.24f, 0.04f, 1f),
+                        u);
+                    Color moltenEmission = new Color(1.6f, 0.55f, 0.08f) * (0.35f + (1.25f * u));
+
+                    for (int i = 0; i < _runtimeMaterials.Count; i++)
+                    {
+                        Material m = _runtimeMaterials[i];
+                        if (m == null)
+                        {
+                            continue;
+                        }
+
+                        if (m.HasProperty("_Color"))
+                        {
+                            m.color = Color.Lerp(_originalColors[i], moltenTint, 0.35f + (0.65f * u));
+                        }
+
+                        if (m.HasProperty("_EmissionColor"))
+                        {
+                            m.EnableKeyword("_EMISSION");
+                            m.SetColor("_EmissionColor", moltenEmission);
+                        }
+                    }
+
+                    // High-freq XZ jitter (±0.09m) + ±3.5° wobble
+                    float jitterAmp = 0.09f * (0.35f + (0.65f * u));
+                    float jx = Mathf.Sin((_elapsed * 82f) + _seed) * jitterAmp;
+                    float jz = Mathf.Cos((_elapsed * 94f) + (_seed * 1.7f)) * jitterAmp;
+                    transform.position = _basePos + new Vector3(jx, 0f, jz);
+
+                    float wobbleAmp = 3.5f * (0.4f + (0.6f * u));
+                    float wx = Mathf.Sin((_elapsed * 56f) + (_seed * 0.7f)) * wobbleAmp;
+                    float wz = Mathf.Cos((_elapsed * 64f) + (_seed * 1.3f)) * wobbleAmp;
+                    transform.rotation = _baseRot * Quaternion.Euler(wx, 0f, wz);
+
+                    if (_elapsed >= _warningSec)
+                    {
+                        EnterTumblingFreeFall();
+                    }
+
+                    return;
+                }
+
+                // 0.7s accelerating tumbling free-fall
+                _fallElapsed += dt;
+                _fallVelY -= 24.0f * dt;
+                transform.position += new Vector3(_driftVelXZ.x * dt, _fallVelY * dt, _driftVelXZ.z * dt);
+                transform.Rotate(_tumbleAngularVel * dt, Space.Self);
+
+                float fallU = Mathf.Clamp01(_fallElapsed / _fallSec);
+                if (fallU > 0.65f)
+                {
+                    float shrink = 1f - ((fallU - 0.65f) / 0.35f);
+                    transform.localScale = _baseScale * Mathf.Clamp01(shrink);
+                }
+
+                if (_fallElapsed >= _fallSec)
+                {
+                    if (_hasNetView)
+                    {
+                        if (_renderers != null)
+                        {
+                            for (int i = 0; i < _renderers.Length; i++)
+                            {
+                                if (_renderers[i] != null)
+                                {
+                                    _renderers[i].enabled = false;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        gameObject.SetActive(false);
+                    }
+
+                    UnityEngine.Object.Destroy(this);
+                }
+            }
+
+            private void EnterTumblingFreeFall()
+            {
+                _isFalling = true;
+                _fallElapsed = 0f;
+                _fallVelY = -1.6f;
+
+                Collider[] cols = GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] != null)
+                    {
+                        cols[i].enabled = false;
+                    }
+                }
+
+                SpawnZeroZdoStrippedVfx("vfx_RockDestroyed", _basePos, 1.5f);
+            }
+
+            private void OnDestroy()
+            {
+                ActiveSpleefCrumblers.Remove(this);
+                for (int i = 0; i < _runtimeMaterials.Count; i++)
+                {
+                    if (_runtimeMaterials[i] != null)
+                    {
+                        UnityEngine.Object.Destroy(_runtimeMaterials[i]);
+                    }
+                }
+
+                _runtimeMaterials.Clear();
+            }
+        }
+
+        private sealed class HotPotatoPassArcRunner : MonoBehaviour
+        {
+            private const int TrailSegments = 10;
+
+            private Vector3 _p0;
+            private Vector3 _p1;
+            private Vector3 _p2;
+            private float _duration = 0.14f;
+            private float _elapsed;
+
+            private Transform _orbTransform;
+            private LineRenderer _trail;
+            private Material _orbMat;
+            private Material _trailMat;
+
+            public void Begin(Vector3 fromPos, Vector3 toPos, float durationSec)
+            {
+                _p0 = fromPos;
+                _p2 = toPos;
+                _p1 = ((fromPos + toPos) * 0.5f) + (Vector3.up * 2.1f);
+                _duration = Mathf.Max(0.05f, durationSec);
+                _elapsed = 0f;
+
+                // Glowing fireball orb
+                GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                orb.name = "FireballPassOrb";
+                orb.hideFlags = HideFlags.HideAndDontSave;
+                Collider col = orb.GetComponent<Collider>();
+                if (col != null)
+                {
+                    UnityEngine.Object.Destroy(col);
+                }
+
+                orb.transform.SetParent(transform, false);
+                orb.transform.localScale = Vector3.one * 0.36f;
+                _orbTransform = orb.transform;
+
+                Shader orbShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                if (orbShader != null)
+                {
+                    _orbMat = new Material(orbShader);
+                    _orbMat.hideFlags = HideFlags.HideAndDontSave;
+                    _orbMat.color = new Color(1.0f, 0.72f, 0.16f, 1f);
+                    Renderer r = orb.GetComponent<Renderer>();
+                    if (r != null)
+                    {
+                        r.sharedMaterial = _orbMat;
+                        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        r.receiveShadows = false;
+                    }
+                }
+
+                Light pointLight = orb.AddComponent<Light>();
+                pointLight.type = LightType.Point;
+                pointLight.color = new Color(1.0f, 0.45f, 0.08f);
+                pointLight.range = 5.5f;
+                pointLight.intensity = 3.5f;
+
+                // Fiery streak ribbon LineRenderer
+                LineRenderer lr = gameObject.AddComponent<LineRenderer>();
+                lr.useWorldSpace = true;
+                lr.positionCount = TrailSegments;
+                lr.startWidth = 0.04f;
+                lr.endWidth = 0.26f;
+                lr.startColor = new Color(1.0f, 0.20f, 0.04f, 0.15f);
+                lr.endColor = new Color(1.0f, 0.90f, 0.32f, 0.98f);
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                lr.receiveShadows = false;
+
+                Shader trailShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                if (trailShader != null)
+                {
+                    _trailMat = new Material(trailShader);
+                    _trailMat.hideFlags = HideFlags.HideAndDontSave;
+                    _trailMat.color = Color.white;
+                    lr.sharedMaterial = _trailMat;
+                }
+
+                _trail = lr;
+                ActiveHotPotatoPassArcs.Add(this);
+                UpdatePositions(0f);
+            }
+
+            private void Update()
+            {
+                _elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+                float t = Mathf.Clamp01(_elapsed / _duration);
+                UpdatePositions(t);
+
+                if (_elapsed >= _duration)
+                {
+                    SpawnZeroZdoStrippedVfx("vfx_fireball_explode", _p2, 1.4f);
+                    UnityEngine.Object.Destroy(gameObject);
+                }
+            }
+
+            private void UpdatePositions(float headT)
+            {
+                Vector3 headPos = EvaluateQuadraticBezier(_p0, _p1, _p2, headT);
+                if (_orbTransform != null)
+                {
+                    _orbTransform.position = headPos;
+                }
+
+                if (_trail != null)
+                {
+                    float tailT = Mathf.Max(0f, headT - 0.55f);
+                    for (int i = 0; i < TrailSegments; i++)
+                    {
+                        float segFrac = i / (float)(TrailSegments - 1);
+                        float sampleT = Mathf.Lerp(tailT, headT, segFrac);
+                        _trail.SetPosition(i, EvaluateQuadraticBezier(_p0, _p1, _p2, sampleT));
+                    }
+                }
+            }
+
+            private static Vector3 EvaluateQuadraticBezier(Vector3 p0, Vector3 p1, Vector3 p2, float t)
+            {
+                float u = 1f - t;
+                return (u * u * p0) + (2f * u * t * p1) + (t * t * p2);
+            }
+
+            private void OnDestroy()
+            {
+                ActiveHotPotatoPassArcs.Remove(this);
+                if (_orbMat != null)
+                {
+                    UnityEngine.Object.Destroy(_orbMat);
+                    _orbMat = null;
+                }
+
+                if (_trailMat != null)
+                {
+                    UnityEngine.Object.Destroy(_trailMat);
+                    _trailMat = null;
+                }
+            }
         }
 
         private static GameObject FindFirstAvailablePrefab(string[] candidates)

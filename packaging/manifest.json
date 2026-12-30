@@ -1,8 +1,8 @@
 {
   "name": "ValheimDeathrun",
-  "version_number": "1.1.2",
+  "version_number": "1.2.0",
   "website_url": "https://github.com/NickHarder/valheim-deathrun",
-  "description": "Valheim 1.0 Deathrun & Party Suite: Loki's Gauntlet obstacle traps, Draugr Barricade Siege holdout with playable Undead, and Ice-Skate Basalt Knockback Derby. Crash-safe sky arenas, AI bots, Live Balance Studio, and 4-mod suite coexistence.",
+  "description": "Valheim 1.0 Deathrun & Party Suite: Loki's Gauntlet, Draugr Siege, Knockback Derby, Runic Spleef & Hot Potato across 13 built-in sky courses. Procedural SDF icons, AI 2.0 bots, Live Balance Studio, and 5-mod suite coexistence.",
   "dependencies": [
     "denikson-BepInExPack_Valheim-5.4.2360",
     "ValheimModding-Jotunn-2.30.3"

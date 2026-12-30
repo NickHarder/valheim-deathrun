@@ -4,8 +4,8 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "nharder"
 name = "ValheimDeathrun"
-versionNumber = "1.1.2"
-description = "Valheim 1.0 Deathrun & Party Suite: Loki's Gauntlet obstacle traps, Draugr Barricade Siege holdout with playable Undead, and Ice-Skate Basalt Knockback Derby. Crash-safe sky arenas, AI bots, Live Balance Studio, and 4-mod suite coexistence."
+versionNumber = "1.2.0"
+description = "Valheim 1.0 Deathrun & Party Suite: Loki's Gauntlet, Draugr Siege, Knockback Derby, Runic Spleef & Hot Potato across 13 built-in sky courses. Procedural SDF icons, AI 2.0 bots, Live Balance Studio, and 5-mod suite coexistence."
 websiteUrl = "https://github.com/NickHarder/valheim-deathrun"
 containsNsfwContent = false
 

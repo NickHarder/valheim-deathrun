@@ -62,6 +62,7 @@ namespace ValheimDeathrun.UI
             }
         };
 
+        private static readonly GUILayoutOption[] OptIcon54 = { GUILayout.Width(54f), GUILayout.Height(54f) };
         private static bool _isBlockingInput;
         private static Vector2 _cardsScroll;
         private static GUIStyle _windowStyle;
@@ -174,6 +175,13 @@ namespace ValheimDeathrun.UI
                     FinaleOptionInfo opt = AllOptions[i];
                     GUILayout.BeginVertical(_cardBoxStyle);
                     GUILayout.BeginHorizontal();
+
+                    Rect iconSlot = GUILayoutUtility.GetRect(54f, 54f, OptIcon54);
+                    DeathrunIconAtlas.DrawIcon(
+                        new Rect(iconSlot.x + 3f, iconSlot.y + 3f, 48f, 48f),
+                        DeathrunIconAtlas.GetFinaleKey(opt.Mode));
+
+                    GUILayout.Space(10f);
 
                     GUILayout.BeginVertical();
                     GUILayout.Label(opt.Title, _optionTitleStyle);
@@ -360,6 +368,7 @@ namespace ValheimDeathrun.UI
         private static Texture2D MakeSolidTexture(Color color)
         {
             var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            tex.hideFlags = HideFlags.HideAndDontSave;
             tex.SetPixel(0, 0, color);
             tex.Apply();
             return tex;

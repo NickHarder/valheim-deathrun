@@ -121,19 +121,164 @@ namespace ValheimDeathrun.Arena
 
         public static readonly string[] BuiltInCourseNames =
         {
+            // Loki's Gauntlet (5)
             "BifrostRun",
             "AshlandsForgeRun",
             "DeepNorthGlacierRun",
+            "MistlandsSpireRun",
+            "SunkenCryptRun",
+            // Draugr Barricade Siege (4)
             "MeadhallHoldout",
-            "GlacierDerbyGrid"
+            "AshlandsCharredBastion",
+            "MistlandsDvergrKeep",
+            "DeepNorthFrosthold",
+            // Knockback Derby / Runic Spleef / Hot Potato (4)
+            "GlacierDerbyGrid",
+            "AshlandsMagmaDonut",
+            "BifrostIslandPads",
+            "DeepNorthShatterRink"
         };
 
         public static readonly string[] GauntletCourseNames =
         {
             "BifrostRun",
             "AshlandsForgeRun",
-            "DeepNorthGlacierRun"
+            "DeepNorthGlacierRun",
+            "MistlandsSpireRun",
+            "SunkenCryptRun"
         };
+
+        public static readonly string[] SiegeCourseNames =
+        {
+            "MeadhallHoldout",
+            "AshlandsCharredBastion",
+            "MistlandsDvergrKeep",
+            "DeepNorthFrosthold"
+        };
+
+        public static readonly string[] DerbyArenaNames =
+        {
+            "GlacierDerbyGrid",
+            "AshlandsMagmaDonut",
+            "BifrostIslandPads",
+            "DeepNorthShatterRink"
+        };
+
+        /// <summary>
+        /// Normalizes legacy lowercase/underscored blueprint prefab tokens into exact
+        /// case-sensitive Valheim 1.0 ZNetScene prefab IDs.
+        /// </summary>
+        public static string ResolveCoursePrefabName(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = prefabName.Trim();
+            if (string.Equals(trimmed, "grausten_floor_2x2", StringComparison.Ordinal))
+            {
+                return "Piece_grausten_floor_2x2";
+            }
+
+            if (string.Equals(trimmed, "grausten_wall_2x2", StringComparison.Ordinal))
+            {
+                return "Piece_grausten_wall_2x2";
+            }
+
+            if (string.Equals(trimmed, "grausten_pillar_medium", StringComparison.Ordinal))
+            {
+                return "Piece_grausten_pillarbase_medium";
+            }
+
+            if (string.Equals(trimmed, "wood_wall", StringComparison.OrdinalIgnoreCase))
+            {
+                return "woodwall";
+            }
+
+            return trimmed;
+        }
+
+        internal static string ResolvePrefabAlias(string prefabName) => ResolveCoursePrefabName(prefabName);
+
+        internal static GameObject ResolveCoursePrefab(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName) || ZNetScene.instance == null)
+            {
+                return null;
+            }
+
+            string trimmed = prefabName.Trim();
+            string canonical = ResolveCoursePrefabName(trimmed);
+
+            GameObject prefab = ZNetScene.instance.GetPrefab(canonical);
+            if (prefab != null)
+            {
+                return prefab;
+            }
+
+            if (!string.Equals(canonical, trimmed, StringComparison.Ordinal))
+            {
+                prefab = ZNetScene.instance.GetPrefab(trimmed);
+                if (prefab != null)
+                {
+                    return prefab;
+                }
+            }
+
+            if (string.Equals(canonical, "Piece_grausten_floor_2x2", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("stone_floor_2x2")
+                       ?? ZNetScene.instance.GetPrefab("stone_floor")
+                       ?? ZNetScene.instance.GetPrefab("wood_floor");
+            }
+
+            if (string.Equals(canonical, "Piece_grausten_wall_2x2", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("stone_wall_4x2")
+                       ?? ZNetScene.instance.GetPrefab("stone_wall_2x1");
+            }
+
+            if (string.Equals(canonical, "Piece_grausten_pillarbase_medium", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("Piece_grausten_pillar_medium")
+                       ?? ZNetScene.instance.GetPrefab("stone_pillar");
+            }
+
+            if (string.Equals(canonical, "woodwall", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("wood_wall_half")
+                       ?? ZNetScene.instance.GetPrefab("stone_wall_2x1");
+            }
+
+            if (string.Equals(canonical, "stone_floor_2x2", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("stone_floor")
+                       ?? ZNetScene.instance.GetPrefab("wood_floor");
+            }
+
+            if (string.Equals(canonical, "stone_floor", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("stone_floor_2x2")
+                       ?? ZNetScene.instance.GetPrefab("wood_floor");
+            }
+
+            if (string.Equals(canonical, "piece_icecube", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("stone_floor_2x2")
+                       ?? ZNetScene.instance.GetPrefab("stone_floor")
+                       ?? ZNetScene.instance.GetPrefab("wood_floor");
+            }
+
+            if (string.Equals(canonical, "wood_pillar", StringComparison.Ordinal))
+            {
+                return ZNetScene.instance.GetPrefab("wood_pole2")
+                       ?? ZNetScene.instance.GetPrefab("wood_pole")
+                       ?? ZNetScene.instance.GetPrefab("stone_pillar");
+            }
+
+            return null;
+        }
 
         private sealed class RemoteCustomCourseEntry
         {
@@ -381,12 +526,24 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
-            if (!LoadCourse(courseName.Trim(), out _, out CourseSidecarData sidecar))
+            if (!LoadCourse(courseName.Trim(), out _, out CourseSidecarData sidecar) || sidecar == null)
             {
                 return false;
             }
 
-            return sidecar != null && sidecar.Mode == mode;
+            if (sidecar.Mode == mode)
+            {
+                return true;
+            }
+
+            // RunicSpleef (3) and HotPotato (4) share KnockbackDerby sky grid arenas.
+            int modeValue = (int)mode;
+            if ((modeValue == 3 || modeValue == 4) && sidecar.Mode == DeathrunGameMode.KnockbackDerby)
+            {
+                return true;
+            }
+
+            return false;
         }
 
         public static bool LoadEmbeddedCourse(
@@ -474,11 +631,13 @@ namespace ValheimDeathrun.Arena
             {
                 SpawnValkyrieExtractionPortal(origin + new Vector3(sidecar.ExtractionOffset.X, sidecar.ExtractionOffset.Y, sidecar.ExtractionOffset.Z));
                 SpawnArsenalResupplyCrate(origin + new Vector3(0f, 1.0f, 2.0f));
-                SetArenaEnvironment("Clear");
+                ApplyCourseBiomeEnvironment(sidecar.CourseName);
             }
-            else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby)
+            else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby ||
+                     (int)sidecar.Mode == 3 ||
+                     (int)sidecar.Mode == 4)
             {
-                SetArenaEnvironment("Ashlands_ashrain");
+                ApplyCourseBiomeEnvironment(sidecar.CourseName);
             }
 
             _spawnedInteractablesCourseKey = BuildCourseKey(sidecar.CourseName, ActiveCourseInstanceId);
@@ -541,11 +700,13 @@ namespace ValheimDeathrun.Arena
             {
                 SpawnValkyrieExtractionPortal(origin + new Vector3(sidecar.ExtractionOffset.X, sidecar.ExtractionOffset.Y, sidecar.ExtractionOffset.Z));
                 SpawnArsenalResupplyCrate(origin + new Vector3(0f, 1.0f, 2.0f));
-                SetArenaEnvironment("Clear");
+                ApplyCourseBiomeEnvironment(sidecar.CourseName);
             }
-            else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby)
+            else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby ||
+                     (int)sidecar.Mode == 3 ||
+                     (int)sidecar.Mode == 4)
             {
-                SetArenaEnvironment("Ashlands_ashrain");
+                ApplyCourseBiomeEnvironment(sidecar.CourseName);
             }
         }
 
@@ -798,11 +959,19 @@ namespace ValheimDeathrun.Arena
             _derbyGridRoot = new GameObject("Deathrun_DerbyGridRoot");
             _derbyGridRoot.transform.position = origin;
 
-            GameObject ashstonePrefab = ZNetScene.instance.GetPrefab("grausten_floor_2x2")
-                                        ?? ZNetScene.instance.GetPrefab("stone_floor")
-                                        ?? ZNetScene.instance.GetPrefab("wood_floor");
-            GameObject icePrefab = ZNetScene.instance.GetPrefab("stone_floor")
-                                   ?? ZNetScene.instance.GetPrefab("wood_floor");
+            bool isShatterRink = ActiveCourse != null &&
+                                 string.Equals(ActiveCourse.CourseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
+
+            GameObject ashstonePrefab = ResolveCoursePrefab("Piece_grausten_floor_2x2")
+                                        ?? ResolveCoursePrefab("stone_floor_2x2")
+                                        ?? ResolveCoursePrefab("wood_floor");
+            GameObject icePrefab = isShatterRink
+                ? (ResolveCoursePrefab("piece_icecube")
+                   ?? ResolveCoursePrefab("stone_floor_2x2")
+                   ?? ResolveCoursePrefab("wood_floor"))
+                : (ResolveCoursePrefab("stone_floor_2x2")
+                   ?? ResolveCoursePrefab("stone_floor")
+                   ?? ResolveCoursePrefab("wood_floor"));
 
             if (ashstonePrefab == null && icePrefab == null)
             {
@@ -898,6 +1067,26 @@ namespace ValheimDeathrun.Arena
                     }
                 }
             }
+        }
+
+        public static bool TryGetDerbyTileObjectByCellIndex(int cellIndex, out GameObject tileObj)
+        {
+            tileObj = null;
+            const int tiers = 3;
+            const int rows = 11;
+            const int cols = 11;
+            const int totalCells = tiers * rows * cols;
+            if (cellIndex < 0 || cellIndex >= totalCells)
+            {
+                return false;
+            }
+
+            int perTier = rows * cols;
+            int tier = cellIndex / perTier;
+            int rem = cellIndex % perTier;
+            int row = rem / cols;
+            int col = rem % cols;
+            return DerbyTileObjects.TryGetValue(PackDerbyTileKey(tier, row, col), out tileObj) && tileObj != null;
         }
 
         public static void DestroyDerbyTileVisualLocal(int tier, int row, int col)
@@ -1187,7 +1376,7 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            GameObject prefab = ZNetScene.instance.GetPrefab(prefabName);
+            GameObject prefab = ResolveCoursePrefab(prefabName);
             if (prefab == null)
             {
                 return null;
@@ -1296,7 +1485,11 @@ namespace ValheimDeathrun.Arena
             StripNetworkAndStructureComponents(tileObj);
             tileObj.transform.SetParent(gridParent, true);
             // Exact flush 3.0m x 3.0m coverage for 2.0m base floor tiles — zero snag seams!
-            tileObj.transform.localScale = new Vector3(1.5f, 1.0f, 1.5f);
+            bool isIceCube = prefab != null &&
+                             string.Equals(prefab.name, "piece_icecube", StringComparison.OrdinalIgnoreCase);
+            tileObj.transform.localScale = isIceCube
+                ? new Vector3(1.5f, 0.35f, 1.5f)
+                : new Vector3(1.5f, 1.0f, 1.5f);
             tileObj.SetActive(true);
             return tileObj;
         }
@@ -1308,11 +1501,15 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
+            bool isShatterRink = ActiveCourse != null &&
+                                 string.Equals(ActiveCourse.CourseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
             bool isAshstone = ((row + col + tier) % 2) == 1;
-            string prefabName = isAshstone ? "grausten_floor_2x2" : "stone_floor";
-            GameObject prefab = ZNetScene.instance.GetPrefab(prefabName)
-                                ?? ZNetScene.instance.GetPrefab("stone_floor")
-                                ?? ZNetScene.instance.GetPrefab("wood_floor");
+            string prefabName = isAshstone
+                ? "Piece_grausten_floor_2x2"
+                : (isShatterRink ? "piece_icecube" : "stone_floor_2x2");
+            GameObject prefab = ResolveCoursePrefab(prefabName)
+                                ?? ResolveCoursePrefab("stone_floor_2x2")
+                                ?? ResolveCoursePrefab("wood_floor");
             if (prefab == null)
             {
                 return;
@@ -1356,10 +1553,10 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            GameObject prefab = ZNetScene.instance.GetPrefab(prefabName);
+            GameObject prefab = ResolveCoursePrefab(prefabName);
             if (prefab == null)
             {
-                prefab = ZNetScene.instance.GetPrefab("wood_floor");
+                prefab = ResolveCoursePrefab("wood_floor");
                 if (prefab == null)
                 {
                     return null;
@@ -1575,13 +1772,25 @@ namespace ValheimDeathrun.Arena
 
         private static void ApplyCourseBiomeEnvironment(string courseName)
         {
-            if (string.Equals(courseName, "AshlandsForgeRun", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(courseName, "AshlandsForgeRun", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(courseName, "AshlandsCharredBastion", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(courseName, "AshlandsMagmaDonut", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(courseName, "GlacierDerbyGrid", StringComparison.OrdinalIgnoreCase))
             {
                 SetArenaEnvironment("Ashlands_ashrain");
+            }
+            else if (string.Equals(courseName, "DeepNorthFrosthold", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(courseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase))
+            {
+                SetArenaEnvironment("DeepNorthSnow");
             }
             else if (string.Equals(courseName, "DeepNorthGlacierRun", StringComparison.OrdinalIgnoreCase))
             {
                 SetArenaEnvironment("Snow");
+            }
+            else if (string.Equals(courseName, "SunkenCryptRun", StringComparison.OrdinalIgnoreCase))
+            {
+                SetArenaEnvironment("SwampRain");
             }
             else
             {

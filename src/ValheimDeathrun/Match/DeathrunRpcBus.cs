@@ -21,6 +21,9 @@ namespace ValheimDeathrun.Match
         public const int MaxDemisterLeaderCount = 16;
         public const int MaxMatchAwardEntries = 16;
         public const int MaxCustomCoursePayloadBytes = 262144;
+        public const int MaxSpleefTileWarnBatch = 64;
+        public const int MaxHotPotatoHolders = 4;
+        public const int MaxHotPotatoUsedJukes = 32;
 
         // DR_BarricadeActionReq opCodes (backward-compatible with v1.0.0: 0=Place, 1=Repair)
         public const int BarricadeOpPlace = 0;
@@ -29,11 +32,14 @@ namespace ValheimDeathrun.Match
         public const int BarricadeOpShieldRefuel = 3;
         public const int BarricadeOpShieldOvercharge = 4;
 
-        // DR_ObjectiveReq opCodes (v1.1.2 remote client & dedicated-server objectives)
+        // DR_ObjectiveReq opCodes (v1.1.2 remote objectives + v1.2.0 Spleef/HotPotato actions)
         public const byte ObjectiveOpValhallaPortalReached = 0;
         public const byte ObjectiveOpExtractionPortalReached = 1;
         public const byte ObjectiveOpCheckpointReached = 2;
         public const byte ObjectiveOpDerbyPowerupClaim = 3;
+        public const byte ObjectiveOpSpleefChisel = 4;
+        public const byte ObjectiveOpHotPotatoPass = 5;
+        public const byte ObjectiveOpHotPotatoJuke = 6;
 
         private static bool _registered;
 
@@ -53,6 +59,7 @@ namespace ValheimDeathrun.Match
         public static event Action<DeathrunKillcamData> OnKillcamEventClient;
         public static event Action OnForceDismountClient;
         public static event Action<DeathrunMatchAwardsData> OnMatchAwardsClient;
+        public static event Action<int, float> OnSpleefTileWarnClient;
 
         // Optional Server Inbound Event for DR-2 / Siege ShieldGenerator opCodes
         public static event Action<long, int, string, Vector3, Quaternion, ZDOID> OnBarricadeActionReqServer;
@@ -96,8 +103,12 @@ namespace ValheimDeathrun.Match
             // v1.1.2 channels
             rpc.Register<ZPackage>(DeathrunRpcNames.ObjectiveReq, HandleObjectiveReq);
 
+            // v1.2.0 channels (RunicSpleef & HotPotato)
+            rpc.Register<ZPackage>(DeathrunRpcNames.SpleefTileWarn, HandleSpleefTileWarn);
+            rpc.Register<ZPackage>(DeathrunRpcNames.HotPotatoSync, HandleHotPotatoSync);
+
             _registered = true;
-            Jotunn.Logger.LogInfo("[ValheimDeathrun.RpcBus] Registered all 22 DR_* ZRoutedRpc channels.");
+            Jotunn.Logger.LogInfo("[ValheimDeathrun.RpcBus] Registered all 24 DR_* ZRoutedRpc channels.");
         }
 
         public static void ResetRegistration()
@@ -655,6 +666,110 @@ namespace ValheimDeathrun.Match
             }
 
             ZRoutedRpc.instance.InvokeRoutedRPC(ZRoutedRpc.Everybody, DeathrunRpcNames.MatchAwardsSync, pkg);
+        }
+
+        public static void BroadcastSpleefTileWarn(int cellIndex, float warnDurationSec)
+        {
+            var pkg = new ZPackage();
+            pkg.Write(1);
+            pkg.Write(Mathf.Clamp(warnDurationSec, 0f, 5.0f));
+            pkg.Write(cellIndex);
+
+            if (ZRoutedRpc.instance == null)
+            {
+                HandleSpleefTileWarn(0L, pkg);
+                return;
+            }
+
+            ZRoutedRpc.instance.InvokeRoutedRPC(ZRoutedRpc.Everybody, DeathrunRpcNames.SpleefTileWarn, pkg);
+        }
+
+        public static void BroadcastSpleefTileWarn(IReadOnlyList<int> cellIndices, float warnDurationSec)
+        {
+            if (cellIndices == null || cellIndices.Count == 0)
+            {
+                return;
+            }
+
+            int count = Math.Min(cellIndices.Count, MaxSpleefTileWarnBatch);
+            var pkg = new ZPackage();
+            pkg.Write(count);
+            pkg.Write(Mathf.Clamp(warnDurationSec, 0f, 5.0f));
+            for (int i = 0; i < count; i++)
+            {
+                pkg.Write(cellIndices[i]);
+            }
+
+            if (ZRoutedRpc.instance == null)
+            {
+                HandleSpleefTileWarn(0L, pkg);
+                return;
+            }
+
+            ZRoutedRpc.instance.InvokeRoutedRPC(ZRoutedRpc.Everybody, DeathrunRpcNames.SpleefTileWarn, pkg);
+        }
+
+        public static void BroadcastHotPotatoSync(
+            int cycleIndex,
+            IReadOnlyList<HotPotatoHolderState> holders,
+            bool hasPass,
+            int passArcId,
+            string passFromPeerId,
+            string passToPeerId,
+            Vector3 passFromPos,
+            Vector3 passToPos,
+            bool hasExplosion,
+            string victimPeerId,
+            string victimName,
+            Vector3 boomPos,
+            IReadOnlyList<string> usedJukePeerIds)
+        {
+            var pkg = new ZPackage();
+            pkg.Write(Math.Max(0, cycleIndex));
+
+            int holderCount = holders != null ? Math.Min(holders.Count, MaxHotPotatoHolders) : 0;
+            pkg.Write(holderCount);
+            for (int i = 0; i < holderCount; i++)
+            {
+                HotPotatoHolderState h = holders[i];
+                pkg.Write(h != null ? (h.PeerId ?? string.Empty) : string.Empty);
+                pkg.Write(h != null ? Mathf.Max(0f, h.FuseRemainingSec) : 0f);
+                pkg.Write(h != null ? Mathf.Max(1f, h.FuseMaxSec) : HotPotatoSimulation.DefaultInitialFuseSec);
+                pkg.Write(h != null ? Mathf.Max(0f, h.PassBackImmunitySec) : 0f);
+            }
+
+            pkg.Write(hasPass);
+            if (hasPass)
+            {
+                pkg.Write(passArcId);
+                pkg.Write(passFromPeerId ?? string.Empty);
+                pkg.Write(passToPeerId ?? string.Empty);
+                pkg.Write(passFromPos);
+                pkg.Write(passToPos);
+            }
+
+            pkg.Write(hasExplosion);
+            if (hasExplosion)
+            {
+                pkg.Write(victimPeerId ?? string.Empty);
+                pkg.Write(victimName ?? string.Empty);
+                pkg.Write(boomPos);
+            }
+
+            int usedCount = usedJukePeerIds != null ? Math.Min(usedJukePeerIds.Count, MaxHotPotatoUsedJukes) : 0;
+            pkg.Write(usedCount);
+            for (int i = 0; i < usedCount; i++)
+            {
+                pkg.Write(usedJukePeerIds[i] ?? string.Empty);
+            }
+
+            if (ZRoutedRpc.instance == null)
+            {
+                HandleHotPotatoSync(0L, pkg);
+                return;
+            }
+
+            ZRoutedRpc.instance.InvokeRoutedRPC(ZRoutedRpc.Everybody, DeathrunRpcNames.HotPotatoSync, pkg);
         }
 
         // --------------------------------------------------------------------
@@ -1314,6 +1429,55 @@ namespace ValheimDeathrun.Match
             catch (Exception ex)
             {
                 Jotunn.Logger.LogWarning($"[ValheimDeathrun.RpcBus] Failed to read DR_ObjectiveReq: {ex.Message}");
+            }
+        }
+
+        private static void HandleSpleefTileWarn(long sender, ZPackage pkg)
+        {
+            if (!IsFromAuthoritativeServer(sender)) return;
+            if (pkg == null)
+            {
+                return;
+            }
+
+            try
+            {
+                pkg.SetPos(0);
+                int count = Mathf.Clamp(pkg.ReadInt(), 0, MaxSpleefTileWarnBatch);
+                float durationSec = Mathf.Clamp(pkg.ReadSingle(), 0f, 5.0f);
+                int maxCells = DerbyGridSimulation.DefaultTiers * DerbyGridSimulation.DefaultRows * DerbyGridSimulation.DefaultCols;
+
+                for (int i = 0; i < count && pkg.GetPos() < pkg.Size(); i++)
+                {
+                    int cellIndex = pkg.ReadInt();
+                    if (cellIndex >= 0 && cellIndex < maxCells)
+                    {
+                        OnSpleefTileWarnClient?.Invoke(cellIndex, durationSec);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.RpcBus] Failed to read DR_SpleefTileWarn: {ex.Message}");
+            }
+        }
+
+        private static void HandleHotPotatoSync(long sender, ZPackage pkg)
+        {
+            if (!IsFromAuthoritativeServer(sender)) return;
+            if (pkg == null)
+            {
+                return;
+            }
+
+            try
+            {
+                pkg.SetPos(0);
+                DeathrunStateMachine.OnRpcHotPotatoSync(sender, pkg);
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.RpcBus] Failed to read DR_HotPotatoSync: {ex.Message}");
             }
         }
     }

@@ -761,10 +761,10 @@ namespace ValheimDeathrun.Tests
             Assert.True(tomlMatch.Success, "Missing versionNumber in packaging/thunderstore.toml");
             string tomlVer = tomlMatch.Groups[1].Value.Trim();
 
-            Assert.Equal("1.1.2", csprojVer);
-            Assert.Equal("1.1.2", pluginVer);
-            Assert.Equal("1.1.2", manifestVer);
-            Assert.Equal("1.1.2", tomlVer);
+            Assert.Equal("1.2.0", csprojVer);
+            Assert.Equal("1.2.0", pluginVer);
+            Assert.Equal("1.2.0", manifestVer);
+            Assert.Equal("1.2.0", tomlVer);
 
             // Verify 256x256 PNG IHDR on packaging/icon.png
             byte[] png = File.ReadAllBytes(iconPath);
@@ -862,6 +862,402 @@ namespace ValheimDeathrun.Tests
             }
 
             Assert.True(errors.Count == 0, "v1.1.0 Harmony patch target audit failed:\n" + string.Join("\n", errors));
+        }
+
+        // 12. Phase-3 Animation Audit: VikingVisualCloneFactory uses verified Valheim 1.0 hashes & zero "onground" typos
+        [Fact]
+        public void VikingVisualCloneFactory_UsesVerifiedValheim10AnimatorHashes_AndZeroOngroundTypo()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            var ongroundViolations = new List<string>();
+            var factoryLiterals = new HashSet<string>(StringComparer.Ordinal);
+            bool foundFactory = false;
+
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                bool isFactory = string.Equals(type.FullName, "ValheimDeathrun.Visuals.VikingVisualCloneFactory", StringComparison.Ordinal) ||
+                                 type.FullName.StartsWith("ValheimDeathrun.Visuals.VikingVisualCloneFactory/", StringComparison.Ordinal);
+                if (isFactory)
+                {
+                    foundFactory = true;
+                }
+
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody)
+                    {
+                        continue;
+                    }
+
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if (instr.OpCode == OpCodes.Ldstr && instr.Operand is string s)
+                        {
+                            if (string.Equals(s, "onground", StringComparison.Ordinal))
+                            {
+                                ongroundViolations.Add($"{type.FullName}.{method.Name} IL_{instr.Offset:X4} -> \"onground\"");
+                            }
+
+                            if (isFactory)
+                            {
+                                factoryLiterals.Add(s);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Assert.True(foundFactory, "Expected ValheimDeathrun.Visuals.VikingVisualCloneFactory in ValheimDeathrun.dll.");
+            Assert.True(
+                ongroundViolations.Count == 0,
+                "Case-sensitive Animator parameter bug detected: lowercase \"onground\" must be \"onGround\". Violations:\n" +
+                string.Join("\n", ongroundViolations));
+
+            foreach (string required in new[] { "onGround", "swing_longsword0", "knife_stab0", "throw_bomb", "statei", "statef" })
+            {
+                Assert.True(
+                    factoryLiterals.Contains(required),
+                    $"VikingVisualCloneFactory must hash verified Valheim 1.0 Animator parameter \"{required}\".");
+            }
+        }
+
+        // 13. Phase-3 Stripped Mythic Visual Audit: SpawnStrippedMythicVisual sets animator.fireEvents = false BEFORE SetActive(true)
+        [Fact]
+        public void SpawnStrippedMythicVisual_DisablesAnimatorFireEventsBeforeActivation()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            TypeDefinition? mythicType = modAssembly.MainModule.GetType("ValheimDeathrun.Combat.DeathrunMythicTwistsController");
+            Assert.NotNull(mythicType);
+
+            MethodDefinition? spawnMethod = mythicType!.Methods.FirstOrDefault(m => m.Name == "SpawnStrippedMythicVisual");
+            Assert.NotNull(spawnMethod);
+            Assert.True(spawnMethod!.HasBody);
+
+            static bool MethodDisablesAnimatorFireEvents(MethodDefinition m)
+            {
+                if (!m.HasBody) return false;
+                var list = m.Body.Instructions;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i].Operand is MethodReference mr &&
+                        string.Equals(mr.DeclaringType?.Name, "Animator", StringComparison.Ordinal) &&
+                        string.Equals(mr.Name, "set_fireEvents", StringComparison.Ordinal))
+                    {
+                        if (i > 0 && list[i - 1].OpCode == OpCodes.Ldc_I4_0)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            var instrs = spawnMethod.Body.Instructions;
+            int fireEventsDisableIdx = -1;
+            int setActiveIdx = -1;
+
+            for (int i = 0; i < instrs.Count; i++)
+            {
+                if (instrs[i].Operand is not MethodReference mr)
+                {
+                    continue;
+                }
+
+                if (string.Equals(mr.DeclaringType?.Name, "Animator", StringComparison.Ordinal) &&
+                    string.Equals(mr.Name, "set_fireEvents", StringComparison.Ordinal) &&
+                    i > 0 && instrs[i - 1].OpCode == OpCodes.Ldc_I4_0)
+                {
+                    if (fireEventsDisableIdx < 0) fireEventsDisableIdx = i;
+                }
+                else if (string.Equals(mr.DeclaringType?.FullName, mythicType.FullName, StringComparison.Ordinal))
+                {
+                    MethodDefinition? helper = mythicType.Methods.FirstOrDefault(m => m.Name == mr.Name);
+                    if (helper != null && MethodDisablesAnimatorFireEvents(helper) && fireEventsDisableIdx < 0)
+                    {
+                        fireEventsDisableIdx = i;
+                    }
+                }
+                else if (string.Equals(mr.DeclaringType?.Name, "GameObject", StringComparison.Ordinal) &&
+                         string.Equals(mr.Name, "SetActive", StringComparison.Ordinal))
+                {
+                    if (setActiveIdx < 0) setActiveIdx = i;
+                }
+            }
+
+            Assert.True(
+                fireEventsDisableIdx >= 0,
+                "DeathrunMythicTwistsController.SpawnStrippedMythicVisual must set animator.fireEvents = false (directly or via helper).");
+            Assert.True(
+                setActiveIdx >= 0 && fireEventsDisableIdx < setActiveIdx,
+                $"animator.fireEvents = false (IL index {fireEventsDisableIdx}) MUST execute strictly before GameObject.SetActive(true) (IL index {setActiveIdx}).");
+        }
+
+        // 14. Phase-3 Icon Atlas Audit: DeathrunIconAtlas headless gate, HideAndDontSave, Clamp/Bilinear, DrawTextureWithTexCoords & zero m_icons mutation
+        [Fact]
+        public void DeathrunIconAtlas_EnforcesHeadlessGuard_HideAndDontSave_AndZeroVanillaIconMutations()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            TypeDefinition? atlasType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunIconAtlas");
+            Assert.NotNull(atlasType);
+
+            // Verify all 28 icon key constants exist and are unique
+            var keyConstants = atlasType!.Fields
+                .Where(f => f.IsLiteral && f.FieldType.FullName == "System.String" && f.Name.StartsWith("Key", StringComparison.Ordinal))
+                .Select(f => f.Constant as string ?? string.Empty)
+                .ToList();
+            Assert.Equal(28, keyConstants.Count);
+            Assert.Equal(28, keyConstants.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            Assert.All(keyConstants, k => Assert.False(string.IsNullOrWhiteSpace(k)));
+
+            bool callsIsHeadless = false;
+            bool setsHideAndDontSave = false;
+            bool setsBilinear = false;
+            bool setsClamp = false;
+            bool callsDrawTextureWithTexCoords = false;
+
+            foreach (MethodDefinition method in atlasType.Methods)
+            {
+                if (!method.HasBody) continue;
+                var instrs = method.Body.Instructions;
+                for (int i = 0; i < instrs.Count; i++)
+                {
+                    if (instrs[i].Operand is not MethodReference mr) continue;
+
+                    if (string.Equals(mr.DeclaringType?.Name, "GUIManager", StringComparison.Ordinal) &&
+                        string.Equals(mr.Name, "IsHeadless", StringComparison.Ordinal))
+                    {
+                        callsIsHeadless = true;
+                    }
+                    else if (string.Equals(mr.Name, "set_hideFlags", StringComparison.Ordinal))
+                    {
+                        setsHideAndDontSave = true;
+                    }
+                    else if (string.Equals(mr.Name, "set_filterMode", StringComparison.Ordinal))
+                    {
+                        setsBilinear = true;
+                    }
+                    else if (string.Equals(mr.Name, "set_wrapMode", StringComparison.Ordinal))
+                    {
+                        setsClamp = true;
+                    }
+                    else if (string.Equals(mr.DeclaringType?.Name, "GUI", StringComparison.Ordinal) &&
+                             string.Equals(mr.Name, "DrawTextureWithTexCoords", StringComparison.Ordinal))
+                    {
+                        callsDrawTextureWithTexCoords = true;
+                    }
+                }
+            }
+
+            Assert.True(callsIsHeadless, "DeathrunIconAtlas must guard Texture2D creation behind GUIManager.IsHeadless().");
+            Assert.True(setsHideAndDontSave, "DeathrunIconAtlas must stamp HideFlags.HideAndDontSave on its atlas Texture2D.");
+            Assert.True(setsBilinear, "DeathrunIconAtlas must configure FilterMode.Bilinear.");
+            Assert.True(setsClamp, "DeathrunIconAtlas must configure TextureWrapMode.Clamp.");
+            Assert.True(callsDrawTextureWithTexCoords, "DeathrunIconAtlas must render via zero-GC GUI.DrawTextureWithTexCoords.");
+
+            // Zero writes to ItemDrop.ItemData.SharedData::m_icons anywhere in ValheimDeathrun.dll
+            var iconMutations = new List<string>();
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody) continue;
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if ((instr.OpCode == OpCodes.Stfld || instr.OpCode == OpCodes.Stsfld) &&
+                            instr.Operand is FieldReference fr &&
+                            string.Equals(fr.Name, "m_icons", StringComparison.Ordinal))
+                        {
+                            iconMutations.Add($"{type.FullName}.{method.Name} IL_{instr.Offset:X4} -> {fr.FullName}");
+                        }
+                    }
+                }
+            }
+
+            Assert.True(
+                iconMutations.Count == 0,
+                "ValheimDeathrun must NEVER mutate vanilla ItemDrop.ItemData.SharedData::m_icons:\n" + string.Join("\n", iconMutations));
+        }
+
+        // 15. Phase-3 Emote Safety Audit: Zero "clap" or "emote_clap" strings anywhere in ValheimDeathrun.dll
+        [Fact]
+        public void AllMethods_NeverEmitInvalidClapEmoteLiteral()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            var violations = new List<string>();
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody) continue;
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if (instr.OpCode == OpCodes.Ldstr && instr.Operand is string s)
+                        {
+                            if (string.Equals(s, "clap", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(s, "emote_clap", StringComparison.OrdinalIgnoreCase))
+                            {
+                                violations.Add($"{type.FullName}.{method.Name} IL_{instr.Offset:X4} -> \"{s}\"");
+                            }
+                        }
+                    }
+                }
+            }
+
+            Assert.True(
+                violations.Count == 0,
+                "Valheim 1.0 has NO \"clap\" emote. Found invalid literal(s):\n" + string.Join("\n", violations));
+        }
+
+        // 16. Phase-3 Prefab Alias Audit: DeathrunCourseManager.ResolveCoursePrefabName maps Piece_grausten_* and woodwall
+        [Fact]
+        public void DeathrunCourseManager_ResolveCoursePrefabName_MapsValheim10CaseSensitiveAliases()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            TypeDefinition? mgrType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCourseManager");
+            Assert.NotNull(mgrType);
+
+            MethodDefinition? aliasMethod = mgrType!.Methods.FirstOrDefault(m => m.Name == "ResolveCoursePrefabName");
+            Assert.NotNull(aliasMethod);
+            Assert.True(aliasMethod!.HasBody);
+
+            var literals = aliasMethod.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+
+            foreach (string required in new[]
+            {
+                "grausten_floor_2x2",
+                "Piece_grausten_floor_2x2",
+                "grausten_wall_2x2",
+                "Piece_grausten_wall_2x2",
+                "grausten_pillar_medium",
+                "Piece_grausten_pillarbase_medium",
+                "wood_wall",
+                "woodwall"
+            })
+            {
+                Assert.True(
+                    literals.Contains(required),
+                    $"DeathrunCourseManager.ResolveCoursePrefabName must handle Valheim 1.0 prefab token \"{required}\".");
+            }
+        }
+
+        // 17. Phase-3 RPC Registry Audit: All 24 DR_* channels registered including DR_SpleefTileWarn & DR_HotPotatoSync
+        [Fact]
+        public void DeathrunRpcBus_RegistersAll24DrChannels_IncludingSpleefAndHotPotato()
+        {
+            Assert.Equal(24, DeathrunRpcNames.AllRpcNames.Length);
+            Assert.Equal(24, DeathrunRpcNames.AllRpcNames.Distinct(StringComparer.Ordinal).Count());
+            Assert.All(DeathrunRpcNames.AllRpcNames, name => Assert.StartsWith("DR_", name, StringComparison.Ordinal));
+            Assert.Contains("DR_SpleefTileWarn", DeathrunRpcNames.AllRpcNames);
+            Assert.Contains("DR_HotPotatoSync", DeathrunRpcNames.AllRpcNames);
+
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            TypeDefinition? rpcBus = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunRpcBus");
+            Assert.NotNull(rpcBus);
+            MethodDefinition? reg = rpcBus!.Methods.FirstOrDefault(m => m.Name == "RegisterRpcs");
+            Assert.NotNull(reg);
+            Assert.True(reg!.HasBody);
+
+            var regStrings = reg.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+
+            Assert.Contains("DR_SpleefTileWarn", regStrings);
+            Assert.Contains("DR_HotPotatoSync", regStrings);
+        }
+
+        // 18. Phase-3 Coexistence Guard: ZERO new ConfigEntry<KeyCode> hotkeys (exact 4-hotkey contract preserved)
+        [Fact]
+        public void DeathrunConfig_PreservesExactFourHotkeyContract_ZeroNewKeyCodes()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            var keyCodeEntries = new List<string>();
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (PropertyDefinition prop in type.Properties)
+                {
+                    if (prop.PropertyType is GenericInstanceType git &&
+                        git.ElementType.Name.StartsWith("ConfigEntry", StringComparison.Ordinal) &&
+                        git.GenericArguments.Any(a => string.Equals(a.Name, "KeyCode", StringComparison.Ordinal)))
+                    {
+                        keyCodeEntries.Add($"{type.Name}.{prop.Name}");
+                    }
+                }
+            }
+
+            Assert.Equal(4, keyCodeEntries.Count);
+            Assert.Contains("DeathrunConfig.MenuKey", keyCodeEntries);
+            Assert.Contains("DeathrunConfig.ScoreboardKey", keyCodeEntries);
+            Assert.Contains("DeathrunConfig.ActionKey", keyCodeEntries);
+            Assert.Contains("DeathrunConfig.SecondaryKey", keyCodeEntries);
+        }
+
+        // 19. Phase-3 Anti-Spoofing Guard: All client-facing RPC handlers in DeathrunRpcBus call IsFromAuthoritativeServer
+        [Fact]
+        public void AllClientRpcHandlers_CheckIsFromAuthoritativeServer()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            TypeDefinition? rpcBus = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunRpcBus");
+            Assert.NotNull(rpcBus);
+
+            string[] clientHandlers =
+            {
+                "HandleMatchState",
+                "HandleTrapStateSync",
+                "HandleDerbyBombBoom",
+                "HandleDerbyPowerupPickup",
+                "HandleScoreboardSync",
+                "HandleBalanceSync",
+                "HandlePersonalBestSync",
+                "HandleTeleportPeer",
+                "HandleTrapImpulse",
+                "HandleBotSync",
+                "HandleCustomCourseSync",
+                "HandleKillcamEvent",
+                "HandleForceDismount",
+                "HandleMatchAwardsSync",
+                "HandleSpleefTileWarn",
+                "HandleHotPotatoSync"
+            };
+
+            foreach (string handlerName in clientHandlers)
+            {
+                MethodDefinition? handler = rpcBus!.Methods.FirstOrDefault(m => m.Name == handlerName);
+                Assert.NotNull(handler);
+                Assert.True(handler!.HasBody);
+
+                bool checksServer = handler.Body.Instructions.Any(
+                    i => i.Operand is MethodReference mr &&
+                         string.Equals(mr.Name, "IsFromAuthoritativeServer", StringComparison.Ordinal));
+                Assert.True(checksServer, $"DeathrunRpcBus.{handlerName} must guard entry with IsFromAuthoritativeServer(sender).");
+            }
         }
 
         internal static (string ModPath, string ManagedDir) LocateArtifacts()

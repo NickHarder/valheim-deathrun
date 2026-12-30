@@ -328,6 +328,14 @@ namespace ValheimDeathrun.Core
         }
     }
 
+    public enum DerbyGridLayoutKind
+    {
+        Standard = 0,
+        MagmaDonut = 1,
+        BifrostIslands = 2,
+        ShatterRink = 3
+    }
+
     public sealed class DerbyDetonationResult
     {
         public List<DerbyBombRecord> DetonatedBombs { get; } = new List<DerbyBombRecord>();
@@ -337,8 +345,10 @@ namespace ValheimDeathrun.Core
     }
 
     /// <summary>
-    /// Pure-C# 3-tier x 11x11 multi-tier grid simulation for Ice-Skate &amp; Basalt Knockback Derby.
-    /// Supports cardinal cross-blast MelonBombs, instant chain detonation, Ice (1-hit) vs Ashstone (2-hit) tiles,
+    /// Pure-C# 3-tier x 11x11 multi-tier grid simulation for Ice-Skate &amp; Basalt Knockback Derby,
+    /// Runic Spleef, and Hot Potato.
+    /// Supports carved layout masks (preserving the exact 3x11x11 363-cell / 46-byte bitmask contract),
+    /// cardinal cross-blast MelonBombs, instant chain detonation, Ice (1-hit) vs Ashstone (2-hit) tiles,
     /// powerup drops, and Sudden Death outer-ring crumbling. Never uses Queue&lt;T&gt;.
     /// </summary>
     public sealed class DerbyGridSimulation
@@ -359,6 +369,7 @@ namespace ValheimDeathrun.Core
         public int Tiers { get; }
         public int Rows { get; }
         public int Cols { get; }
+        public DerbyGridLayoutKind LayoutKind { get; private set; } = DerbyGridLayoutKind.Standard;
         public float PowerupDropChance { get; set; }
         public int CurrentSuddenDeathRing { get; private set; }
 
@@ -373,7 +384,8 @@ namespace ValheimDeathrun.Core
             float baseY = DeathrunConstants.CourseAltitudeY,
             float originZ = DeathrunConstants.CourseCenterZ,
             float powerupDropChance = 0.28f,
-            int randomSeed = 1337)
+            int randomSeed = 1337,
+            DerbyGridLayoutKind layoutKind = DerbyGridLayoutKind.Standard)
         {
             Tiers = Math.Max(1, tiers);
             Rows = Math.Max(3, rows);
@@ -412,6 +424,285 @@ namespace ValheimDeathrun.Core
                     }
                 }
             }
+
+            if (layoutKind != DerbyGridLayoutKind.Standard)
+            {
+                ApplyLayoutKind(layoutKind);
+            }
+        }
+
+        public static DerbyGridLayoutKind ResolveLayoutKind(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return DerbyGridLayoutKind.Standard;
+            }
+
+            string t = courseName.Trim();
+            if (string.Equals(t, "AshlandsMagmaDonut", StringComparison.OrdinalIgnoreCase) ||
+                t.IndexOf("MagmaDonut", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return DerbyGridLayoutKind.MagmaDonut;
+            }
+
+            if (string.Equals(t, "BifrostIslandPads", StringComparison.OrdinalIgnoreCase) ||
+                t.IndexOf("IslandPads", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                t.IndexOf("BifrostIsland", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return DerbyGridLayoutKind.BifrostIslands;
+            }
+
+            if (string.Equals(t, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase) ||
+                t.IndexOf("ShatterRink", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return DerbyGridLayoutKind.ShatterRink;
+            }
+
+            return DerbyGridLayoutKind.Standard;
+        }
+
+        /// <summary>
+        /// Pre-carves the 3x11x11 grid to match a themed arena layout while strictly
+        /// preserving the exact 363-cell / 46-byte bitmask contract.
+        /// </summary>
+        public void ApplyLayoutKind(DerbyGridLayoutKind layoutKind)
+        {
+            LayoutKind = layoutKind;
+            int midRow = Rows / 2;
+            int midCol = Cols / 2;
+
+            for (int t = 0; t < Tiers; t++)
+            {
+                for (int r = 0; r < Rows; r++)
+                {
+                    for (int c = 0; c < Cols; c++)
+                    {
+                        DerbyGridCell cell = _grid[t, r, c];
+                        bool defaultAshstone = ((r + c + t) % 2) == 1;
+                        cell.IsAshstone = defaultAshstone;
+                        cell.Hp = defaultAshstone ? 2 : 1;
+                        cell.IsDestroyed = false;
+                        cell.Powerup = null;
+
+                        switch (layoutKind)
+                        {
+                            case DerbyGridLayoutKind.MagmaDonut:
+                            {
+                                bool inCenterPit = r >= (midRow - 1) && r <= (midRow + 1) &&
+                                                   c >= (midCol - 1) && c <= (midCol + 1);
+                                bool inCornerChamfer =
+                                    (r + c <= 1) ||
+                                    (r + (Cols - 1 - c) <= 1) ||
+                                    ((Rows - 1 - r) + c <= 1) ||
+                                    ((Rows - 1 - r) + (Cols - 1 - c) <= 1);
+                                if (inCenterPit || inCornerChamfer)
+                                {
+                                    cell.IsDestroyed = true;
+                                    cell.Hp = 0;
+                                }
+                                break;
+                            }
+
+                            case DerbyGridLayoutKind.BifrostIslands:
+                            {
+                                bool onCrossTrench = (r == midRow) || (c == midCol);
+                                if (onCrossTrench)
+                                {
+                                    bool isBridge =
+                                        (r == midRow && (c == 2 || c == Cols - 3)) ||
+                                        (c == midCol && (r == 2 || r == Rows - 3));
+                                    if (isBridge)
+                                    {
+                                        cell.IsDestroyed = false;
+                                        cell.IsAshstone = true;
+                                        cell.Hp = 2;
+                                    }
+                                    else
+                                    {
+                                        cell.IsDestroyed = true;
+                                        cell.Hp = 0;
+                                    }
+                                }
+                                break;
+                            }
+
+                            case DerbyGridLayoutKind.ShatterRink:
+                            {
+                                bool isCorner =
+                                    (r == 0 && c == 0) ||
+                                    (r == 0 && c == Cols - 1) ||
+                                    (r == Rows - 1 && c == 0) ||
+                                    (r == Rows - 1 && c == Cols - 1);
+                                if (isCorner)
+                                {
+                                    cell.IsDestroyed = true;
+                                    cell.Hp = 0;
+                                }
+                                else
+                                {
+                                    bool isAnchor =
+                                        ((r == 2 || r == Rows - 3) && (c == 2 || c == Cols - 3)) ||
+                                        ((r == 0 || r == Rows - 1) && c == midCol) ||
+                                        (r == midRow && (c == 0 || c == Cols - 1));
+                                    cell.IsAshstone = isAnchor;
+                                    cell.Hp = isAnchor ? 2 : 1;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Deterministically collects intact Tier-0 spawn cells sorted angularly around grid center,
+        /// preferring mid-ring cells (radius 2.5..4.2 tiles) so skaters never spawn over carved center pits
+        /// or extreme perimeter cliff edges. Never uses Queue&lt;T&gt;.
+        /// </summary>
+        public List<DerbyGridCell> PickIntactTier0SpawnCells(int count)
+        {
+            var result = new List<DerbyGridCell>(Math.Max(0, count));
+            if (count <= 0)
+            {
+                return result;
+            }
+
+            List<DerbyGridCell> pool = BuildSortedIntactTier0Pool();
+            if (pool.Count == 0)
+            {
+                return result;
+            }
+
+            var used = new bool[pool.Count];
+            for (int slot = 0; slot < count; slot++)
+            {
+                int idx = SelectSpreadPoolIndex(slot, pool.Count);
+                if (slot < pool.Count)
+                {
+                    int probe = 0;
+                    while (used[idx] && probe < pool.Count)
+                    {
+                        idx = (idx + 1) % pool.Count;
+                        probe++;
+                    }
+
+                    used[idx] = true;
+                }
+
+                result.Add(pool[idx]);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Picks a safe intact Tier-0 world spawn position for the given skater slot index relative
+        /// to <paramref name="origin"/>, ensuring carved layouts with void centers spawn skaters safely.
+        /// </summary>
+        public bool TryPickIntactTier0SpawnPosition(int slotIndex, Vec3Data origin, out Vec3Data worldPos)
+        {
+            float tier0Y = origin.Y + ((Tiers - 1) * DefaultTierSpacingY) + 0.8f;
+            List<DerbyGridCell> pool = BuildSortedIntactTier0Pool();
+            if (pool.Count == 0)
+            {
+                worldPos = new Vec3Data(origin.X, tier0Y, origin.Z);
+                return false;
+            }
+
+            int idx = SelectSpreadPoolIndex(slotIndex, pool.Count);
+            DerbyGridCell chosen = pool[idx];
+            float halfRow = (Rows - 1) * 0.5f;
+            float halfCol = (Cols - 1) * 0.5f;
+            worldPos = new Vec3Data(
+                origin.X + ((chosen.Col - halfCol) * DefaultTileSpacing),
+                tier0Y,
+                origin.Z + ((chosen.Row - halfRow) * DefaultTileSpacing));
+            return true;
+        }
+
+#if !UNIT_TESTS
+        public bool TryPickIntactTier0SpawnPosition(int slotIndex, UnityEngine.Vector3 origin, out UnityEngine.Vector3 worldPos)
+        {
+            bool ok = TryPickIntactTier0SpawnPosition(
+                slotIndex,
+                new Vec3Data(origin.x, origin.y, origin.z),
+                out Vec3Data purePos);
+            worldPos = new UnityEngine.Vector3(purePos.X, purePos.Y, purePos.Z);
+            return ok;
+        }
+#endif
+
+        private List<DerbyGridCell> BuildSortedIntactTier0Pool()
+        {
+            float halfRow = (Rows - 1) * 0.5f;
+            float halfCol = (Cols - 1) * 0.5f;
+            var ringCells = new List<DerbyGridCell>(48);
+            var fallbackCells = new List<DerbyGridCell>(Rows * Cols);
+
+            for (int r = 0; r < Rows; r++)
+            {
+                for (int c = 0; c < Cols; c++)
+                {
+                    DerbyGridCell cell = _grid[0, r, c];
+                    if (cell == null || cell.IsDestroyed)
+                    {
+                        continue;
+                    }
+
+                    fallbackCells.Add(cell);
+                    float dr = r - halfRow;
+                    float dc = c - halfCol;
+                    float dist = (float)Math.Sqrt((dr * dr) + (dc * dc));
+                    if (dist >= 2.5f && dist <= 4.25f)
+                    {
+                        ringCells.Add(cell);
+                    }
+                }
+            }
+
+            List<DerbyGridCell> pool = ringCells.Count > 0 ? ringCells : fallbackCells;
+            pool.Sort((a, b) =>
+            {
+                double angA = Math.Atan2(a.Row - halfRow, a.Col - halfCol);
+                double angB = Math.Atan2(b.Row - halfRow, b.Col - halfCol);
+                int cmp = angA.CompareTo(angB);
+                if (cmp != 0) return cmp;
+                cmp = a.Row.CompareTo(b.Row);
+                return cmp != 0 ? cmp : a.Col.CompareTo(b.Col);
+            });
+
+            return pool;
+        }
+
+        private static int SelectSpreadPoolIndex(int slotIndex, int poolCount)
+        {
+            if (poolCount <= 1)
+            {
+                return 0;
+            }
+
+            int safeSlot = slotIndex < 0 ? (-slotIndex) : slotIndex;
+            // Base-2 van der Corput radical inverse spreads sequential slots evenly around the ring
+            // (0°, 180°, 90°, 270°, 45°, 225°, ...).
+            double frac = 0.0;
+            double denom = 1.0;
+            int n = safeSlot;
+            while (n > 0)
+            {
+                denom *= 2.0;
+                if ((n & 1) != 0)
+                {
+                    frac += 1.0 / denom;
+                }
+
+                n >>= 1;
+            }
+
+            int idx = (int)Math.Floor(frac * poolCount);
+            if (idx < 0) idx = 0;
+            if (idx >= poolCount) idx = poolCount - 1;
+            return idx;
         }
 
         public bool IsInBounds(int tier, int row, int col)
@@ -801,6 +1092,856 @@ namespace ValheimDeathrun.Core
             }
 
             return v > 1f ? 1f : v;
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // v1.2.0 Pure-C# RunicSpleef & HotPotato Submode Simulations (ZERO Queue<T>)
+    // ------------------------------------------------------------------------
+
+    public sealed class SpleefDecayEntry
+    {
+        public int CellIndex { get; set; }
+        public int Tier { get; set; }
+        public int Row { get; set; }
+        public int Col { get; set; }
+        public float RemainingSec { get; set; }
+        public float TotalSec { get; set; }
+    }
+
+    public sealed class SpleefTickResult
+    {
+        public List<int> WarningStartedCellIndices { get; } = new List<int>();
+        public List<SpleefDecayEntry> NewlyTriggered { get; } = new List<SpleefDecayEntry>();
+        public List<int> NewlyCrumbledCellIndices { get; } = new List<int>();
+        public List<DerbyGridCell> NewlyCrumbledCells { get; } = new List<DerbyGridCell>();
+    }
+
+    /// <summary>
+    /// Pure-C# Runic Spleef simulation backed by <see cref="DerbyGridSimulation"/>.
+    /// Uses flat arrays + <see cref="List{T}"/> active indices (ZERO Queue&lt;T&gt;) to drive
+    /// 0.55s step-on tile decay, warning emissions, crumbles into the 46-byte bitmask, and
+    /// 1.8s Frost-Pick Chisel cooldowns.
+    /// </summary>
+    public sealed class RunicSpleefSimulation
+    {
+        public const float DefaultTileDecaySec = 0.55f;
+        public const float DefaultChiselCooldownSec = 1.8f;
+        public const float DefaultChiselRangeMeters = 4.2f;
+        public const float DefaultChiselKnockbackForce = 9.5f;
+
+        private readonly DerbyGridSimulation _grid;
+        private readonly int _totalCells;
+        private readonly bool[] _isDecaying;
+        private readonly float[] _remainingSec;
+        private readonly float[] _totalSec;
+        private readonly List<int> _activeDecayIndices = new List<int>(64);
+        private readonly List<int> _pendingWarnIndices = new List<int>(32);
+        private readonly Dictionary<string, float> _chiselCooldowns =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _cooldownKeysScratch = new List<string>(16);
+
+        public DerbyGridSimulation Grid => _grid;
+        public float TileDecaySec { get; set; }
+        public float ChiselCooldownSec { get; set; }
+        public int ActiveDecayCount => _activeDecayIndices.Count;
+
+        public RunicSpleefSimulation(
+            DerbyGridSimulation grid,
+            float tileDecaySec = DefaultTileDecaySec,
+            float chiselCooldownSec = DefaultChiselCooldownSec)
+        {
+            _grid = grid ?? throw new ArgumentNullException(nameof(grid));
+            TileDecaySec = tileDecaySec > 0.05f ? tileDecaySec : DefaultTileDecaySec;
+            ChiselCooldownSec = chiselCooldownSec >= 0.1f ? chiselCooldownSec : DefaultChiselCooldownSec;
+
+            _totalCells = _grid.Tiers * _grid.Rows * _grid.Cols;
+            _isDecaying = new bool[_totalCells];
+            _remainingSec = new float[_totalCells];
+            _totalSec = new float[_totalCells];
+
+            NormalizeAllIntactTilesToOneHp();
+        }
+
+        public void NormalizeAllIntactTilesToOneHp()
+        {
+            IReadOnlyList<DerbyGridCell> cells = _grid.AllCells;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                DerbyGridCell c = cells[i];
+                if (c != null && !c.IsDestroyed)
+                {
+                    c.Hp = 1;
+                    c.Powerup = null;
+                }
+            }
+        }
+
+        public int PackIndex(int tier, int row, int col)
+        {
+            return ((tier * _grid.Rows) + row) * _grid.Cols + col;
+        }
+
+        public void UnpackIndex(int cellIndex, out int tier, out int row, out int col)
+        {
+            int perTier = _grid.Rows * _grid.Cols;
+            tier = cellIndex / perTier;
+            int rem = cellIndex % perTier;
+            row = rem / _grid.Cols;
+            col = rem % _grid.Cols;
+        }
+
+        public bool IsCellDecaying(int tier, int row, int col)
+        {
+            if (!_grid.IsInBounds(tier, row, col))
+            {
+                return false;
+            }
+
+            int idx = PackIndex(tier, row, col);
+            return idx >= 0 && idx < _totalCells && _isDecaying[idx];
+        }
+
+        public float GetCellDecayRemaining(int tier, int row, int col)
+        {
+            if (!_grid.IsInBounds(tier, row, col))
+            {
+                return 0f;
+            }
+
+            int idx = PackIndex(tier, row, col);
+            return (idx >= 0 && idx < _totalCells && _isDecaying[idx]) ? _remainingSec[idx] : 0f;
+        }
+
+        public float GetChiselCooldown(string peerId)
+        {
+            string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            if (string.IsNullOrEmpty(norm))
+            {
+                return 0f;
+            }
+
+            return _chiselCooldowns.TryGetValue(norm, out float cd) ? Math.Max(0f, cd) : 0f;
+        }
+
+        public bool TriggerFootstepDecay(int tier, int row, int col, out SpleefDecayEntry entry)
+        {
+            entry = null;
+            if (!_grid.IsInBounds(tier, row, col))
+            {
+                return false;
+            }
+
+            DerbyGridCell cell = _grid.GetCell(tier, row, col);
+            if (cell == null || cell.IsDestroyed)
+            {
+                return false;
+            }
+
+            int idx = PackIndex(tier, row, col);
+            if (idx < 0 || idx >= _totalCells || _isDecaying[idx])
+            {
+                return false;
+            }
+
+            _isDecaying[idx] = true;
+            _remainingSec[idx] = TileDecaySec;
+            _totalSec[idx] = TileDecaySec;
+            _activeDecayIndices.Add(idx);
+            _pendingWarnIndices.Add(idx);
+
+            entry = new SpleefDecayEntry
+            {
+                CellIndex = idx,
+                Tier = tier,
+                Row = row,
+                Col = col,
+                RemainingSec = TileDecaySec,
+                TotalSec = TileDecaySec
+            };
+            return true;
+        }
+
+        public SpleefTickResult Tick(float dt)
+        {
+            var result = new SpleefTickResult();
+            float step = dt > 0f ? dt : 0f;
+
+            // Emit warning-started cell indices queued since previous tick
+            for (int i = 0; i < _pendingWarnIndices.Count; i++)
+            {
+                int idx = _pendingWarnIndices[i];
+                if (idx >= 0 && idx < _totalCells && _isDecaying[idx])
+                {
+                    UnpackIndex(idx, out int t, out int r, out int c);
+                    result.WarningStartedCellIndices.Add(idx);
+                    result.NewlyTriggered.Add(new SpleefDecayEntry
+                    {
+                        CellIndex = idx,
+                        Tier = t,
+                        Row = r,
+                        Col = c,
+                        RemainingSec = _remainingSec[idx],
+                        TotalSec = _totalSec[idx]
+                    });
+                }
+            }
+
+            _pendingWarnIndices.Clear();
+
+            // Tick chisel cooldowns
+            if (step > 0f && _chiselCooldowns.Count > 0)
+            {
+                _cooldownKeysScratch.Clear();
+                foreach (string key in _chiselCooldowns.Keys)
+                {
+                    _cooldownKeysScratch.Add(key);
+                }
+
+                for (int i = 0; i < _cooldownKeysScratch.Count; i++)
+                {
+                    string key = _cooldownKeysScratch[i];
+                    float next = _chiselCooldowns[key] - step;
+                    if (next <= 0f)
+                    {
+                        _chiselCooldowns.Remove(key);
+                    }
+                    else
+                    {
+                        _chiselCooldowns[key] = next;
+                    }
+                }
+            }
+
+            // Advance active decay countdowns and crumble expired cells
+            for (int i = _activeDecayIndices.Count - 1; i >= 0; i--)
+            {
+                int idx = _activeDecayIndices[i];
+                if (!_isDecaying[idx])
+                {
+                    _activeDecayIndices.RemoveAt(i);
+                    continue;
+                }
+
+                _remainingSec[idx] -= step;
+                if (_remainingSec[idx] <= 0f)
+                {
+                    _isDecaying[idx] = false;
+                    _remainingSec[idx] = 0f;
+                    _activeDecayIndices.RemoveAt(i);
+
+                    UnpackIndex(idx, out int t, out int r, out int c);
+                    DerbyGridCell cell = _grid.GetCell(t, r, c);
+                    if (cell != null && !cell.IsDestroyed)
+                    {
+                        cell.IsDestroyed = true;
+                        cell.Hp = 0;
+                        cell.Powerup = null;
+                        result.NewlyCrumbledCellIndices.Add(idx);
+                        result.NewlyCrumbledCells.Add(cell);
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        public bool TryChiselTile(
+            string peerId,
+            int tier,
+            int row,
+            int col,
+            out DerbyGridCell chiseledCell,
+            out int chiseledCellIndex)
+        {
+            chiseledCell = null;
+            chiseledCellIndex = -1;
+
+            string normPeer = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            if (string.IsNullOrEmpty(normPeer) || GetChiselCooldown(normPeer) > 0.001f)
+            {
+                return false;
+            }
+
+            if (!_grid.IsInBounds(tier, row, col))
+            {
+                return false;
+            }
+
+            DerbyGridCell cell = _grid.GetCell(tier, row, col);
+            if (cell == null || cell.IsDestroyed)
+            {
+                return false;
+            }
+
+            int idx = PackIndex(tier, row, col);
+            if (idx >= 0 && idx < _totalCells && _isDecaying[idx])
+            {
+                _isDecaying[idx] = false;
+                _remainingSec[idx] = 0f;
+            }
+
+            cell.IsDestroyed = true;
+            cell.Hp = 0;
+            cell.Powerup = null;
+            _chiselCooldowns[normPeer] = ChiselCooldownSec;
+
+            chiseledCell = cell;
+            chiseledCellIndex = idx;
+            return true;
+        }
+
+        public float[,] BuildDecayRemainingMap(int tier)
+        {
+            var map = new float[_grid.Rows, _grid.Cols];
+            if (tier < 0 || tier >= _grid.Tiers)
+            {
+                return map;
+            }
+
+            for (int r = 0; r < _grid.Rows; r++)
+            {
+                for (int c = 0; c < _grid.Cols; c++)
+                {
+                    int idx = PackIndex(tier, r, c);
+                    if (_isDecaying[idx])
+                    {
+                        map[r, c] = Math.Max(0.01f, _remainingSec[idx]);
+                    }
+                }
+            }
+
+            return map;
+        }
+    }
+
+    public sealed class HotPotatoHolderState
+    {
+        public string PeerId { get; set; } = string.Empty;
+        public float FuseRemainingSec { get; set; }
+        public float FuseMaxSec { get; set; }
+        public string LastPasserPeerId { get; set; } = string.Empty;
+        public float PassBackImmunitySec { get; set; }
+    }
+
+    public sealed class HotPotatoPassEvent
+    {
+        public int ArcId { get; set; }
+        public string FromPeerId { get; set; } = string.Empty;
+        public string ToPeerId { get; set; } = string.Empty;
+        public Vec3Data FromPos { get; set; }
+        public Vec3Data ToPos { get; set; }
+    }
+
+    public sealed class HotPotatoTickResult
+    {
+        public List<string> EliminatedPeerIds { get; } = new List<string>();
+        public bool StartedNewCycle { get; set; }
+        public bool RoundComplete { get; set; }
+        public string WinnerPeerId { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// Pure-C# Hot Potato (Cursed Surtling Core) simulation:
+    /// 1 or 2 holders (>= 7 alive -> 2 holders), shrinking fuse (15s -> 7s floor),
+    /// +18% holder sprint multiplier, 0.75s pass-back immunity, 4.2m pass radius,
+    /// 1-per-fuse clean-runner Smoke Juke, and holder elimination -> next fuse -> last-standing win.
+    /// Never uses Queue&lt;T&gt;.
+    /// </summary>
+    public sealed class HotPotatoSimulation
+    {
+        public const float DefaultInitialFuseSec = 15.0f;
+        public const float DefaultFuseShrinkPerCycleSec = 1.5f;
+        public const float DefaultFuseFloorSec = 7.0f;
+        public const float DefaultHolderSprintMultiplier = 1.18f;
+        public const float DefaultPassBackImmunitySec = 0.75f;
+        public const float DefaultPassRadiusMeters = 4.2f;
+        public const float DefaultJukeCooldownSec = 6.0f;
+        public const float MinClutchPassFuseFloorSec = 0.35f;
+        public const int DualHolderPlayerThreshold = 7;
+
+        private readonly Random _rng;
+        private readonly List<HotPotatoHolderState> _holders = new List<HotPotatoHolderState>(4);
+        private readonly List<string> _previousInitialHolders = new List<string>(4);
+        private readonly HashSet<string> _usedJukePeers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _jukeCooldowns =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _jukeKeyScratch = new List<string>(16);
+        private int _nextArcId = 1;
+
+        public float InitialFuseSec { get; set; }
+        public float FuseShrinkPerCycleSec { get; set; }
+        public float FuseFloorSec { get; set; }
+        public float HolderSprintMultiplier { get; set; }
+        public float PassBackImmunitySec { get; set; }
+        public float PassRadiusMeters { get; set; }
+        public float JukeCooldownSec { get; set; }
+
+        public int CycleIndex { get; private set; }
+        public bool IsRoundComplete { get; private set; }
+        public string WinnerPeerId { get; private set; } = string.Empty;
+        public HotPotatoPassEvent LastPassEvent { get; private set; }
+        public IReadOnlyList<HotPotatoHolderState> ActiveHolders => _holders;
+
+        public HotPotatoSimulation(
+            int randomSeed = 4242,
+            float initialFuseSec = DefaultInitialFuseSec,
+            float fuseShrinkPerCycleSec = DefaultFuseShrinkPerCycleSec,
+            float fuseFloorSec = DefaultFuseFloorSec,
+            float passRadiusMeters = DefaultPassRadiusMeters,
+            float passBackImmunitySec = DefaultPassBackImmunitySec,
+            float holderSprintMultiplier = DefaultHolderSprintMultiplier)
+        {
+            _rng = new Random(randomSeed);
+            InitialFuseSec = initialFuseSec >= 3f ? initialFuseSec : DefaultInitialFuseSec;
+            FuseShrinkPerCycleSec = fuseShrinkPerCycleSec >= 0f ? fuseShrinkPerCycleSec : DefaultFuseShrinkPerCycleSec;
+            FuseFloorSec = fuseFloorSec >= 2f ? fuseFloorSec : DefaultFuseFloorSec;
+            PassRadiusMeters = passRadiusMeters >= 1f ? passRadiusMeters : DefaultPassRadiusMeters;
+            PassBackImmunitySec = passBackImmunitySec >= 0f ? passBackImmunitySec : DefaultPassBackImmunitySec;
+            HolderSprintMultiplier = holderSprintMultiplier >= 1f ? holderSprintMultiplier : DefaultHolderSprintMultiplier;
+            JukeCooldownSec = DefaultJukeCooldownSec;
+        }
+
+        public float ComputeFuseForCycle(int cycleIndex)
+        {
+            int safeCycle = Math.Max(0, cycleIndex);
+            float shrunk = InitialFuseSec - (FuseShrinkPerCycleSec * safeCycle);
+            return Math.Max(FuseFloorSec, shrunk);
+        }
+
+        public bool StartNextCycle(IReadOnlyList<string> alivePeerIds, int? forcedHolderCount = null)
+        {
+            _holders.Clear();
+            _usedJukePeers.Clear();
+            _jukeCooldowns.Clear();
+
+            List<string> alive = CollectNormalizedUniquePeers(alivePeerIds);
+            if (alive.Count <= 1)
+            {
+                IsRoundComplete = true;
+                WinnerPeerId = alive.Count == 1 ? alive[0] : string.Empty;
+                return false;
+            }
+
+            IsRoundComplete = false;
+            WinnerPeerId = string.Empty;
+
+            int maxAllowedHolders = Math.Min(2, alive.Count - 1);
+            int targetHolders = forcedHolderCount.HasValue
+                ? Math.Max(1, Math.Min(maxAllowedHolders, forcedHolderCount.Value))
+                : (alive.Count >= DualHolderPlayerThreshold ? 2 : 1);
+            targetHolders = Math.Min(targetHolders, maxAllowedHolders);
+
+            float fuseSec = ComputeFuseForCycle(CycleIndex);
+            var candidates = new List<string>(alive.Count);
+
+            // Prefer players who did not start the immediately preceding cycle as holders
+            for (int i = 0; i < alive.Count; i++)
+            {
+                if (!ContainsPeer(_previousInitialHolders, alive[i]))
+                {
+                    candidates.Add(alive[i]);
+                }
+            }
+
+            if (candidates.Count < targetHolders)
+            {
+                candidates.Clear();
+                candidates.AddRange(alive);
+            }
+
+            _previousInitialHolders.Clear();
+            for (int h = 0; h < targetHolders && candidates.Count > 0; h++)
+            {
+                int pickIdx = _rng.Next(0, candidates.Count);
+                string chosen = candidates[pickIdx];
+                candidates.RemoveAt(pickIdx);
+                _previousInitialHolders.Add(chosen);
+                _holders.Add(new HotPotatoHolderState
+                {
+                    PeerId = chosen,
+                    FuseRemainingSec = fuseSec,
+                    FuseMaxSec = fuseSec,
+                    LastPasserPeerId = string.Empty,
+                    PassBackImmunitySec = 0f
+                });
+            }
+
+            return _holders.Count > 0;
+        }
+
+        public bool IsHolder(string peerId)
+        {
+            return TryGetHolderState(peerId, out _);
+        }
+
+        public bool TryGetHolderState(string peerId, out HotPotatoHolderState state)
+        {
+            state = null;
+            string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            if (string.IsNullOrEmpty(norm))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _holders.Count; i++)
+            {
+                if (DeathrunPeerIdHelper.AreSamePeer(_holders[i].PeerId, norm))
+                {
+                    state = _holders[i];
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public float GetPrimaryFuseRemaining()
+        {
+            if (_holders.Count == 0)
+            {
+                return 0f;
+            }
+
+            float minFuse = _holders[0].FuseRemainingSec;
+            for (int i = 1; i < _holders.Count; i++)
+            {
+                if (_holders[i].FuseRemainingSec < minFuse)
+                {
+                    minFuse = _holders[i].FuseRemainingSec;
+                }
+            }
+
+            return Math.Max(0f, minFuse);
+        }
+
+        public float GetPrimaryFuseMax()
+        {
+            if (_holders.Count == 0)
+            {
+                return ComputeFuseForCycle(CycleIndex);
+            }
+
+            float minFuse = _holders[0].FuseRemainingSec;
+            float maxForMin = _holders[0].FuseMaxSec;
+            for (int i = 1; i < _holders.Count; i++)
+            {
+                if (_holders[i].FuseRemainingSec < minFuse)
+                {
+                    minFuse = _holders[i].FuseRemainingSec;
+                    maxForMin = _holders[i].FuseMaxSec;
+                }
+            }
+
+            return Math.Max(1f, maxForMin);
+        }
+
+        public bool TryPassCore(
+            string fromPeerId,
+            string toPeerId,
+            Vec3Data fromPos,
+            Vec3Data toPos,
+            IReadOnlyList<string> alivePeerIds,
+            out HotPotatoPassEvent passEvent,
+            float rangeToleranceMeters = 0f)
+        {
+            passEvent = null;
+            string normFrom = DeathrunPeerIdHelper.NormalizePeerId(fromPeerId);
+            string normTo = DeathrunPeerIdHelper.NormalizePeerId(toPeerId);
+            if (string.IsNullOrEmpty(normFrom) ||
+                string.IsNullOrEmpty(normTo) ||
+                DeathrunPeerIdHelper.AreSamePeer(normFrom, normTo))
+            {
+                return false;
+            }
+
+            if (!TryGetHolderState(normFrom, out HotPotatoHolderState holder))
+            {
+                return false;
+            }
+
+            if (IsHolder(normTo))
+            {
+                return false;
+            }
+
+            if (alivePeerIds != null && !ContainsPeer(alivePeerIds, normTo))
+            {
+                return false;
+            }
+
+            float maxDist = PassRadiusMeters + Math.Max(0f, rangeToleranceMeters);
+            if (Vec3Data.Distance(fromPos, toPos) > maxDist)
+            {
+                return false;
+            }
+
+            // 0.75s pass-back immunity prevents instant ping-pong back to the previous passer
+            if (holder.PassBackImmunitySec > 0.001f &&
+                !string.IsNullOrEmpty(holder.LastPasserPeerId) &&
+                DeathrunPeerIdHelper.AreSamePeer(holder.LastPasserPeerId, normTo))
+            {
+                return false;
+            }
+
+            holder.PeerId = normTo;
+            holder.LastPasserPeerId = normFrom;
+            holder.PassBackImmunitySec = PassBackImmunitySec;
+            if (holder.FuseRemainingSec < MinClutchPassFuseFloorSec)
+            {
+                holder.FuseRemainingSec = MinClutchPassFuseFloorSec;
+            }
+
+            passEvent = new HotPotatoPassEvent
+            {
+                ArcId = _nextArcId++,
+                FromPeerId = normFrom,
+                ToPeerId = normTo,
+                FromPos = fromPos,
+                ToPos = toPos
+            };
+            LastPassEvent = passEvent;
+            return true;
+        }
+
+        public bool CanUseJuke(string peerId)
+        {
+            string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            if (string.IsNullOrEmpty(norm) || IsHolder(norm))
+            {
+                return false;
+            }
+
+            if (_usedJukePeers.Contains(norm))
+            {
+                return false;
+            }
+
+            return !_jukeCooldowns.TryGetValue(norm, out float cd) || cd <= 0.001f;
+        }
+
+        public bool TryUseJuke(string peerId)
+        {
+            if (!CanUseJuke(peerId))
+            {
+                return false;
+            }
+
+            string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            _usedJukePeers.Add(norm);
+            _jukeCooldowns[norm] = JukeCooldownSec;
+            return true;
+        }
+
+        public float GetJukeCooldown(string peerId)
+        {
+            string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            if (string.IsNullOrEmpty(norm))
+            {
+                return 0f;
+            }
+
+            return _jukeCooldowns.TryGetValue(norm, out float cd) ? Math.Max(0f, cd) : 0f;
+        }
+
+        public List<string> CopyUsedJukePeerIds()
+        {
+            var list = new List<string>(_usedJukePeers.Count);
+            foreach (string id in _usedJukePeers)
+            {
+                list.Add(id);
+            }
+
+            return list;
+        }
+
+        public HotPotatoTickResult Tick(float dt, IReadOnlyList<string> alivePeerIds)
+        {
+            var result = new HotPotatoTickResult();
+            float step = dt > 0f ? dt : 0f;
+
+            if (step > 0f && _jukeCooldowns.Count > 0)
+            {
+                _jukeKeyScratch.Clear();
+                foreach (string k in _jukeCooldowns.Keys)
+                {
+                    _jukeKeyScratch.Add(k);
+                }
+
+                for (int i = 0; i < _jukeKeyScratch.Count; i++)
+                {
+                    string k = _jukeKeyScratch[i];
+                    float next = _jukeCooldowns[k] - step;
+                    if (next <= 0f)
+                    {
+                        _jukeCooldowns.Remove(k);
+                    }
+                    else
+                    {
+                        _jukeCooldowns[k] = next;
+                    }
+                }
+            }
+
+            for (int i = _holders.Count - 1; i >= 0; i--)
+            {
+                HotPotatoHolderState h = _holders[i];
+                if (h.PassBackImmunitySec > 0f)
+                {
+                    h.PassBackImmunitySec = Math.Max(0f, h.PassBackImmunitySec - step);
+                }
+
+                h.FuseRemainingSec -= step;
+                if (h.FuseRemainingSec <= 0f)
+                {
+                    h.FuseRemainingSec = 0f;
+                    result.EliminatedPeerIds.Add(h.PeerId);
+                    _holders.RemoveAt(i);
+                }
+            }
+
+            if (result.EliminatedPeerIds.Count > 0)
+            {
+                List<string> remaining = CollectNormalizedUniquePeers(alivePeerIds);
+                for (int i = remaining.Count - 1; i >= 0; i--)
+                {
+                    if (ContainsPeer(result.EliminatedPeerIds, remaining[i]))
+                    {
+                        remaining.RemoveAt(i);
+                    }
+                }
+
+                if (remaining.Count <= 1)
+                {
+                    _holders.Clear();
+                    IsRoundComplete = true;
+                    WinnerPeerId = remaining.Count == 1 ? remaining[0] : string.Empty;
+                    result.RoundComplete = true;
+                    result.WinnerPeerId = WinnerPeerId;
+                }
+                else if (_holders.Count == 0)
+                {
+                    CycleIndex++;
+                    StartNextCycle(remaining);
+                    result.StartedNewCycle = true;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Handles external eliminations (e.g. void fall below DerbyKillFloorY) so the round
+        /// never stalls if a Cursed Core holder falls off the arena.
+        /// </summary>
+        public bool HandleParticipantEliminatedExternally(string peerId, IReadOnlyList<string> remainingAlivePeerIds)
+        {
+            string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
+            bool removedHolder = false;
+            float preservedFuse = 0f;
+
+            for (int i = _holders.Count - 1; i >= 0; i--)
+            {
+                if (DeathrunPeerIdHelper.AreSamePeer(_holders[i].PeerId, norm))
+                {
+                    preservedFuse = _holders[i].FuseRemainingSec;
+                    _holders.RemoveAt(i);
+                    removedHolder = true;
+                }
+            }
+
+            List<string> remaining = CollectNormalizedUniquePeers(remainingAlivePeerIds);
+            for (int i = remaining.Count - 1; i >= 0; i--)
+            {
+                if (DeathrunPeerIdHelper.AreSamePeer(remaining[i], norm))
+                {
+                    remaining.RemoveAt(i);
+                }
+            }
+
+            if (remaining.Count <= 1)
+            {
+                _holders.Clear();
+                IsRoundComplete = true;
+                WinnerPeerId = remaining.Count == 1 ? remaining[0] : string.Empty;
+                return true;
+            }
+
+            if (!removedHolder)
+            {
+                return false;
+            }
+
+            if (_holders.Count == 0)
+            {
+                CycleIndex++;
+                StartNextCycle(remaining);
+                return true;
+            }
+
+            // Dual-core case where one holder fell: assign the dropped core to a random non-holder
+            var nonHolders = new List<string>(remaining.Count);
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                if (!IsHolder(remaining[i]))
+                {
+                    nonHolders.Add(remaining[i]);
+                }
+            }
+
+            if (nonHolders.Count > 0)
+            {
+                string nextHolder = nonHolders[_rng.Next(0, nonHolders.Count)];
+                float safeFuse = Math.Max(5.0f, preservedFuse);
+                _holders.Add(new HotPotatoHolderState
+                {
+                    PeerId = nextHolder,
+                    FuseRemainingSec = safeFuse,
+                    FuseMaxSec = Math.Max(safeFuse, ComputeFuseForCycle(CycleIndex)),
+                    LastPasserPeerId = string.Empty,
+                    PassBackImmunitySec = 0f
+                });
+            }
+
+            return true;
+        }
+
+        private static List<string> CollectNormalizedUniquePeers(IReadOnlyList<string> peerIds)
+        {
+            var list = new List<string>(peerIds != null ? peerIds.Count : 0);
+            if (peerIds == null)
+            {
+                return list;
+            }
+
+            for (int i = 0; i < peerIds.Count; i++)
+            {
+                string norm = DeathrunPeerIdHelper.NormalizePeerId(peerIds[i]);
+                if (!string.IsNullOrEmpty(norm) && !ContainsPeer(list, norm))
+                {
+                    list.Add(norm);
+                }
+            }
+
+            return list;
+        }
+
+        private static bool ContainsPeer(IReadOnlyList<string> list, string peerId)
+        {
+            if (list == null || string.IsNullOrEmpty(peerId))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (DeathrunPeerIdHelper.AreSamePeer(list[i], peerId))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 
