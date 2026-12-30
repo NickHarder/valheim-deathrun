@@ -730,7 +730,7 @@ namespace ValheimDeathrun.Tests
                 Assert.NotNull(providers);
                 Assert.True(providers!.TryGetValue("Deathrun", out IDictionary<string, object>? reg));
                 Assert.Equal("Deathrun", reg!["ModId"]);
-                Assert.Equal("1.1.1", reg["Version"]);
+                Assert.Equal("1.1.2", reg["Version"]);
                 Assert.Equal("F8", reg["MenuKey"]);
 
                 // Normalize Steam_<id64>
@@ -778,7 +778,7 @@ namespace ValheimDeathrun.Tests
         [Fact]
         public void CompiledModAssembly_EnforcesV110StaticInvariantsViaMonoCecil()
         {
-            Assert.Equal("1.1.1", DeathrunConstants.PluginVersion);
+            Assert.Equal("1.1.2", DeathrunConstants.PluginVersion);
 
             var (modPath, _) = HookCheckTests.LocateArtifacts();
             using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
@@ -903,6 +903,254 @@ namespace ValheimDeathrun.Tests
             Assert.True(timeScaleViolations.Count == 0, "Multiplayer-safe Killcam invariant violated — ZERO UnityEngine.Time::set_timeScale calls allowed:\n" + string.Join("\n", timeScaleViolations));
             Assert.True(hoverableTypeCount > 0, "Expected at least one custom Hoverable implementation in ValheimDeathrun.dll.");
             Assert.True(hoverableErrors.Count == 0, "Custom Hoverable 3-method check failed:\n" + string.Join("\n", hoverableErrors));
+        }
+
+        // ====================================================================
+        // 9. v1.1.2 Hardening — DR_ObjectiveReq RPC Registration & CIL Audit
+        // ====================================================================
+
+        [Fact]
+        public void ObjectiveReqRpc_IsRegisteredInRpcBus_AndHardeningWiringVerifiedViaMonoCecil()
+        {
+            Assert.Equal("DR_ObjectiveReq", DeathrunRpcNames.ObjectiveReq);
+            Assert.Contains(DeathrunRpcNames.ObjectiveReq, DeathrunRpcNames.AllRpcNames);
+
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            TypeDefinition? rpcBusType = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunRpcBus");
+            Assert.NotNull(rpcBusType);
+
+            MethodDefinition? registerRpcs = rpcBusType!.Methods.FirstOrDefault(m => m.Name == "RegisterRpcs");
+            Assert.NotNull(registerRpcs);
+            Assert.True(registerRpcs!.HasBody);
+
+            bool loadsObjectiveReqLiteral = registerRpcs.Body.Instructions.Any(
+                i => i.OpCode == OpCodes.Ldstr && string.Equals(i.Operand as string, "DR_ObjectiveReq", StringComparison.Ordinal));
+            Assert.True(loadsObjectiveReqLiteral, "DeathrunRpcBus.RegisterRpcs must register DR_ObjectiveReq.");
+
+            bool hasSendObjectiveReq = rpcBusType.Methods.Any(m => m.Name == "SendObjectiveReq" && m.Parameters.Count == 3);
+            Assert.True(hasSendObjectiveReq, "DeathrunRpcBus must define SendObjectiveReq(byte, int, Vector3).");
+
+            bool hasSendForceDismount = rpcBusType.Methods.Any(m => m.Name == "SendForceDismount" && m.Parameters.Count == 1);
+            Assert.True(hasSendForceDismount, "DeathrunRpcBus must define unicast SendForceDismount(long).");
+
+            // Verify StopMatchServer calls RestorePrePartyHubBalanceIfNeeded and SetReferencePosition
+            TypeDefinition? stateMachineType = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunStateMachine");
+            Assert.NotNull(stateMachineType);
+
+            MethodDefinition? stopMatch = stateMachineType!.Methods.FirstOrDefault(m => m.Name == "StopMatchServer");
+            Assert.NotNull(stopMatch);
+            Assert.True(stopMatch!.HasBody);
+            bool stopRestoresBalance = stopMatch.Body.Instructions.Any(
+                i => i.Operand is MethodReference mr && mr.Name == "RestorePrePartyHubBalanceIfNeeded");
+            bool stopResetsRefPos = stopMatch.Body.Instructions.Any(
+                i => i.Operand is MethodReference mr && mr.Name == "SetReferencePosition");
+            Assert.True(stopRestoresBalance, "DeathrunStateMachine.StopMatchServer must call RestorePrePartyHubBalanceIfNeeded().");
+            Assert.True(stopResetsRefPos, "DeathrunStateMachine.StopMatchServer must reset ZNet.SetReferencePosition on headless servers.");
+
+            // Verify TickServer calls PruneDisconnectedPeersServer and TickServerPruneFallenMounts
+            MethodDefinition? tickServer = stateMachineType.Methods.FirstOrDefault(m => m.Name == "TickServer");
+            Assert.NotNull(tickServer);
+            Assert.True(tickServer!.HasBody);
+            bool tickPrunesPeers = tickServer.Body.Instructions.Any(
+                i => i.Operand is MethodReference mr && mr.Name == "PruneDisconnectedPeersServer");
+            bool tickPrunesMounts = tickServer.Body.Instructions.Any(
+                i => i.Operand is MethodReference mr && mr.Name == "TickServerPruneFallenMounts");
+            Assert.True(tickPrunesPeers, "DeathrunStateMachine.TickServer must call PruneDisconnectedPeersServer().");
+            Assert.True(tickPrunesMounts, "DeathrunStateMachine.TickServer must call DeathrunMythicTwistsController.TickServerPruneFallenMounts().");
+
+            // Verify BeginFinaleSelectionServer uses SelectFinaleLokiPeerId
+            MethodDefinition? beginFinale = stateMachineType.Methods.FirstOrDefault(m => m.Name == "BeginFinaleSelectionServer");
+            Assert.NotNull(beginFinale);
+            Assert.True(beginFinale!.HasBody);
+            bool usesAiLokiFallback = beginFinale.Body.Instructions.Any(
+                i => i.Operand is MethodReference mr && mr.Name == "SelectFinaleLokiPeerId");
+            Assert.True(usesAiLokiFallback, "DeathrunStateMachine.BeginFinaleSelectionServer must call DeathrunRoundPolicy.SelectFinaleLokiPeerId().");
+        }
+
+        // ====================================================================
+        // 10. v1.1.2 Hardening — Mid-Round Disconnect Pruning & Finale Awards
+        // ====================================================================
+
+        [Fact]
+        public void DisconnectPruning_MarksDroppedHumansDead_PreservesHostAndBots_AndResolvesFinaleDisconnects()
+        {
+            var players = new Dictionary<string, PlayerRecord>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["1001"] = new PlayerRecord { PeerId = "1001", DisplayName = "HostRunner", Role = DeathrunRole.Runner, IsAlive = true, IsBot = false },
+                ["2002"] = new PlayerRecord { PeerId = "2002", DisplayName = "RemoteLoki", Role = DeathrunRole.Loki, IsAlive = true, IsBot = false },
+                ["3003"] = new PlayerRecord { PeerId = "3003", DisplayName = "DroppedRunner", Role = DeathrunRole.Runner, IsAlive = true, IsBot = false },
+                ["bot_loki_ai"] = new PlayerRecord { PeerId = "bot_loki_ai", DisplayName = "Loki (AI)", Role = DeathrunRole.Loki, IsAlive = true, IsBot = true }
+            };
+
+            // During Running: 3003 disconnects, 2002 stays connected, 1001 is local listen-host
+            var connected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "2002" };
+            DisconnectPruneOutcome runningOutcome = DeathrunRoundPolicy.PruneDisconnectedPeers(
+                players,
+                connected,
+                localHostPeerId: "Steam_1001",
+                currentPhase: DeathrunPhase.Running,
+                finaleRunnerPeerId: string.Empty,
+                finaleLokiPeerId: string.Empty);
+
+            Assert.True(runningOutcome.AnyPruned);
+            Assert.Single(runningOutcome.PrunedPeerIds);
+            Assert.Equal("3003", runningOutcome.PrunedPeerIds[0]);
+            Assert.False(players["3003"].IsAlive);
+            Assert.True(players["3003"].IsDisconnected);
+            Assert.True(players["1001"].IsAlive);
+            Assert.False(players["1001"].IsDisconnected);
+            Assert.True(players["2002"].IsAlive);
+            Assert.True(players["bot_loki_ai"].IsAlive);
+            Assert.Equal(DeathrunRole.None, runningOutcome.FinaleWinnerOverride);
+
+            // During FinaleDuel: RemoteLoki (2002) disconnects -> immediately awards Runner victory
+            var connectedAfterLokiDrop = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            DisconnectPruneOutcome lokiDropOutcome = DeathrunRoundPolicy.PruneDisconnectedPeers(
+                players,
+                connectedAfterLokiDrop,
+                localHostPeerId: "Steam_1001",
+                currentPhase: DeathrunPhase.FinaleDuel,
+                finaleRunnerPeerId: "1001",
+                finaleLokiPeerId: "2002");
+
+            Assert.True(lokiDropOutcome.AnyPruned);
+            Assert.True(players["2002"].IsDisconnected);
+            Assert.False(players["2002"].IsAlive);
+            Assert.Equal(DeathrunRole.Runner, lokiDropOutcome.FinaleWinnerOverride);
+            Assert.Contains("Runner", lokiDropOutcome.FinaleReason, StringComparison.OrdinalIgnoreCase);
+
+            // During FinaleSelect on dedicated server (no localHostPeerId): Runner drops -> awards Loki victory
+            var dedicatedPlayers = new Dictionary<string, PlayerRecord>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["4004"] = new PlayerRecord { PeerId = "4004", DisplayName = "Runner", Role = DeathrunRole.Runner, IsAlive = true, IsBot = false },
+                ["5005"] = new PlayerRecord { PeerId = "5005", DisplayName = "Loki", Role = DeathrunRole.Loki, IsAlive = true, IsBot = false }
+            };
+            var onlyLokiConnected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "5005" };
+            DisconnectPruneOutcome runnerDropOutcome = DeathrunRoundPolicy.PruneDisconnectedPeers(
+                dedicatedPlayers,
+                onlyLokiConnected,
+                localHostPeerId: string.Empty,
+                currentPhase: DeathrunPhase.FinaleSelect,
+                finaleRunnerPeerId: "4004",
+                finaleLokiPeerId: "5005");
+
+            Assert.True(runnerDropOutcome.AnyPruned);
+            Assert.True(dedicatedPlayers["4004"].IsDisconnected);
+            Assert.Equal(DeathrunRole.Loki, runnerDropOutcome.FinaleWinnerOverride);
+        }
+
+        // ====================================================================
+        // 11. v1.1.2 Hardening — AI Loki Finale Fallback & Joust Mount Filtering
+        // ====================================================================
+
+        [Fact]
+        public void FinaleLokiSelection_PrefersHumanLoki_FallsBackToAiLoki_AndSkipsBotJoustMounts()
+        {
+            var soloPlayers = new Dictionary<string, PlayerRecord>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["1001"] = new PlayerRecord { PeerId = "1001", Role = DeathrunRole.Runner, IsAlive = true, IsBot = false },
+                ["bot_loki_ai"] = new PlayerRecord { PeerId = "bot_loki_ai", Role = DeathrunRole.Loki, IsAlive = true, IsBot = true }
+            };
+
+            // Solo runner with AI Loki falls back to bot_loki_ai
+            Assert.Equal("bot_loki_ai", DeathrunRoundPolicy.SelectFinaleLokiPeerId(soloPlayers.Values));
+            Assert.True(DeathrunRoundPolicy.ShouldSpawnJoustMount(soloPlayers, "1001"));
+            Assert.False(DeathrunRoundPolicy.ShouldSpawnJoustMount(soloPlayers, "bot_loki_ai"));
+
+            // When a human Loki is also alive, human Loki takes precedence
+            soloPlayers["2002"] = new PlayerRecord { PeerId = "2002", Role = DeathrunRole.Loki, IsAlive = true, IsBot = false };
+            Assert.Equal("2002", DeathrunRoundPolicy.SelectFinaleLokiPeerId(soloPlayers.Values));
+            Assert.True(DeathrunRoundPolicy.ShouldSpawnJoustMount(soloPlayers, "2002"));
+
+            // If human Loki disconnects or dies, falls back to alive AI Loki
+            soloPlayers["2002"].IsDisconnected = true;
+            soloPlayers["2002"].IsAlive = false;
+            Assert.Equal("bot_loki_ai", DeathrunRoundPolicy.SelectFinaleLokiPeerId(soloPlayers.Values));
+
+            // If all Lokis are dead, returns empty string
+            soloPlayers["bot_loki_ai"].IsAlive = false;
+            Assert.Equal(string.Empty, DeathrunRoundPolicy.SelectFinaleLokiPeerId(soloPlayers.Values));
+        }
+
+        // ====================================================================
+        // 12. v1.1.2 Hardening — External-Stop PartyHub Balance Restoration & Derby Cell Index
+        // ====================================================================
+
+        [Fact]
+        public void ExternalStopPartyHubBalanceRestoration_RestoresStandaloneConfigAndClearsSnapshot()
+        {
+            DeathrunBalanceData? original = DeathrunBalanceConfig.Current?.Clone();
+            try
+            {
+                var standalone = new DeathrunBalanceData
+                {
+                    CheckpointLives = 2,
+                    LokiCatwalkSpeedMultiplier = 1.45f,
+                    EnableAsksvinLavaRodeoMutator = false,
+                    DerbyKnockbackMultiplier = 2.6f
+                };
+                DeathrunBalanceConfig.SetCurrent(standalone, raiseEvent: false);
+
+                // Simulate PartyHub leg taking a pre-leg snapshot and applying Chaos/DoubleSpeed twists
+                DeathrunBalanceData? snapshot = DeathrunBalanceConfig.Current.Clone();
+                var partyHubTwist = snapshot.Clone();
+                partyHubTwist.CheckpointLives = 3;
+                partyHubTwist.LokiCatwalkSpeedMultiplier = 2.5f;
+                partyHubTwist.EnableAsksvinLavaRodeoMutator = true;
+                partyHubTwist.DerbyKnockbackMultiplier = 4.9f;
+                DeathrunBalanceConfig.SetCurrent(partyHubTwist, raiseEvent: false);
+
+                Assert.True(DeathrunBalanceConfig.Current.EnableAsksvinLavaRodeoMutator);
+                Assert.Equal(2.5f, DeathrunBalanceConfig.Current.LokiCatwalkSpeedMultiplier, 3);
+
+                // Simulate external /dr stop restoring snapshot via DeathrunRoundPolicy.RestoreSnapshotIfPresent
+                bool restored = DeathrunRoundPolicy.RestoreSnapshotIfPresent(
+                    ref snapshot,
+                    s => s.Clone(),
+                    bal => DeathrunBalanceConfig.SetCurrent(bal, raiseEvent: false));
+
+                Assert.True(restored);
+                Assert.Null(snapshot);
+                Assert.Equal(2, DeathrunBalanceConfig.Current.CheckpointLives);
+                Assert.Equal(1.45f, DeathrunBalanceConfig.Current.LokiCatwalkSpeedMultiplier, 3);
+                Assert.False(DeathrunBalanceConfig.Current.EnableAsksvinLavaRodeoMutator);
+                Assert.Equal(2.6f, DeathrunBalanceConfig.Current.DerbyKnockbackMultiplier, 3);
+
+                // Second call is an idempotent no-op
+                bool restoredAgain = DeathrunRoundPolicy.RestoreSnapshotIfPresent(
+                    ref snapshot,
+                    s => s.Clone(),
+                    bal => DeathrunBalanceConfig.SetCurrent(bal, raiseEvent: false));
+                Assert.False(restoredAgain);
+            }
+            finally
+            {
+                if (original != null)
+                {
+                    DeathrunBalanceConfig.SetCurrent(original, raiseEvent: false);
+                }
+            }
+
+            // Also verify Derby cell index pack/unpack round-trips all 363 cells and rejects out-of-range indices
+            for (int t = 0; t < DerbyGridSimulation.DefaultTiers; t++)
+            {
+                for (int r = 0; r < DerbyGridSimulation.DefaultRows; r++)
+                {
+                    for (int c = 0; c < DerbyGridSimulation.DefaultCols; c++)
+                    {
+                        int idx = DeathrunRoundPolicy.PackDerbyCellIndex(t, r, c);
+                        Assert.True(DeathrunRoundPolicy.UnpackDerbyCellIndex(idx, out int ut, out int ur, out int uc));
+                        Assert.Equal(t, ut);
+                        Assert.Equal(r, ur);
+                        Assert.Equal(c, uc);
+                    }
+                }
+            }
+
+            Assert.False(DeathrunRoundPolicy.UnpackDerbyCellIndex(-1, out _, out _, out _));
+            Assert.False(DeathrunRoundPolicy.UnpackDerbyCellIndex(363, out _, out _, out _));
         }
 
         private static bool ImplementsHoverableInSameModule(TypeDefinition type)

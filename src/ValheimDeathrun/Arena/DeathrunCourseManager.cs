@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
+using ValheimDeathrun.Match;
 
 namespace ValheimDeathrun.Arena
 {
@@ -170,6 +172,7 @@ namespace ValheimDeathrun.Arena
         private static Vector3 _lastDerbyOrigin;
         private static GameObject _stagingHolder;
         private static GameObject _derbyGridRoot;
+        private static ValkyrieExtractionPortal _activeExtractionPortal;
 
         public static IReadOnlyList<GrapplingPoint> ActiveGrapples => ActiveGrapplePoints;
 
@@ -930,7 +933,22 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
-            int key = PackDerbyTileKey(cell.Tier, cell.Row, cell.Col);
+            SpawnDerbyPowerupVisualLocal(
+                cell.Powerup.Value,
+                cell.Tier,
+                cell.Row,
+                cell.Col,
+                new Vector3(cell.WorldX, cell.WorldY, cell.WorldZ));
+        }
+
+        public static void SpawnDerbyPowerupVisualLocal(
+            DerbyPowerupType powerupType,
+            int tier,
+            int row,
+            int col,
+            Vector3 tileWorldPos)
+        {
+            int key = PackDerbyTileKey(tier, row, col);
             if (DerbyPowerupObjects.TryGetValue(key, out GameObject existing) && existing != null)
             {
                 UnityEngine.Object.Destroy(existing);
@@ -938,17 +956,25 @@ namespace ValheimDeathrun.Arena
 
             GameObject orb = CreateVisualPrimitive(
                 PrimitiveType.Sphere,
-                new Vector3(cell.WorldX, cell.WorldY + 1.15f, cell.WorldZ),
+                new Vector3(tileWorldPos.x, tileWorldPos.y + 1.15f, tileWorldPos.z),
                 new Vector3(0.65f, 0.65f, 0.65f),
-                GetPowerupColor(cell.Powerup.Value),
+                GetPowerupColor(powerupType),
                 "Deathrun_DerbyPowerup_" + key);
 
             if (orb != null)
             {
                 DerbyPowerupPickup pickup = orb.AddComponent<DerbyPowerupPickup>();
-                pickup.Configure(cell.Powerup.Value, cell.Tier, cell.Row, cell.Col);
+                pickup.Configure(powerupType, tier, row, col);
                 DerbyPowerupObjects[key] = orb;
                 ActiveLocalObjects.Add(orb);
+            }
+        }
+
+        public static void SetExtractionPortalOpen(bool isOpen)
+        {
+            if (_activeExtractionPortal != null)
+            {
+                _activeExtractionPortal.IsExtractionOpen = isOpen;
             }
         }
 
@@ -1525,7 +1551,8 @@ namespace ValheimDeathrun.Arena
 
             if (portalObj != null)
             {
-                portalObj.AddComponent<ValkyrieExtractionPortal>();
+                _activeExtractionPortal = portalObj.AddComponent<ValkyrieExtractionPortal>();
+                _activeExtractionPortal.IsExtractionOpen = DeathrunStateMachine.CurrentPhase == DeathrunPhase.Extraction;
                 ActiveLocalObjects.Add(portalObj);
             }
         }
@@ -1588,6 +1615,7 @@ namespace ValheimDeathrun.Arena
         private static void ClearLocalSceneObjects()
         {
             ActiveGrapplePoints.Clear();
+            _activeExtractionPortal = null;
             _spawnedInteractablesCourseKey = string.Empty;
             for (int i = 0; i < ActiveLocalObjects.Count; i++)
             {
@@ -1776,6 +1804,52 @@ namespace ValheimDeathrun.Arena
             float invMag = 1f / Mathf.Sqrt(magSq);
             return new Quaternion(x * invMag, y * invMag, z * invMag, w * invMag);
         }
+
+        [HarmonyPatch(typeof(ZNetScene), nameof(ZNetScene.RemoveObjects), new[] { typeof(List<ZDO>), typeof(List<ZDO>) })]
+        private static class DeathrunZNetScenePinPatch
+        {
+            [HarmonyPrefix]
+            private static void Prefix(ZNetScene __instance)
+            {
+                if (!DeathrunStateMachine.IsMatchActive || __instance == null || __instance.m_instances == null)
+                {
+                    return;
+                }
+
+                Vector3 origin = CourseOrigin;
+                const float protectRadiusSq = 220f * 220f;
+                byte earmark = (byte)(Time.frameCount & 255);
+
+                foreach (KeyValuePair<ZDO, ZNetView> kv in __instance.m_instances)
+                {
+                    ZDO zdo = kv.Key;
+                    if (zdo == null || !zdo.IsValid())
+                    {
+                        continue;
+                    }
+
+                    Vector3 pos = zdo.GetPosition();
+                    float dx = pos.x - origin.x;
+                    float dz = pos.z - origin.z;
+                    if ((dx * dx) + (dz * dz) > protectRadiusSq)
+                    {
+                        continue;
+                    }
+
+                    if (pos.y >= DeathrunConstants.OrphanSweepMinY ||
+                        zdo.GetBool(DeathrunZdoKeys.CoursePiece, false) ||
+                        zdo.GetBool(DeathrunZdoKeys.BarricadePiece, false) ||
+                        zdo.GetBool(DeathrunZdoKeys.BasaltPad, false) ||
+                        zdo.GetBool(DeathrunZdoKeys.CatapultDuel, false) ||
+                        zdo.GetBool(DeathrunZdoKeys.SiegeWard, false) ||
+                        zdo.GetBool(DeathrunZdoKeys.RodeoMount, false) ||
+                        zdo.GetInt(DeathrunZdoKeys.CourseInstanceId, 0) != 0)
+                    {
+                        zdo.TempRemoveEarmark = earmark;
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -1800,7 +1874,7 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
-            DeathrunCourseManager.OnRunnerReachedValhallaPortal?.Invoke(player);
+            DeathrunStateMachine.RequestLocalValhallaPortalReached(player.transform.position);
             player.Message(MessageHud.MessageType.Center, "Reached Valhalla End-Portal!", 0, null, false);
             return true;
         }
@@ -1818,8 +1892,9 @@ namespace ValheimDeathrun.Arena
 
         public string GetHoverText()
         {
+            IsExtractionOpen = DeathrunStateMachine.CurrentPhase == DeathrunPhase.Extraction;
             return IsExtractionOpen
-                ? "Valkyrie Bifrost Extraction\n[<color=yellow><b>E</b></color>] Extract to Victory"
+                ? "Valkyrie Bifrost Extraction\n[<color=yellow><b>E</b></color>] Extract to Valhalla!"
                 : "Valkyrie Bifrost Extraction (Sealed until Extraction Phase)";
         }
 
@@ -1834,7 +1909,7 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
-            DeathrunCourseManager.OnSurvivorReachedExtractionPortal?.Invoke(player);
+            DeathrunStateMachine.RequestLocalExtractionPortalReached(player.transform.position);
             return true;
         }
 
@@ -1915,6 +1990,31 @@ namespace ValheimDeathrun.Arena
 
         public float GetHoverOffset() => 0.5f;
 
+        private void Update()
+        {
+            if (_collected || GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null || local.IsDead() ||
+                DeathrunStateMachine.CurrentMode != DeathrunGameMode.KnockbackDerby ||
+                DeathrunStateMachine.CurrentPhase != DeathrunPhase.DerbyActive ||
+                DeathrunStateMachine.LocalRole != DeathrunRole.DerbySkater)
+            {
+                return;
+            }
+
+            Vector3 delta = local.transform.position - transform.position;
+            if ((delta.x * delta.x) + (delta.z * delta.z) <= 2.25f && Mathf.Abs(delta.y) <= 2.2f)
+            {
+                _collected = true;
+                DeathrunStateMachine.RequestLocalDerbyPowerupClaim(Tier, Row, Col, local.transform.position);
+                DeathrunCourseManager.RemoveDerbyPowerupVisual(Tier, Row, Col);
+            }
+        }
+
         public bool Interact(Humanoid user, bool hold, bool alt)
         {
             if (hold || _collected || !(user is Player player))
@@ -1923,7 +2023,7 @@ namespace ValheimDeathrun.Arena
             }
 
             _collected = true;
-            DeathrunCourseManager.OnDerbyPowerupCollected?.Invoke(player, PowerupType, Tier, Row, Col);
+            DeathrunStateMachine.RequestLocalDerbyPowerupClaim(Tier, Row, Col, player.transform.position);
             DeathrunCourseManager.RemoveDerbyPowerupVisual(Tier, Row, Col);
             return true;
         }

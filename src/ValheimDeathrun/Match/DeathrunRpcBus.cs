@@ -29,6 +29,12 @@ namespace ValheimDeathrun.Match
         public const int BarricadeOpShieldRefuel = 3;
         public const int BarricadeOpShieldOvercharge = 4;
 
+        // DR_ObjectiveReq opCodes (v1.1.2 remote client & dedicated-server objectives)
+        public const byte ObjectiveOpValhallaPortalReached = 0;
+        public const byte ObjectiveOpExtractionPortalReached = 1;
+        public const byte ObjectiveOpCheckpointReached = 2;
+        public const byte ObjectiveOpDerbyPowerupClaim = 3;
+
         private static bool _registered;
 
         public static bool IsRegistered => _registered;
@@ -50,6 +56,9 @@ namespace ValheimDeathrun.Match
 
         // Optional Server Inbound Event for DR-2 / Siege ShieldGenerator opCodes
         public static event Action<long, int, string, Vector3, Quaternion, ZDOID> OnBarricadeActionReqServer;
+
+        // Server Inbound Event for v1.1.2 remote client objectives (DR_ObjectiveReq)
+        public static event Action<long, byte, int, Vector3> OnObjectiveReqServer;
 
         public static void RegisterRpcs()
         {
@@ -84,8 +93,11 @@ namespace ValheimDeathrun.Match
             rpc.Register<ZPackage>(DeathrunRpcNames.ForceDismount, HandleForceDismount);
             rpc.Register<ZPackage>(DeathrunRpcNames.MatchAwardsSync, HandleMatchAwardsSync);
 
+            // v1.1.2 channels
+            rpc.Register<ZPackage>(DeathrunRpcNames.ObjectiveReq, HandleObjectiveReq);
+
             _registered = true;
-            Jotunn.Logger.LogInfo("[ValheimDeathrun.RpcBus] Registered all 21 DR_* ZRoutedRpc channels.");
+            Jotunn.Logger.LogInfo("[ValheimDeathrun.RpcBus] Registered all 22 DR_* ZRoutedRpc channels.");
         }
 
         public static void ResetRegistration()
@@ -601,6 +613,21 @@ namespace ValheimDeathrun.Match
             ZRoutedRpc.instance.InvokeRoutedRPC(ZRoutedRpc.Everybody, DeathrunRpcNames.ForceDismount, pkg);
         }
 
+        public static void SendForceDismount(long peerUid)
+        {
+            var pkg = new ZPackage();
+            pkg.Write((byte)1);
+
+            if (ZRoutedRpc.instance == null || peerUid == 0L ||
+                (IsServerAuthority() && (peerUid == ZNet.GetUID() || peerUid == ZRoutedRpc.instance.GetServerPeerID())))
+            {
+                HandleForceDismount(0L, pkg);
+                return;
+            }
+
+            ZRoutedRpc.instance.InvokeRoutedRPC(peerUid, DeathrunRpcNames.ForceDismount, pkg);
+        }
+
         public static void BroadcastMatchAwards(DeathrunMatchAwardsData awards)
         {
             if (awards == null)
@@ -774,6 +801,25 @@ namespace ValheimDeathrun.Match
                 ZRoutedRpc.instance.GetServerPeerID(),
                 DeathrunRpcNames.HostCommandReq,
                 commandLine);
+        }
+
+        public static void SendObjectiveReq(byte opCode, int intArg, Vector3 clientPos)
+        {
+            var pkg = new ZPackage();
+            pkg.Write(opCode);
+            pkg.Write(intArg);
+            pkg.Write(clientPos);
+
+            if (IsServerAuthority() || ZRoutedRpc.instance == null)
+            {
+                HandleObjectiveReq(GetLocalSenderId(), pkg);
+                return;
+            }
+
+            ZRoutedRpc.instance.InvokeRoutedRPC(
+                ZRoutedRpc.instance.GetServerPeerID(),
+                DeathrunRpcNames.ObjectiveReq,
+                pkg);
         }
 
         private static long GetLocalSenderId()
@@ -1247,6 +1293,27 @@ namespace ValheimDeathrun.Match
             catch (Exception ex)
             {
                 Jotunn.Logger.LogWarning($"[ValheimDeathrun.RpcBus] Failed to read DR_MatchAwardsSync: {ex.Message}");
+            }
+        }
+
+        private static void HandleObjectiveReq(long sender, ZPackage pkg)
+        {
+            if (!IsServerAuthority() || pkg == null)
+            {
+                return;
+            }
+
+            try
+            {
+                pkg.SetPos(0);
+                byte opCode = pkg.ReadByte();
+                int intArg = pkg.ReadInt();
+                Vector3 clientPos = pkg.ReadVector3();
+                OnObjectiveReqServer?.Invoke(sender, opCode, intArg, clientPos);
+            }
+            catch (Exception ex)
+            {
+                Jotunn.Logger.LogWarning($"[ValheimDeathrun.RpcBus] Failed to read DR_ObjectiveReq: {ex.Message}");
             }
         }
     }

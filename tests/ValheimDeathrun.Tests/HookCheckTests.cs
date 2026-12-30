@@ -702,7 +702,7 @@ namespace ValheimDeathrun.Tests
                 string.Join("\n", violations));
         }
 
-        // 10. Version parity across ValheimDeathrun.csproj, Plugin.cs, packaging/manifest.json, packaging/thunderstore.toml (1.1.1)
+        // 10. Version parity across ValheimDeathrun.csproj, Plugin.cs, packaging/manifest.json, packaging/thunderstore.toml (1.1.2)
         [Fact]
         public void VersionMetadata_FourWayParity_AndPackagingInvariants()
         {
@@ -761,10 +761,10 @@ namespace ValheimDeathrun.Tests
             Assert.True(tomlMatch.Success, "Missing versionNumber in packaging/thunderstore.toml");
             string tomlVer = tomlMatch.Groups[1].Value.Trim();
 
-            Assert.Equal("1.1.1", csprojVer);
-            Assert.Equal("1.1.1", pluginVer);
-            Assert.Equal("1.1.1", manifestVer);
-            Assert.Equal("1.1.1", tomlVer);
+            Assert.Equal("1.1.2", csprojVer);
+            Assert.Equal("1.1.2", pluginVer);
+            Assert.Equal("1.1.2", manifestVer);
+            Assert.Equal("1.1.2", tomlVer);
 
             // Verify 256x256 PNG IHDR on packaging/icon.png
             byte[] png = File.ReadAllBytes(iconPath);
@@ -797,10 +797,12 @@ namespace ValheimDeathrun.Tests
                 ("Player", "RemovePiece"),
                 ("WearNTear", "RPC_Remove"),
                 ("Minimap", "UpdateExplore"),
+                ("Minimap", "CenterMap"),
                 ("AudioMan", "SetIndoor"),
                 ("GameCamera", "UpdateCamera"),
                 ("Pathfinding", "GetTilePos"),
-                ("Pathfinding", "IsUnderTerrain")
+                ("Pathfinding", "IsUnderTerrain"),
+                ("ZNetScene", "RemoveObjects")
             };
 
             var errors = new List<string>();

@@ -337,6 +337,41 @@ namespace ValheimDeathrun.Combat
             }
         }
 
+        /// <summary>
+        /// Server tick helper pruning any Rodeo or AsksvinSkyJoust mount ZDOs that fell
+        /// below the active KillFloorY mid-round so fallen mounts are cleaned up promptly.
+        /// </summary>
+        public static void TickServerPruneFallenMounts(float killFloorY = DeathrunConstants.KillFloorY)
+        {
+            if (ZNet.instance == null || !ZNet.instance.IsServer() || ZDOMan.instance == null || ActiveRodeoMountZdos.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = ActiveRodeoMountZdos.Count - 1; i >= 0; i--)
+            {
+                ZDOID id = ActiveRodeoMountZdos[i];
+                if (id.IsNone())
+                {
+                    ActiveRodeoMountZdos.RemoveAt(i);
+                    continue;
+                }
+
+                ZDO zdo = ZDOMan.instance.GetZDO(id);
+                if (zdo == null || !zdo.IsValid())
+                {
+                    ActiveRodeoMountZdos.RemoveAt(i);
+                    continue;
+                }
+
+                if (zdo.GetPosition().y < killFloorY)
+                {
+                    DestroyServerZdoSafe(id);
+                    ActiveRodeoMountZdos.RemoveAt(i);
+                }
+            }
+        }
+
         // -----------------------------------------------------------------
         // 2. DraugrSiege ShieldGenerator Dome Ward + Wave 4 Forsaken Herald
         // -----------------------------------------------------------------

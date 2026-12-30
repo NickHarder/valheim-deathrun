@@ -73,9 +73,13 @@ namespace ValheimDeathrun.UI
 
         private static readonly Color32[] PixelBuffer = new Color32[RadarTextureSize * RadarTextureSize];
         private static readonly Color32[] BackgroundTemplate = BuildBackgroundTemplate();
+        private static readonly Rect FullUvRect = new Rect(0f, 0f, 1f, 1f);
 
         private static Texture2D _radarTex;
         private static Texture _originalSmallMapTex;
+        private static Material _originalSmallMapMat;
+        private static Rect _originalSmallMapUvRect = new Rect(0f, 0f, 1f, 1f);
+        private static bool _hasOriginalSmallMapUvRect;
         private static bool _isSwapped;
         private static bool _suppressWorldMapExplore;
         private static float _accumSec;
@@ -153,6 +157,7 @@ namespace ValheimDeathrun.UI
             }
 
             bool justSwapped = EnsureRadarTextureAndSwap(Minimap.instance.m_mapImageSmall);
+            EnforceRadarRawImageLock(Minimap.instance.m_mapImageSmall);
 
             _accumSec += dt > 0f ? dt : 0f;
             if (!justSwapped && _accumSec < UpdateIntervalSec)
@@ -175,15 +180,25 @@ namespace ValheimDeathrun.UI
 
             if (!GUIManager.IsHeadless() &&
                 Minimap.instance != null &&
-                Minimap.instance.m_mapImageSmall != null &&
-                _originalSmallMapTex != null &&
-                Minimap.instance.m_mapImageSmall.texture == _radarTex)
+                Minimap.instance.m_mapImageSmall != null)
             {
-                Minimap.instance.m_mapImageSmall.texture = _originalSmallMapTex;
+                RawImage smallMap = Minimap.instance.m_mapImageSmall;
+                if (_originalSmallMapTex != null && smallMap.texture == _radarTex)
+                {
+                    smallMap.texture = _originalSmallMapTex;
+                }
+
+                smallMap.material = _originalSmallMapMat;
+                if (_hasOriginalSmallMapUvRect)
+                {
+                    smallMap.uvRect = _originalSmallMapUvRect;
+                }
             }
 
             _isSwapped = false;
             _originalSmallMapTex = null;
+            _originalSmallMapMat = null;
+            _hasOriginalSmallMapUvRect = false;
         }
 
         public static void Dispose()
@@ -218,6 +233,12 @@ namespace ValheimDeathrun.UI
                     smallMapImage.texture = _radarTex;
                 }
 
+                _originalSmallMapMat = smallMapImage.material;
+                _originalSmallMapUvRect = smallMapImage.uvRect;
+                _hasOriginalSmallMapUvRect = true;
+                smallMapImage.material = null;
+                smallMapImage.uvRect = FullUvRect;
+
                 _isSwapped = true;
                 return true;
             }
@@ -226,10 +247,31 @@ namespace ValheimDeathrun.UI
             {
                 _originalSmallMapTex = smallMapImage.texture;
                 smallMapImage.texture = _radarTex;
+                smallMapImage.material = null;
+                smallMapImage.uvRect = FullUvRect;
                 return true;
             }
 
+            EnforceRadarRawImageLock(smallMapImage);
             return false;
+        }
+
+        private static void EnforceRadarRawImageLock(RawImage smallMapImage)
+        {
+            if (smallMapImage == null)
+            {
+                return;
+            }
+
+            if (smallMapImage.material != null)
+            {
+                smallMapImage.material = null;
+            }
+
+            if (smallMapImage.uvRect != FullUvRect)
+            {
+                smallMapImage.uvRect = FullUvRect;
+            }
         }
 
         private static void RenderRadarFrame(
@@ -563,6 +605,26 @@ namespace ValheimDeathrun.UI
             private static bool Prefix()
             {
                 return !_suppressWorldMapExplore;
+            }
+        }
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.CenterMap))]
+        private static class MinimapCenterMapRadarLockPatch
+        {
+            [HarmonyPostfix]
+            private static void Postfix(Minimap __instance)
+            {
+                if (!_isSwapped || __instance == null || __instance.m_mapImageSmall == null)
+                {
+                    return;
+                }
+
+                if (_radarTex != null && __instance.m_mapImageSmall.texture != _radarTex)
+                {
+                    __instance.m_mapImageSmall.texture = _radarTex;
+                }
+
+                EnforceRadarRawImageLock(__instance.m_mapImageSmall);
             }
         }
     }

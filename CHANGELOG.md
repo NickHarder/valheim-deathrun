@@ -4,6 +4,15 @@ All notable changes to **ValheimDeathrun** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2]
+
+### Fixed
+- **Headless Dedicated Server Arena Pinning (`ZNetScene.RemoveObjects`)**: Pinned headless dedicated server `ZNet.SetReferencePosition` to `DeathrunCourseManager.CourseOrigin` during active matches (resetting to `Vector3.zero` on stop/shutdown) and added a `ZNetScene.RemoveObjects` Harmony prefix protecting active Deathrun course, trap, barricade, Siege Dome Ward, and Asksvin ZDOs within `220m` 2D so dedicated servers never despawn active sky arenas.
+- **Remote Client & Dedicated-Server Objectives (`DR_ObjectiveReq`)**: Added the `DR_ObjectiveReq` RPC channel wiring remote client Valhalla End-Portal finishes (`opCode=0`), Draugr Siege Valkyrie Extraction finishes (`opCode=1`), Gauntlet checkpoint progression (`opCode=2`), and Knockback Derby powerup claims (`opCode=3`) with server-authoritative ZDO proximity validation, dynamic `ValkyrieExtractionPortal.IsExtractionOpen` prompt syncing, and client-replicated Derby powerup pickup visuals (`DR_DerbyPowerupPickup`).
+- **Mid-Round Disconnect Pruning & Mounted Asksvin Void-Fall Cleanup**: Added a `1.0s` server disconnect pruner that marks dropped human peers dead/disconnected and resolves active `FinaleSelect`/`FinaleDuel` rounds immediately if either duelist disconnects. Forced mount dismount (`ForceLocalDismount` / unicast `DR_ForceDismount`) before teleports and void-fall eliminations, and pruned fallen Rodeo/Joust Asksvin ZDOs below `KillFloorY` mid-round.
+- **Tactical Minimap Radar `_FogTex` Material & `uvRect` Lock**: Cleared and locked `Minimap.m_mapImageSmall.material` (`null`) and `uvRect` (`Rect(0, 0, 1, 1)`) on swap, every radar tick, and via a `Minimap.CenterMap` Harmony postfix, restoring the original texture, material, and `uvRect` on teardown.
+- **AI Loki 1v1 Finale Duels, Asksvin Joust Foot-Bot Mounts & PartyHub Balance Restore**: Enabled `BeginFinaleSelectionServer` to fall back to alive AI Loki bots for solo/co-op 1v1 Finale Duels, skipped spawning unmounted Asksvin obstacles for foot-simulated bot duelists in `AsksvinSkyJoust`, applied bot knockback impulses to mounted Asksvin characters when `targetPlayer.IsAttached()`, aligned `DeathrunStateMachine` `PartyHubBridge.Register` metadata with `Plugin.Awake()`, and ensured `StopMatchServer` restores pre-PartyHub `DeathrunBalanceConfig` snapshots.
+
 ## [1.1.1]
 
 ### Added

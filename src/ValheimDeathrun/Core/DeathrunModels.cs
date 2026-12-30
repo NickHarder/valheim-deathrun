@@ -133,6 +133,7 @@ namespace ValheimDeathrun.Core
         public DeathrunRole Role { get; set; } = DeathrunRole.None;
         public bool IsAlive { get; set; }
         public bool IsBot { get; set; }
+        public bool IsDisconnected { get; set; }
         public int CheckpointIndex { get; set; }
         public int LivesRemaining { get; set; }
         public int NailsRemaining { get; set; }
@@ -1184,5 +1185,180 @@ namespace ValheimDeathrun.Core
         public float BestFinishSec { get; set; }
         public int RoundWins { get; set; }
         public bool IsBot { get; set; }
+    }
+
+    // ------------------------------------------------------------------------
+    // v1.1.2 Pure-C# Match Policy Helpers (Disconnect Pruning, Finale Fallback,
+    // Derby Cell Indexing, Snapshot Restoration)
+    // ------------------------------------------------------------------------
+
+    public sealed class DisconnectPruneOutcome
+    {
+        public bool AnyPruned { get; set; }
+        public List<string> PrunedPeerIds { get; } = new List<string>();
+        public DeathrunRole FinaleWinnerOverride { get; set; } = DeathrunRole.None;
+        public string FinaleReason { get; set; } = string.Empty;
+    }
+
+    public static class DeathrunRoundPolicy
+    {
+        public static int PackDerbyCellIndex(int tier, int row, int col)
+        {
+            return ((tier * DerbyGridSimulation.DefaultRows) + row) * DerbyGridSimulation.DefaultCols + col;
+        }
+
+        public static bool UnpackDerbyCellIndex(int cellIndex, out int tier, out int row, out int col)
+        {
+            int rows = DerbyGridSimulation.DefaultRows;
+            int cols = DerbyGridSimulation.DefaultCols;
+            int total = DerbyGridSimulation.DefaultTiers * rows * cols;
+            if (cellIndex < 0 || cellIndex >= total)
+            {
+                tier = 0;
+                row = 0;
+                col = 0;
+                return false;
+            }
+
+            int cellsPerTier = rows * cols;
+            tier = cellIndex / cellsPerTier;
+            int rem = cellIndex % cellsPerTier;
+            row = rem / cols;
+            col = rem % cols;
+            return true;
+        }
+
+        /// <summary>
+        /// Selects the Finale Loki opponent, preferring an alive human Loki and falling back
+        /// to an alive AI Loki bot so solo/co-op Runners still fight a 1v1 Finale Duel.
+        /// </summary>
+        public static string SelectFinaleLokiPeerId(IEnumerable<PlayerRecord> players)
+        {
+            if (players == null)
+            {
+                return string.Empty;
+            }
+
+            string botFallback = string.Empty;
+            foreach (PlayerRecord rec in players)
+            {
+                if (rec == null || rec.Role != DeathrunRole.Loki || !rec.IsAlive || rec.IsDisconnected)
+                {
+                    continue;
+                }
+
+                if (!rec.IsBot)
+                {
+                    return rec.PeerId ?? string.Empty;
+                }
+
+                if (string.IsNullOrEmpty(botFallback))
+                {
+                    botFallback = rec.PeerId ?? string.Empty;
+                }
+            }
+
+            return botFallback;
+        }
+
+        /// <summary>
+        /// Returns true only when the duelist is a human player so foot-simulated bots
+        /// never leave an unmounted 800-HP Asksvin obstacle on the 6m sky causeway.
+        /// </summary>
+        public static bool ShouldSpawnJoustMount(IDictionary<string, PlayerRecord> players, string peerId)
+        {
+            if (players == null || string.IsNullOrWhiteSpace(peerId))
+            {
+                return false;
+            }
+
+            return players.TryGetValue(peerId, out PlayerRecord rec) && rec != null && !rec.IsBot;
+        }
+
+        /// <summary>
+        /// Marks disconnected human PlayerRecords as dead/disconnected while preserving bots and
+        /// the local listen-host peer. During FinaleSelect/FinaleDuel, immediately awards the
+        /// Finale if either duelist disconnects.
+        /// </summary>
+        public static DisconnectPruneOutcome PruneDisconnectedPeers(
+            IDictionary<string, PlayerRecord> players,
+            ISet<string> connectedNormalizedPeerIds,
+            string localHostPeerId,
+            DeathrunPhase currentPhase,
+            string finaleRunnerPeerId,
+            string finaleLokiPeerId)
+        {
+            var outcome = new DisconnectPruneOutcome();
+            if (players == null || players.Count == 0)
+            {
+                return outcome;
+            }
+
+            string normLocal = DeathrunPeerIdHelper.NormalizePeerId(localHostPeerId);
+
+            foreach (PlayerRecord rec in players.Values)
+            {
+                if (rec == null || rec.IsBot || rec.IsDisconnected)
+                {
+                    continue;
+                }
+
+                string normPeer = DeathrunPeerIdHelper.NormalizePeerId(rec.PeerId);
+                bool isLocalHost = !string.IsNullOrEmpty(normLocal) &&
+                                   DeathrunPeerIdHelper.AreSamePeer(normPeer, normLocal);
+                bool isConnected = isLocalHost ||
+                                   (connectedNormalizedPeerIds != null &&
+                                    !string.IsNullOrEmpty(normPeer) &&
+                                    connectedNormalizedPeerIds.Contains(normPeer));
+
+                if (!isConnected)
+                {
+                    rec.IsAlive = false;
+                    rec.IsDisconnected = true;
+                    outcome.AnyPruned = true;
+                    outcome.PrunedPeerIds.Add(rec.PeerId);
+                }
+            }
+
+            if (currentPhase == DeathrunPhase.FinaleSelect || currentPhase == DeathrunPhase.FinaleDuel)
+            {
+                bool lokiDisconnected = !string.IsNullOrEmpty(finaleLokiPeerId) &&
+                                        players.TryGetValue(finaleLokiPeerId, out PlayerRecord lokiRec) &&
+                                        lokiRec != null &&
+                                        lokiRec.IsDisconnected;
+
+                bool runnerDisconnected = !string.IsNullOrEmpty(finaleRunnerPeerId) &&
+                                          players.TryGetValue(finaleRunnerPeerId, out PlayerRecord runnerRec) &&
+                                          runnerRec != null &&
+                                          runnerRec.IsDisconnected;
+
+                if (lokiDisconnected)
+                {
+                    outcome.FinaleWinnerOverride = DeathrunRole.Runner;
+                    outcome.FinaleReason = "Loki Disconnected — Runner Wins Finale";
+                }
+                else if (runnerDisconnected)
+                {
+                    outcome.FinaleWinnerOverride = DeathrunRole.Loki;
+                    outcome.FinaleReason = "Runner Disconnected — Loki Wins Finale";
+                }
+            }
+
+            return outcome;
+        }
+
+        public static bool RestoreSnapshotIfPresent<T>(ref T snapshot, Func<T, T> cloneFn, Action<T> applyFn)
+            where T : class
+        {
+            if (snapshot == null)
+            {
+                return false;
+            }
+
+            T restored = cloneFn != null ? cloneFn(snapshot) : snapshot;
+            snapshot = null;
+            applyFn?.Invoke(restored);
+            return true;
+        }
     }
 }

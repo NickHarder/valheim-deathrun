@@ -2302,8 +2302,77 @@ namespace ValheimDeathrun.Match
             if (impulse.sqrMagnitude > 0.01f)
             {
                 target.ApplyPushback(impulse.normalized, impulse.magnitude);
+                ApplyKnockbackToMountedAsksvin(target, impulse);
                 long uid = ResolvePeerUidForPlayer(target);
                 OnBotPushPlayerPeer?.Invoke(uid, impulse, stunSec);
+            }
+        }
+
+        private static void ApplyKnockbackToMountedAsksvin(Player targetPlayer, Vector3 impulse)
+        {
+            if (targetPlayer == null || !targetPlayer.IsAttached() || impulse.sqrMagnitude <= 0.01f)
+            {
+                return;
+            }
+
+            Character mountChar = null;
+            IDoodadController doodad = targetPlayer.GetDoodadController();
+            if (doodad is Sadle sadle)
+            {
+                mountChar = sadle.GetCharacter();
+            }
+            else if (doodad != null)
+            {
+                Component controlled = doodad.GetControlledComponent();
+                if (controlled != null)
+                {
+                    mountChar = controlled.GetComponentInParent<Character>();
+                }
+            }
+
+            if (mountChar == null)
+            {
+                List<Character> allChars = Character.GetAllCharacters();
+                if (allChars != null)
+                {
+                    Vector3 riderPos = targetPlayer.transform.position;
+                    float bestDistSq = 4.0f * 4.0f;
+                    for (int i = 0; i < allChars.Count; i++)
+                    {
+                        Character ch = allChars[i];
+                        if (ch == null || ch == targetPlayer || ch.IsDead() || ch.IsPlayer())
+                        {
+                            continue;
+                        }
+
+                        bool isRodeoMount = false;
+                        if (ch.m_nview != null && ch.m_nview.IsValid())
+                        {
+                            ZDO zdo = ch.m_nview.GetZDO();
+                            if (zdo != null && zdo.GetBool(DeathrunZdoKeys.RodeoMount, false))
+                            {
+                                isRodeoMount = true;
+                            }
+                        }
+
+                        if (!isRodeoMount && !ch.IsTamed())
+                        {
+                            continue;
+                        }
+
+                        float distSq = (ch.transform.position - riderPos).sqrMagnitude;
+                        if (distSq < bestDistSq)
+                        {
+                            bestDistSq = distSq;
+                            mountChar = ch;
+                        }
+                    }
+                }
+            }
+
+            if (mountChar != null && !mountChar.IsDead())
+            {
+                mountChar.ApplyPushback(impulse.normalized, Mathf.Clamp(impulse.magnitude, 6f, 65f));
             }
         }
 

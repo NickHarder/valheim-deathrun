@@ -1,4 +1,4 @@
-# ValheimDeathrun (`v1.1.1`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
+# ValheimDeathrun (`v1.1.2`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
 
 **ValheimDeathrun** brings three classic Garry's Mod party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery:
 
@@ -19,6 +19,12 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 | **Knockback Derby** (`KnockbackDerby`) | `GlacierDerbyGrid` + custom captured courses | `90s` rounds on 3 stacked `11 x 11` `Ice` (1-hit) & `Ashstone` (2-hit) zero-ZDO grids over molten lava (`46-byte` bitmask sync). Permanent `m_iceShoes` skating, `[L]` `BombSiege` cardinal cross-blast MelonBombs + chain detonation + `ExtraBomb` / `BlastRange` / `SkateSpeed` pickups, knockback sledges, `SpearChitin` harpoons, optional **Asksvin Lava Rodeo**, `[;]` emergency `BombLava` `FloatingTerrain` tile, and `20s` Sudden Death crumble. |
 
 ---
+
+## What's New in `v1.1.2` (Hardening Release)
+
+- **Headless Dedicated Server Arena Protection**: Pinned dedicated-server reference positions to the active SE sky course origin and protected active course, barricade, Siege Dome Ward, and Asksvin ZDOs inside `ZNetScene.RemoveObjects`.
+- **Remote Client & Dedicated-Server Objective Sync (`DR_ObjectiveReq`)**: Remote clients now trigger Valhalla End-Portals, Siege Valkyrie Extraction portals (with live `[E] Extract to Valhalla!` hover state), Gauntlet checkpoints, and replicated Knockback Derby powerups with server-authoritative ZDO proximity validation.
+- **Disconnect Resilience, Mount Safety & Tactical Radar Fix**: Added `1.0s` mid-round disconnect pruning (auto-resolving disconnected Finale duelists), pre-teleport/void-fall Asksvin dismount & fallen-mount ZDO pruning, `Minimap.CenterMap` `_FogTex` material/`uvRect` radar lock, AI Loki 1v1 Finale fallback, Asksvin joust bot knockback + mount cleanup, and PartyHub balance restoration on `/dr stop`.
 
 ## What's New in `v1.1.1` (Polish Release)
 
@@ -59,7 +65,7 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 
 ## 4-Mod Suite Coexistence Contract (Zero Collisions)
 
-`ValheimDeathrun v1.1.1` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
+`ValheimDeathrun v1.1.2` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
 
 - **BepInEx GUID**: `com.nharder.valheimdeathrun` (depends on `BepInExPack_Valheim 5.4.2360` & `Jötunn 2.30.3`).
 - **4 Conflict-Free Default Hotkeys** (rebindable via BepInEx config):
@@ -90,7 +96,7 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 ## Installation
 
 1. Install **`denikson-BepInExPack_Valheim` (`5.4.2360`)** and **`ValheimModding-Jotunn` (`2.30.3`)** in r2modman, Gale, or your Valheim dedicated server.
-2. Import `ValheimDeathrun-1.1.1.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
+2. Import `ValheimDeathrun-1.1.2.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
 3. For dedicated servers, launch via `./start_server_bepinex.sh` with `-crossplay` disabled.
 
 ---
