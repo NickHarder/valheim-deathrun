@@ -18,6 +18,8 @@ namespace ValheimDeathrun.Arena
         private static readonly List<GameObject> HiddenFoliageObjects = new List<GameObject>(128);
         private static readonly HashSet<int> HiddenFoliageInstanceIds = new HashSet<int>();
         private static readonly List<Vector2> WardPositionsScratch = new List<Vector2>(32);
+        private static readonly RaycastHit[] ApproachRoofHitScratch = new RaycastHit[8];
+        private static readonly Collider[] ApproachWallOverlapScratch = new Collider[8];
         private static float _foliageSweepAccumulatorSec;
 
         public static GroundedPlacementSpec ResolveCoursePlacement(
@@ -429,6 +431,96 @@ namespace ValheimDeathrun.Arena
 
             HiddenFoliageObjects.Clear();
             HiddenFoliageInstanceIds.Clear();
+        }
+
+        /// <summary>
+        /// Resolves up to 4 terrain-aware walkable dry-land outdoor Siege approach portals around
+        /// <paramref name="center"/> at <paramref name="radius"/> (clamped to 24m-36m), avoiding
+        /// submerged terrain (&lt; 30.8m), steep slopes (&gt; 6m), house walls, and roofed interiors.
+        /// </summary>
+        public static List<Vector3> ResolveDryLandSiegeApproachPortals(
+            Vector3 center,
+            float radius = DeathrunGroundedMath.SiegeApproachDefaultRadiusMeters)
+        {
+            var portals = new List<Vector3>(DeathrunGroundedMath.SiegeApproachTargetPortalCount);
+            if (center.y >= DeathrunGroundedMath.SkyAltitudeThresholdY)
+            {
+                return portals;
+            }
+
+            List<Vec3Data> solved = DeathrunGroundedMath.SelectDryLandSiegePortals(
+                new Vec3Data(center.x, center.y, center.z),
+                radius,
+                (wx, wz) => SampleLiveGroundHeight(wx, wz, center.y),
+                IsLiveApproachPointRoofOrWallBlocked,
+                DeathrunGroundedMath.SiegeApproachTargetPortalCount);
+
+            for (int i = 0; i < solved.Count; i++)
+            {
+                Vec3Data p = solved[i];
+                portals.Add(new Vector3(p.X, p.Y, p.Z));
+            }
+
+            return portals;
+        }
+
+        private static float SampleLiveGroundHeight(float wx, float wz, float fallbackY)
+        {
+            if (ZoneSystem.instance != null &&
+                ZoneSystem.instance.GetGroundHeight(new Vector3(wx, fallbackY + 20f, wz), out float groundY))
+            {
+                return groundY;
+            }
+
+            if (WorldGenerator.instance != null)
+            {
+                return WorldGenerator.instance.GetHeight(wx, wz);
+            }
+
+            return fallbackY;
+        }
+
+        private static bool IsLiveApproachPointRoofOrWallBlocked(float wx, float groundY, float wz)
+        {
+            // 1. Check overhead roof / canopy / ceiling blockage with upward raycast
+            Vector3 rayOrigin = new Vector3(wx, groundY + 0.65f, wz);
+            int hitCount = Physics.RaycastNonAlloc(rayOrigin, Vector3.up, ApproachRoofHitScratch, 14.0f);
+            for (int i = 0; i < hitCount; i++)
+            {
+                Collider col = ApproachRoofHitScratch[i].collider;
+                if (col == null || col.isTrigger)
+                {
+                    continue;
+                }
+
+                if (col.GetComponentInParent<Heightmap>() != null ||
+                    col.GetComponentInParent<Character>() != null)
+                {
+                    continue;
+                }
+
+                return true;
+            }
+
+            // 2. Check torso-height overlap against house walls / structural pieces
+            Vector3 bodyProbe = new Vector3(wx, groundY + 1.25f, wz);
+            int overlapCount = Physics.OverlapSphereNonAlloc(bodyProbe, 0.75f, ApproachWallOverlapScratch);
+            for (int i = 0; i < overlapCount; i++)
+            {
+                Collider col = ApproachWallOverlapScratch[i];
+                if (col == null || col.isTrigger)
+                {
+                    continue;
+                }
+
+                if (col.GetComponentInParent<Piece>() != null ||
+                    col.GetComponentInParent<WearNTear>() != null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         // --------------------------------------------------------------------

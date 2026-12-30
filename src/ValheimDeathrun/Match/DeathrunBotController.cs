@@ -190,6 +190,7 @@ namespace ValheimDeathrun.Match
 
         private static readonly List<SimulatedBotState> ActiveBots = new List<SimulatedBotState>(16);
         private static readonly List<ZDOID> SpawnedSiegeZdos = new List<ZDOID>(32);
+        private static readonly List<Vector3> ResolvedSiegeApproachPortals = new List<Vector3>(8);
         private static readonly Dictionary<string, RunnerKinematicsTrack> RunnerTracks =
             new Dictionary<string, RunnerKinematicsTrack>(StringComparer.OrdinalIgnoreCase);
 
@@ -385,6 +386,8 @@ namespace ValheimDeathrun.Match
             }
             else if (mode == DeathrunGameMode.DraugrSiege)
             {
+                RefreshResolvedSiegeApproachPortals();
+
                 int guardCount = Mathf.Clamp(bal.SiegeEinherjarCount, 0, 2);
                 if (guardCount > 0)
                 {
@@ -828,6 +831,7 @@ namespace ValheimDeathrun.Match
             }
 
             ActiveBots.Clear();
+            ResolvedSiegeApproachPortals.Clear();
             RunnerTracks.Clear();
             LokiPredictor.Reset();
             _aiLokiBot = null;
@@ -1487,9 +1491,52 @@ namespace ValheimDeathrun.Match
         //    & AI 2.0 Solo Einherjar Hearth-Guards
         // --------------------------------------------------------------------
 
+        private static bool ShouldUseDryLandSiegeApproachPortals()
+        {
+            DeathrunPlacementKind kind = DeathrunCourseManager.ActivePlacementKind;
+            return DeathrunCourseManager.IsOpenWorldSiegeActive ||
+                   kind == DeathrunPlacementKind.OpenWorldHere ||
+                   kind == DeathrunPlacementKind.GroundedLand;
+        }
+
+        private static void RefreshResolvedSiegeApproachPortals()
+        {
+            ResolvedSiegeApproachPortals.Clear();
+            if (!ShouldUseDryLandSiegeApproachPortals())
+            {
+                return;
+            }
+
+            IReadOnlyList<Vector3> cached = DeathrunCourseManager.SiegeApproachPortals;
+            if (cached != null && cached.Count > 0)
+            {
+                for (int i = 0; i < cached.Count; i++)
+                {
+                    ResolvedSiegeApproachPortals.Add(cached[i]);
+                }
+
+                return;
+            }
+
+            List<Vector3> solved = DeathrunGroundedLocator.ResolveDryLandSiegeApproachPortals(
+                _courseOrigin,
+                DeathrunGroundedMath.SiegeApproachDefaultRadiusMeters);
+            for (int i = 0; i < solved.Count; i++)
+            {
+                ResolvedSiegeApproachPortals.Add(solved[i]);
+            }
+        }
+
         private static void TickSiegeHordeDirector(float dt, float phaseElapsedSec, DeathrunBalanceData cfg)
         {
-            if (_course == null || _course.SiegeSpawnPoints == null || _course.SiegeSpawnPoints.Count == 0)
+            bool useDryLandPortals = ShouldUseDryLandSiegeApproachPortals();
+            if (useDryLandPortals && ResolvedSiegeApproachPortals.Count == 0)
+            {
+                RefreshResolvedSiegeApproachPortals();
+            }
+
+            bool hasCourseOffsets = _course != null && _course.SiegeSpawnPoints != null && _course.SiegeSpawnPoints.Count > 0;
+            if (!hasCourseOffsets && ResolvedSiegeApproachPortals.Count == 0)
             {
                 return;
             }
@@ -1526,22 +1573,32 @@ namespace ValheimDeathrun.Match
             for (int i = 0; i < spawnCount; i++)
             {
                 string prefabName = pool[BotRng.Next(0, pool.Length)];
-                Vec3Data spawnOffset = _course.SiegeSpawnPoints[BotRng.Next(0, _course.SiegeSpawnPoints.Count)];
-                Vector3 spawnPos = ToWorld(spawnOffset) + new Vector3(
+                Vector3 jitter = new Vector3(
                     (float)(BotRng.NextDouble() * 2.0 - 1.0),
-                    0.2f,
+                    0f,
                     (float)(BotRng.NextDouble() * 2.0 - 1.0));
-                if (DeathrunCourseManager.IsOpenWorldSiegeActive)
+
+                Vector3 spawnPos;
+                if (useDryLandPortals && ResolvedSiegeApproachPortals.Count > 0)
                 {
+                    Vector3 portal = ResolvedSiegeApproachPortals[BotRng.Next(0, ResolvedSiegeApproachPortals.Count)];
+                    spawnPos = new Vector3(portal.x + jitter.x, portal.y + 0.35f, portal.z + jitter.z);
                     if (ZoneSystem.instance != null && ZoneSystem.instance.GetGroundHeight(spawnPos, out float groundY))
                     {
-                        spawnPos.y = groundY + 0.35f;
+                        spawnPos.y = Mathf.Max(groundY, DeathrunGroundedMath.SiegeApproachMinDryGroundY) + 0.35f;
                     }
                     else if (WorldGenerator.instance != null)
                     {
-                        spawnPos.y = WorldGenerator.instance.GetHeight(spawnPos.x, spawnPos.z) + 0.35f;
+                        float wgY = WorldGenerator.instance.GetHeight(spawnPos.x, spawnPos.z);
+                        spawnPos.y = Mathf.Max(wgY, DeathrunGroundedMath.SiegeApproachMinDryGroundY) + 0.35f;
                     }
                 }
+                else
+                {
+                    Vec3Data spawnOffset = _course.SiegeSpawnPoints[BotRng.Next(0, _course.SiegeSpawnPoints.Count)];
+                    spawnPos = ToWorld(spawnOffset) + new Vector3(jitter.x, 0.2f, jitter.z);
+                }
+
                 SpawnSiegeCreatureServer(prefabName, spawnPos);
             }
         }

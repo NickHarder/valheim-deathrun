@@ -2581,6 +2581,14 @@ namespace ValheimDeathrun.Core
         public const float CoastalWaterMaxHeightY = 26.0f;
         public const float CoastalShoreMinHeightY = 34.0f;
 
+        public const int SiegeApproachAzimuthCount = 16;
+        public const float SiegeApproachMinRadiusMeters = 24.0f;
+        public const float SiegeApproachMaxRadiusMeters = 36.0f;
+        public const float SiegeApproachDefaultRadiusMeters = 30.0f;
+        public const float SiegeApproachMinDryGroundY = 30.8f;
+        public const float SiegeApproachMaxSlopeMeters = 6.0f;
+        public const int SiegeApproachTargetPortalCount = 4;
+
         public static string NormalizePlacementMode(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw))
@@ -3077,6 +3085,271 @@ namespace ValheimDeathrun.Core
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Evaluates 16 candidate perimeter azimuths around a Siege center at 24m-36m radius,
+        /// scoring walkable dry land (groundY >= 30.8m), slope &lt;= 6.0m, and open outdoor clearance
+        /// without roof blockage, returning up to 4 well-spaced cardinal approach portals.
+        /// Never uses System.Collections.Generic.Queue&lt;T&gt;.
+        /// </summary>
+        public static List<Vec3Data> SelectDryLandSiegePortals(
+            Vec3Data center,
+            float radius,
+            Func<float, float, float> sampleGroundY,
+            Func<float, float, float, bool> isRoofBlocked = null,
+            int desiredCount = SiegeApproachTargetPortalCount)
+        {
+            var result = new List<Vec3Data>(Math.Max(0, desiredCount));
+            if (desiredCount <= 0)
+            {
+                return result;
+            }
+
+            int targetCount = Math.Min(desiredCount, SiegeApproachAzimuthCount);
+            float baseRadius = ClampFloat(radius, SiegeApproachMinRadiusMeters, SiegeApproachMaxRadiusMeters);
+
+            // Probe requested radius first, then fallback steps inside [24m, 36m]
+            var probeRadii = new List<float>(4) { baseRadius };
+            float[] standardRadii = { 24f, 30f, 36f };
+            for (int r = 0; r < standardRadii.Length; r++)
+            {
+                bool duplicate = false;
+                for (int e = 0; e < probeRadii.Count; e++)
+                {
+                    if (Math.Abs(probeRadii[e] - standardRadii[r]) < 0.75f)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+
+                if (!duplicate)
+                {
+                    probeRadii.Add(standardRadii[r]);
+                }
+            }
+
+            var validCandidates = new List<DryLandPortalCandidate>(SiegeApproachAzimuthCount);
+            var fallbackDryCandidates = new List<DryLandPortalCandidate>(SiegeApproachAzimuthCount);
+
+            const float azimuthStepDeg = 360f / SiegeApproachAzimuthCount; // 22.5 deg
+            const float slopeProbeStep = 3.0f;
+
+            for (int i = 0; i < SiegeApproachAzimuthCount; i++)
+            {
+                float angleDeg = i * azimuthStepDeg;
+                double rad = angleDeg * (Math.PI / 180.0);
+                float cosA = (float)Math.Cos(rad);
+                float sinA = (float)Math.Sin(rad);
+
+                bool hasBestValid = false;
+                DryLandPortalCandidate bestValid = default;
+                bool hasBestFallback = false;
+                DryLandPortalCandidate bestFallback = default;
+
+                for (int rIdx = 0; rIdx < probeRadii.Count; rIdx++)
+                {
+                    float probeRadius = probeRadii[rIdx];
+                    float wx = center.X + (cosA * probeRadius);
+                    float wz = center.Z + (sinA * probeRadius);
+                    float groundY = sampleGroundY != null ? sampleGroundY(wx, wz) : center.Y;
+                    if (float.IsNaN(groundY) || float.IsInfinity(groundY))
+                    {
+                        continue;
+                    }
+
+                    float localSlope = 0f;
+                    if (sampleGroundY != null)
+                    {
+                        float dPosX = Math.Abs(sampleGroundY(wx + slopeProbeStep, wz) - groundY);
+                        float dNegX = Math.Abs(sampleGroundY(wx - slopeProbeStep, wz) - groundY);
+                        float dPosZ = Math.Abs(sampleGroundY(wx, wz + slopeProbeStep) - groundY);
+                        float dNegZ = Math.Abs(sampleGroundY(wx, wz - slopeProbeStep) - groundY);
+                        localSlope = Math.Max(Math.Max(dPosX, dNegX), Math.Max(dPosZ, dNegZ));
+                    }
+
+                    float centerDelta = Math.Abs(groundY - center.Y);
+                    float effectiveSlope = Math.Max(localSlope, centerDelta);
+                    bool roofBlocked = isRoofBlocked != null && isRoofBlocked(wx, groundY, wz);
+
+                    // Slight cardinal tie-breaker (0, 90, 180, 270 deg) for clean approach lanes on flat ground
+                    float cardinalBonus = (float)Math.Abs(Math.Cos(2.0 * rad)) * 25f;
+                    float radiusPenalty = Math.Abs(probeRadius - baseRadius) * 4f;
+
+                    if (groundY >= SiegeApproachMinDryGroundY &&
+                        effectiveSlope <= SiegeApproachMaxSlopeMeters &&
+                        !roofBlocked)
+                    {
+                        float dryMarginBonus = Math.Min(12f, groundY - SiegeApproachMinDryGroundY) * 10f;
+                        float slopeBonus = (SiegeApproachMaxSlopeMeters - effectiveSlope) * 80f;
+                        float score = 1000f + slopeBonus + dryMarginBonus + cardinalBonus - radiusPenalty;
+
+                        if (!hasBestValid || score > bestValid.Score)
+                        {
+                            hasBestValid = true;
+                            bestValid = new DryLandPortalCandidate
+                            {
+                                Position = new Vec3Data(wx, groundY, wz),
+                                AngleDeg = angleDeg,
+                                Score = score
+                            };
+                        }
+                    }
+                    else if (groundY >= SiegeApproachMinDryGroundY && !roofBlocked)
+                    {
+                        float fallbackScore = 200f - (effectiveSlope * 20f) + cardinalBonus - radiusPenalty;
+                        if (!hasBestFallback || fallbackScore > bestFallback.Score)
+                        {
+                            hasBestFallback = true;
+                            bestFallback = new DryLandPortalCandidate
+                            {
+                                Position = new Vec3Data(wx, groundY, wz),
+                                AngleDeg = angleDeg,
+                                Score = fallbackScore
+                            };
+                        }
+                    }
+                }
+
+                if (hasBestValid)
+                {
+                    validCandidates.Add(bestValid);
+                }
+                else if (hasBestFallback)
+                {
+                    fallbackDryCandidates.Add(bestFallback);
+                }
+            }
+
+            List<DryLandPortalCandidate> pool = validCandidates.Count > 0 ? validCandidates : fallbackDryCandidates;
+            if (pool.Count == 0)
+            {
+                // Extreme fallback: 4 cardinal points on dry ground altitude so waves never stall
+                float safeY = Math.Max(center.Y, SiegeApproachMinDryGroundY);
+                float[] cardinals = { 0f, 90f, 180f, 270f };
+                int fallbackCount = Math.Min(targetCount, cardinals.Length);
+                for (int c = 0; c < fallbackCount; c++)
+                {
+                    double rad = cardinals[c] * (Math.PI / 180.0);
+                    float wx = center.X + ((float)Math.Cos(rad) * baseRadius);
+                    float wz = center.Z + ((float)Math.Sin(rad) * baseRadius);
+                    float gy = sampleGroundY != null ? Math.Max(sampleGroundY(wx, wz), SiegeApproachMinDryGroundY) : safeY;
+                    result.Add(new Vec3Data(wx, gy, wz));
+                }
+
+                return result;
+            }
+
+            var selected = new List<DryLandPortalCandidate>(targetCount);
+            var used = new bool[pool.Count];
+
+            // Pick highest-scoring seed candidate first
+            int firstIdx = 0;
+            for (int i = 1; i < pool.Count; i++)
+            {
+                if (pool[i].Score > pool[firstIdx].Score)
+                {
+                    firstIdx = i;
+                }
+            }
+
+            used[firstIdx] = true;
+            selected.Add(pool[firstIdx]);
+
+            // Pass 1: greedy angular separation preferring well-spaced cardinal portals (>= 55 deg)
+            SelectSpacedPortalCandidates(pool, used, selected, targetCount, minSeparationDeg: 55f);
+
+            // Pass 2: if narrow dry peninsula had fewer than targetCount candidates at >= 55 deg, relax to >= 20 deg
+            if (selected.Count < targetCount && selected.Count < pool.Count)
+            {
+                SelectSpacedPortalCandidates(pool, used, selected, targetCount, minSeparationDeg: 20f);
+            }
+
+            for (int i = 0; i < selected.Count; i++)
+            {
+                result.Add(selected[i].Position);
+            }
+
+            return result;
+        }
+
+        private struct DryLandPortalCandidate
+        {
+            public Vec3Data Position;
+            public float AngleDeg;
+            public float Score;
+        }
+
+        private static void SelectSpacedPortalCandidates(
+            List<DryLandPortalCandidate> pool,
+            bool[] used,
+            List<DryLandPortalCandidate> selected,
+            int targetCount,
+            float minSeparationDeg)
+        {
+            while (selected.Count < targetCount)
+            {
+                int bestIdx = -1;
+                float bestCombinedScore = float.MinValue;
+
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    if (used[i])
+                    {
+                        continue;
+                    }
+
+                    float minAngDist = 180f;
+                    for (int s = 0; s < selected.Count; s++)
+                    {
+                        float d = ComputeShortestAngleDeltaDeg(pool[i].AngleDeg, selected[s].AngleDeg);
+                        if (d < minAngDist)
+                        {
+                            minAngDist = d;
+                        }
+                    }
+
+                    if (minAngDist < minSeparationDeg)
+                    {
+                        continue;
+                    }
+
+                    // Favor well-separated cardinal spread while preserving dry-land/flatness quality
+                    float combined = pool[i].Score + (minAngDist * 14f);
+                    if (combined > bestCombinedScore)
+                    {
+                        bestCombinedScore = combined;
+                        bestIdx = i;
+                    }
+                }
+
+                if (bestIdx < 0)
+                {
+                    break;
+                }
+
+                used[bestIdx] = true;
+                selected.Add(pool[bestIdx]);
+            }
+        }
+
+        private static float ComputeShortestAngleDeltaDeg(float aDeg, float bDeg)
+        {
+            float diff = Math.Abs(aDeg - bDeg) % 360f;
+            return diff > 180f ? (360f - diff) : diff;
+        }
+
+        private static float ClampFloat(float value, float min, float max)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+            {
+                return min;
+            }
+
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
         }
 
         /// <summary>

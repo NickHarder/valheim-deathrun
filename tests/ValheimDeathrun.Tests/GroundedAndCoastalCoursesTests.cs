@@ -492,6 +492,174 @@ namespace ValheimDeathrun.Tests
             }
         }
 
+        [Fact]
+        public void DryLandSiegePortals_RejectsUnderwaterSteepAndRoofedAngles_AndReturnsWellSpacedPortals()
+        {
+            var center = new Vec3Data(2600f, 42.0f, -2600f);
+
+            // 1. Uniform flat dry land -> returns 4 well-spaced cardinal portals within [24m, 36m]
+            List<Vec3Data> flatPortals = DeathrunGroundedMath.SelectDryLandSiegePortals(
+                center,
+                radius: 30f,
+                sampleGroundY: (_, _) => 42.0f,
+                isRoofBlocked: (_, _, _) => false);
+
+            Assert.Equal(4, flatPortals.Count);
+            Assert.All(flatPortals, p =>
+            {
+                float dist = (float)Math.Sqrt(((p.X - center.X) * (p.X - center.X)) + ((p.Z - center.Z) * (p.Z - center.Z)));
+                Assert.InRange(dist, 23.95f, 36.05f);
+                Assert.True(p.Y >= 30.8f);
+            });
+
+            for (int i = 0; i < flatPortals.Count; i++)
+            {
+                double angI = Math.Atan2(flatPortals[i].Z - center.Z, flatPortals[i].X - center.X) * (180.0 / Math.PI);
+                for (int j = i + 1; j < flatPortals.Count; j++)
+                {
+                    double angJ = Math.Atan2(flatPortals[j].Z - center.Z, flatPortals[j].X - center.X) * (180.0 / Math.PI);
+                    double diff = Math.Abs(angI - angJ) % 360.0;
+                    if (diff > 180.0) diff = 360.0 - diff;
+                    Assert.True(diff >= 75.0, $"Expected well-spaced cardinal portals, got separation {diff:0.0} deg.");
+                }
+            }
+
+            // 2. Mixed hostile terrain:
+            //    - South (dz < -8): underwater (26.0m < 30.8m)
+            //    - East  (dx > 12 && dz >= -8 && dz <= 12): steep cliff (+11m > 6m slope)
+            //    - West  (dx < -12 && dz >= -8 && dz <= 12): roofed village hall
+            //    - North arc + NW/NE diagonals: open walkable dry meadows (43.0m)
+            Func<float, float, float> mixedGround = (wx, wz) =>
+            {
+                float dx = wx - center.X;
+                float dz = wz - center.Z;
+                if (dz < -8f)
+                {
+                    return 26.0f; // Submerged ocean / bay
+                }
+
+                if (dx > 12f && dz <= 12f)
+                {
+                    return 53.5f; // Steep cliff (+11.5m above center)
+                }
+
+                return 43.0f;
+            };
+
+            Func<float, float, float, bool> mixedRoof = (wx, _, wz) =>
+            {
+                float dx = wx - center.X;
+                float dz = wz - center.Z;
+                return dx < -12f && dz >= -8f && dz <= 12f;
+            };
+
+            List<Vec3Data> filteredPortals = DeathrunGroundedMath.SelectDryLandSiegePortals(
+                center,
+                radius: 30f,
+                sampleGroundY: mixedGround,
+                isRoofBlocked: mixedRoof);
+
+            Assert.Equal(4, filteredPortals.Count);
+            Assert.All(filteredPortals, p =>
+            {
+                float dx = p.X - center.X;
+                float dz = p.Z - center.Z;
+                float dist = (float)Math.Sqrt((dx * dx) + (dz * dz));
+                Assert.InRange(dist, 23.95f, 36.05f);
+                Assert.True(p.Y >= 30.8f, $"Portal at ({p.X},{p.Y},{p.Z}) is underwater.");
+                Assert.True(Math.Abs(p.Y - center.Y) <= 6.0f, $"Portal at ({p.X},{p.Y},{p.Z}) exceeds 6m slope.");
+                Assert.False(mixedRoof(p.X, p.Y, p.Z), $"Portal at ({p.X},{p.Y},{p.Z}) is roof-blocked.");
+            });
+
+            // 3. Radius clamping keeps portals strictly within [24m, 36m] even for out-of-range inputs
+            List<Vec3Data> clampedSmall = DeathrunGroundedMath.SelectDryLandSiegePortals(
+                center,
+                radius: 8f,
+                sampleGroundY: (_, _) => 42.0f);
+            Assert.All(clampedSmall, p =>
+            {
+                float dist = (float)Math.Sqrt(((p.X - center.X) * (p.X - center.X)) + ((p.Z - center.Z) * (p.Z - center.Z)));
+                Assert.InRange(dist, 23.95f, 36.05f);
+            });
+        }
+
+        [Fact]
+        public void CompiledMod_HasDryLandSiegePortalSolver_ZeroQueue_AndStripsAllDiegeticVisualComponents()
+        {
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            // 1. Verify DeathrunGroundedLocator.ResolveDryLandSiegeApproachPortals exists
+            TypeDefinition? locatorType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunGroundedLocator");
+            Assert.NotNull(locatorType);
+            MethodDefinition? solverWrapper = locatorType!.Methods.FirstOrDefault(m => m.Name == "ResolveDryLandSiegeApproachPortals");
+            Assert.NotNull(solverWrapper);
+
+            // 2. Verify DeathrunCourseManager and DeathrunBotController wire ResolveDryLandSiegeApproachPortals
+            TypeDefinition? courseMgr = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCourseManager");
+            Assert.NotNull(courseMgr);
+            bool courseMgrCallsSolver = courseMgr!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Any(i => i.Operand is MethodReference mr && string.Equals(mr.Name, "ResolveDryLandSiegeApproachPortals", StringComparison.Ordinal));
+            Assert.True(courseMgrCallsSolver, "DeathrunCourseManager must call ResolveDryLandSiegeApproachPortals.");
+
+            TypeDefinition? botCtrl = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunBotController");
+            Assert.NotNull(botCtrl);
+            bool botCtrlCallsSolver = botCtrl!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Any(i => i.Operand is MethodReference mr && string.Equals(mr.Name, "ResolveDryLandSiegeApproachPortals", StringComparison.Ordinal));
+            Assert.True(botCtrlCallsSolver, "DeathrunBotController must wire ResolveDryLandSiegeApproachPortals.");
+
+            // 3. Verify StripDiegeticVisualComponents strips ALL 11 mandatory components
+            MethodDefinition? stripDiegetic = courseMgr.Methods.FirstOrDefault(m => m.Name == "StripDiegeticVisualComponents");
+            Assert.NotNull(stripDiegetic);
+            Assert.True(stripDiegetic!.HasBody);
+
+            var diegeticStripOps = stripDiegetic.Body.Instructions
+                .Where(i => i.Operand != null)
+                .Select(i => i.Operand.ToString() ?? string.Empty)
+                .ToList();
+
+            string[] requiredStripped =
+            {
+                "EffectArea",
+                "RandomMaterialValues",
+                "MaterialVariation",
+                "StaticPhysics",
+                "Fireplace",
+                "SmokeSpawner",
+                "Piece",
+                "WearNTear",
+                "ZNetView",
+                "Collider",
+                "Rigidbody"
+            };
+            foreach (string comp in requiredStripped)
+            {
+                Assert.Contains(diegeticStripOps, s => s.Contains(comp, StringComparison.Ordinal));
+            }
+
+            // 4. Verify SpawnZeroZdoDiegeticVisualCore uses inactive _stagingHolder + ZNetView.m_forceDisableInit + StripDiegeticVisualComponents
+            MethodDefinition? spawnDiegetic = courseMgr.Methods.FirstOrDefault(m => m.Name == "SpawnZeroZdoDiegeticVisualCore");
+            Assert.NotNull(spawnDiegetic);
+            Assert.True(spawnDiegetic!.HasBody);
+            var spawnOps = spawnDiegetic.Body.Instructions
+                .Where(i => i.Operand != null)
+                .Select(i => i.Operand.ToString() ?? string.Empty)
+                .ToList();
+            Assert.Contains(spawnOps, s => s.Contains("EnsureStagingHolder", StringComparison.Ordinal));
+            Assert.Contains(spawnOps, s => s.Contains("m_forceDisableInit", StringComparison.Ordinal));
+            Assert.Contains(spawnOps, s => s.Contains("StripDiegeticVisualComponents", StringComparison.Ordinal));
+
+            // 5. Confirm ZERO System.Collections.Generic.Queue<T> anywhere in the compiled assembly
+            foreach (TypeDefinition type in modAssembly.MainModule.Types)
+            {
+                AssertNoQueueRecursive(type);
+            }
+        }
+
         private static void AssertNoQueueRecursive(TypeDefinition type)
         {
             foreach (FieldDefinition f in type.Fields)

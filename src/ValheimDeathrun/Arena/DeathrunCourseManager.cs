@@ -369,6 +369,7 @@ namespace ValheimDeathrun.Arena
 
         private static readonly List<ZDOID> ActiveCourseZdoIds = new List<ZDOID>(256);
         private static readonly List<GameObject> ActiveLocalObjects = new List<GameObject>(128);
+        private static readonly List<Vector3> ActiveSiegeApproachPortals = new List<Vector3>(8);
         private static readonly List<GrapplingPoint> ActiveGrapplePoints = new List<GrapplingPoint>(16);
         private static readonly Dictionary<int, ZDOID> DerbyTileZdos = new Dictionary<int, ZDOID>(384);
         private static readonly Dictionary<int, GameObject> DerbyTileObjects = new Dictionary<int, GameObject>(384);
@@ -382,9 +383,11 @@ namespace ValheimDeathrun.Arena
         private static Vector3 _lastDerbyOrigin;
         private static GameObject _stagingHolder;
         private static GameObject _derbyGridRoot;
+        private static GameObject _diegeticDecorRoot;
         private static ValkyrieExtractionPortal _activeExtractionPortal;
 
         public static IReadOnlyList<GrapplingPoint> ActiveGrapples => ActiveGrapplePoints;
+        public static IReadOnlyList<Vector3> SiegeApproachPortals => ActiveSiegeApproachPortals;
 
         public static Vector3 ToWorld(Vec3Data localOffset)
         {
@@ -783,6 +786,10 @@ namespace ValheimDeathrun.Arena
                 SpawnValhallaFinalePortal(origin + new Vector3(sidecar.PortalOffset.X, sidecar.PortalOffset.Y, sidecar.PortalOffset.Z));
                 TrapController.InitializeTrapsServer(sidecar, origin);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
+                if (!GUIManager.IsHeadless() && placement.PlacementKind == DeathrunPlacementKind.CoastalFjordViaduct)
+                {
+                    SpawnCoastalViaductNorseArchBanners(sidecar, origin);
+                }
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
             {
@@ -794,15 +801,24 @@ namespace ValheimDeathrun.Arena
                     cratePos = SnapToGroundIfAvailable(cratePos, 0.25f);
                 }
 
+                RefreshSiegeApproachPortals(sidecar, origin, placement.PlacementKind, updateSidecarOffsets: true);
                 SpawnValkyrieExtractionPortal(extractPos);
                 SpawnArsenalResupplyCrate(cratePos);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
+                if (!GUIManager.IsHeadless())
+                {
+                    SpawnClientSiegeDiegeticVisuals(sidecar, origin, placement.PlacementKind);
+                }
             }
             else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby ||
                      (int)sidecar.Mode == 3 ||
                      (int)sidecar.Mode == 4)
             {
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
+                if (!GUIManager.IsHeadless() && placement.PlacementKind == DeathrunPlacementKind.CoastalBayColiseum)
+                {
+                    SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
+                }
             }
 
             _spawnedInteractablesCourseKey = BuildCourseKey(sidecar.CourseName, ActiveCourseInstanceId);
@@ -870,11 +886,19 @@ namespace ValheimDeathrun.Arena
             SpawnGrappleAnchors(sidecar, origin);
             SpawnCheckpointMarkers(sidecar, origin);
 
+            DeathrunPlacementKind effectivePlacement = _hasDynamicCourseOrigin
+                ? _activePlacementKind
+                : DeathrunGroundedMath.InferPlacementKindFromOrigin(sidecar.Mode, sidecar.CourseName, origin.y);
+
             if (sidecar.Mode == DeathrunGameMode.LokisGauntlet)
             {
                 SpawnValhallaFinalePortal(origin + new Vector3(sidecar.PortalOffset.X, sidecar.PortalOffset.Y, sidecar.PortalOffset.Z));
                 TrapController.InitializeClientStationsFromSidecar(sidecar, origin);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
+                if (!GUIManager.IsHeadless() && effectivePlacement == DeathrunPlacementKind.CoastalFjordViaduct)
+                {
+                    SpawnCoastalViaductNorseArchBanners(sidecar, origin);
+                }
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
             {
@@ -890,15 +914,24 @@ namespace ValheimDeathrun.Arena
                     DeathrunGroundedLocator.HideOverlappingWorldFoliage(origin);
                 }
 
+                RefreshSiegeApproachPortals(sidecar, origin, effectivePlacement, updateSidecarOffsets: false);
                 SpawnValkyrieExtractionPortal(extractPos);
                 SpawnArsenalResupplyCrate(cratePos);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
+                if (!GUIManager.IsHeadless())
+                {
+                    SpawnClientSiegeDiegeticVisuals(sidecar, origin, effectivePlacement);
+                }
             }
             else if (sidecar.Mode == DeathrunGameMode.KnockbackDerby ||
                      (int)sidecar.Mode == 3 ||
                      (int)sidecar.Mode == 4)
             {
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
+                if (!GUIManager.IsHeadless() && effectivePlacement == DeathrunPlacementKind.CoastalBayColiseum)
+                {
+                    SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
+                }
             }
         }
 
@@ -1663,6 +1696,15 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                if (fireplaces[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(fireplaces[i]);
+                }
+            }
+
             SmokeSpawner[] smokeSpawners = root.GetComponentsInChildren<SmokeSpawner>(true);
             for (int i = 0; i < smokeSpawners.Length; i++)
             {
@@ -1717,6 +1759,588 @@ namespace ValheimDeathrun.Arena
                     UnityEngine.Object.DestroyImmediate(nviews[i]);
                 }
             }
+        }
+
+        /// <summary>
+        /// Strips all network, structure, gameplay, fireplace, and physics/collision components
+        /// from zero-ZDO client decorative visuals BEFORE reparenting/activating under the scene.
+        /// Guarantees zero "Missing nview", zero EffectArea buffs, zero smoke/ZDO leaks, and zero player snagging.
+        /// </summary>
+        private static void StripDiegeticVisualComponents(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            RandomMaterialValues[] randMatVals = root.GetComponentsInChildren<RandomMaterialValues>(true);
+            for (int i = 0; i < randMatVals.Length; i++)
+            {
+                if (randMatVals[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(randMatVals[i]);
+                }
+            }
+
+            MaterialVariation[] matVars = root.GetComponentsInChildren<MaterialVariation>(true);
+            for (int i = 0; i < matVars.Length; i++)
+            {
+                if (matVars[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(matVars[i]);
+                }
+            }
+
+            EffectArea[] effectAreas = root.GetComponentsInChildren<EffectArea>(true);
+            for (int i = 0; i < effectAreas.Length; i++)
+            {
+                if (effectAreas[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(effectAreas[i]);
+                }
+            }
+
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
+                {
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
+                }
+            }
+
+            SmokeSpawner[] smokeSpawners = root.GetComponentsInChildren<SmokeSpawner>(true);
+            for (int i = 0; i < smokeSpawners.Length; i++)
+            {
+                if (smokeSpawners[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(smokeSpawners[i]);
+                }
+            }
+
+            ParticleMist[] particleMists = root.GetComponentsInChildren<ParticleMist>(true);
+            for (int i = 0; i < particleMists.Length; i++)
+            {
+                if (particleMists[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(particleMists[i]);
+                }
+            }
+
+            StationExtension[] stationExts = root.GetComponentsInChildren<StationExtension>(true);
+            for (int i = 0; i < stationExts.Length; i++)
+            {
+                if (stationExts[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(stationExts[i]);
+                }
+            }
+
+            RuneStone[] runeStones = root.GetComponentsInChildren<RuneStone>(true);
+            for (int i = 0; i < runeStones.Length; i++)
+            {
+                if (runeStones[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(runeStones[i]);
+                }
+            }
+
+            StaticPhysics[] staticPhysics = root.GetComponentsInChildren<StaticPhysics>(true);
+            for (int i = 0; i < staticPhysics.Length; i++)
+            {
+                if (staticPhysics[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(staticPhysics[i]);
+                }
+            }
+
+            WearNTear[] wnts = root.GetComponentsInChildren<WearNTear>(true);
+            for (int i = 0; i < wnts.Length; i++)
+            {
+                if (wnts[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(wnts[i]);
+                }
+            }
+
+            Piece[] pieces = root.GetComponentsInChildren<Piece>(true);
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                if (pieces[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(pieces[i]);
+                }
+            }
+
+            ZSyncTransform[] syncs = root.GetComponentsInChildren<ZSyncTransform>(true);
+            for (int i = 0; i < syncs.Length; i++)
+            {
+                if (syncs[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(syncs[i]);
+                }
+            }
+
+            ZNetView[] nviews = root.GetComponentsInChildren<ZNetView>(true);
+            for (int i = 0; i < nviews.Length; i++)
+            {
+                if (nviews[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(nviews[i]);
+                }
+            }
+
+            Rigidbody[] rigidbodies = root.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < rigidbodies.Length; i++)
+            {
+                if (rigidbodies[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(rigidbodies[i]);
+                }
+            }
+
+            Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(colliders[i]);
+                }
+            }
+        }
+
+        private static Transform EnsureDiegeticDecorRoot(Vector3 origin)
+        {
+            if (_diegeticDecorRoot == null)
+            {
+                _diegeticDecorRoot = new GameObject("Deathrun_DiegeticDecorRoot");
+                _diegeticDecorRoot.transform.position = origin;
+                ActiveLocalObjects.Add(_diegeticDecorRoot);
+            }
+
+            return _diegeticDecorRoot.transform;
+        }
+
+        private static GameObject ResolveDiegeticPrefab(params string[] candidateNames)
+        {
+            if (ZNetScene.instance == null || candidateNames == null)
+            {
+                return null;
+            }
+
+            for (int i = 0; i < candidateNames.Length; i++)
+            {
+                string name = candidateNames[i];
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                GameObject prefab = ResolveCoursePrefab(name);
+                if (prefab != null)
+                {
+                    return prefab;
+                }
+            }
+
+            return null;
+        }
+
+        private static GameObject SpawnZeroZdoDiegeticVisualCore(
+            string[] candidatePrefabs,
+            Vector3 pos,
+            Quaternion rot,
+            Vector3 localScale,
+            Transform decorParent)
+        {
+            if (GUIManager.IsHeadless() || ZNetScene.instance == null)
+            {
+                return null;
+            }
+
+            GameObject prefab = ResolveDiegeticPrefab(candidatePrefabs);
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            Transform staging = EnsureStagingHolder();
+            GameObject clone = null;
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                clone = UnityEngine.Object.Instantiate(prefab, pos, rot, staging);
+                if (clone != null)
+                {
+                    StripDiegeticVisualComponents(clone);
+                    clone.transform.SetParent(decorParent, true);
+                    clone.transform.localScale = localScale;
+                    clone.SetActive(true);
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
+            }
+
+            return clone;
+        }
+
+        private static void RefreshSiegeApproachPortals(
+            CourseSidecarData sidecar,
+            Vector3 origin,
+            DeathrunPlacementKind placementKind,
+            bool updateSidecarOffsets)
+        {
+            ActiveSiegeApproachPortals.Clear();
+            if (sidecar == null || sidecar.Mode != DeathrunGameMode.DraugrSiege)
+            {
+                return;
+            }
+
+            bool isGroundedOrOpenWorld =
+                placementKind == DeathrunPlacementKind.OpenWorldHere ||
+                placementKind == DeathrunPlacementKind.GroundedLand ||
+                DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName);
+
+            if (!isGroundedOrOpenWorld || origin.y >= DeathrunGroundedMath.SkyAltitudeThresholdY)
+            {
+                return;
+            }
+
+            List<Vector3> resolved = DeathrunGroundedLocator.ResolveDryLandSiegeApproachPortals(
+                origin,
+                DeathrunGroundedMath.SiegeApproachDefaultRadiusMeters);
+
+            for (int i = 0; i < resolved.Count; i++)
+            {
+                ActiveSiegeApproachPortals.Add(resolved[i]);
+            }
+
+            if (updateSidecarOffsets && ActiveSiegeApproachPortals.Count > 0)
+            {
+                sidecar.SiegeSpawnPoints.Clear();
+                for (int i = 0; i < ActiveSiegeApproachPortals.Count; i++)
+                {
+                    Vector3 p = ActiveSiegeApproachPortals[i];
+                    sidecar.SiegeSpawnPoints.Add(new Vec3Data(
+                        p.x - origin.x,
+                        (p.y + 0.35f) - origin.y,
+                        p.z - origin.z));
+                }
+            }
+        }
+
+        private static void SpawnClientSiegeDiegeticVisuals(
+            CourseSidecarData sidecar,
+            Vector3 origin,
+            DeathrunPlacementKind placementKind)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null || sidecar.Mode != DeathrunGameMode.DraugrSiege)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+
+            // 1. Eerie green Draugr Approach Runestones at each resolved dry-land approach portal
+            string[] runestonePrefabs = { "RuneStone_Swamp", "RuneStone_Draugr", "RuneStone", "stone_pillar" };
+            string[] draugrFlamePrefabs = { "piece_groundtorch_green", "piece_groundtorch_blue", "piece_dvergr_lantern" };
+
+            for (int i = 0; i < ActiveSiegeApproachPortals.Count; i++)
+            {
+                Vector3 portalPos = ActiveSiegeApproachPortals[i];
+                Vector3 toCenter = origin - portalPos;
+                toCenter.y = 0f;
+                Quaternion facingCenter = toCenter.sqrMagnitude > 0.001f
+                    ? Quaternion.LookRotation(toCenter.normalized, Vector3.up)
+                    : Quaternion.identity;
+
+                GameObject stone = SpawnZeroZdoDiegeticVisualCore(
+                    runestonePrefabs,
+                    portalPos,
+                    facingCenter,
+                    new Vector3(1.1f, 1.15f, 1.1f),
+                    root);
+
+                if (stone == null)
+                {
+                    GameObject fallbackStone = CreateVisualPrimitive(
+                        PrimitiveType.Cube,
+                        portalPos + new Vector3(0f, 1.35f, 0f),
+                        new Vector3(0.85f, 2.7f, 0.45f),
+                        new Color(0.16f, 0.24f, 0.20f),
+                        "Deathrun_DraugrRunestone_" + i);
+                    if (fallbackStone != null)
+                    {
+                        StripDiegeticVisualComponents(fallbackStone);
+                        fallbackStone.transform.SetParent(root, true);
+                        fallbackStone.transform.rotation = facingCenter;
+                    }
+                }
+
+                Vector3 flankRight = facingCenter * Vector3.right;
+                Vector3 flamePos = SnapToGroundIfAvailable(portalPos + (flankRight * 0.95f), 0.05f);
+                SpawnZeroZdoDiegeticVisualCore(
+                    draugrFlamePrefabs,
+                    flamePos,
+                    facingCenter,
+                    Vector3.one,
+                    root);
+
+                AttachDiegeticPointLight(
+                    "Deathrun_DraugrRunestoneLight_" + i,
+                    portalPos + new Vector3(0f, 2.25f, 0f),
+                    new Color(0.22f, 0.96f, 0.42f),
+                    range: 11.5f,
+                    intensity: 1.75f,
+                    root);
+            }
+
+            // 2. Village Hearth War-Banner & Anvil beside the Siege Hearth Dome Ward
+            bool snapToTerrain = placementKind == DeathrunPlacementKind.OpenWorldHere ||
+                                 DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName);
+            Vector3 hearthCenter = snapToTerrain ? SnapToGroundIfAvailable(origin, 0.05f) : origin;
+
+            Vector3 bannerPostPos = hearthCenter + new Vector3(-2.35f, 0f, -1.15f);
+            Vector3 anvilPos = hearthCenter + new Vector3(2.25f, 0f, -1.15f);
+            if (snapToTerrain)
+            {
+                bannerPostPos = SnapToGroundIfAvailable(bannerPostPos, 0.02f);
+                anvilPos = SnapToGroundIfAvailable(anvilPos, 0.02f);
+            }
+
+            string[] hearthPolePrefabs = { "wood_pole2", "wood_pole" };
+            string[] warBannerPrefabs = { "piece_banner04", "piece_banner03", "piece_banner01" };
+            string[] anvilPrefabs = { "forge_ext2", "forge_ext4", "forge" };
+
+            SpawnZeroZdoDiegeticVisualCore(
+                hearthPolePrefabs,
+                bannerPostPos,
+                Quaternion.identity,
+                new Vector3(1.0f, 1.35f, 1.0f),
+                root);
+
+            SpawnZeroZdoDiegeticVisualCore(
+                warBannerPrefabs,
+                bannerPostPos + new Vector3(0f, 2.55f, 0.12f),
+                Quaternion.Euler(0f, 20f, 0f),
+                new Vector3(1.05f, 1.05f, 1.05f),
+                root);
+
+            SpawnZeroZdoDiegeticVisualCore(
+                anvilPrefabs,
+                anvilPos,
+                Quaternion.Euler(0f, -35f, 0f),
+                Vector3.one,
+                root);
+
+            AttachDiegeticPointLight(
+                "Deathrun_VillageHearthLight",
+                hearthCenter + new Vector3(0f, 2.4f, -1.0f),
+                new Color(1.0f, 0.68f, 0.28f),
+                range: 8.5f,
+                intensity: 1.35f,
+                root);
+        }
+
+        private static void SpawnCoastalViaductNorseArchBanners(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+            string courseName = sidecar.CourseName ?? string.Empty;
+            ResolveThemeArchPrefabs(courseName, out string[] bannerPrefabs, out string[] torchPrefabs);
+            string[] dragonPrefabs = { "wood_dragon1", "piece_banner01" };
+
+            // Frame the Start Arch (Z = -48) and Finish Arch (Z = +48) pillars at X = +-3
+            float[] archZs = { -48f, 48f };
+            for (int zIdx = 0; zIdx < archZs.Length; zIdx++)
+            {
+                float z = archZs[zIdx];
+                bool isStart = z < 0f;
+                float inwardZ = isStart ? (z + 0.62f) : (z - 0.62f);
+                float bannerYaw = isStart ? 0f : 180f;
+                float sconceZ = isStart ? (z + 4.0f) : (z - 4.0f);
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float x = side * 3.0f;
+
+                    // Hanging Norse banner on pillar face facing the viaduct deck
+                    SpawnZeroZdoDiegeticVisualCore(
+                        bannerPrefabs,
+                        origin + new Vector3(x, 3.45f, inwardZ),
+                        Quaternion.Euler(0f, bannerYaw, 0f),
+                        Vector3.one,
+                        root);
+
+                    // Carved Norse dragon ornament crowning outer arch pillar edge
+                    float dragonYaw = isStart
+                        ? (side < 0 ? -35f : 35f)
+                        : (side < 0 ? -145f : 145f);
+                    SpawnZeroZdoDiegeticVisualCore(
+                        dragonPrefabs,
+                        origin + new Vector3(x + (side * 0.25f), 4.3f, z),
+                        Quaternion.Euler(0f, dragonYaw, 0f),
+                        new Vector3(0.9f, 0.9f, 0.9f),
+                        root);
+
+                    // Flanking Norse torch sconce framing approach into start & finish arches
+                    SpawnZeroZdoDiegeticVisualCore(
+                        torchPrefabs,
+                        origin + new Vector3(side * 3.35f, 0.85f, sconceZ),
+                        Quaternion.identity,
+                        Vector3.one,
+                        root);
+                }
+            }
+        }
+
+        private static void SpawnCoastalColiseumNorseArchBanners(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+            string courseName = sidecar.CourseName ?? string.Empty;
+            ResolveThemeArchPrefabs(courseName, out string[] bannerPrefabs, out string[] torchPrefabs);
+            string[] dragonPrefabs = { "wood_dragon1", "piece_banner01" };
+
+            // 4 Corner Watchtower rim pillars at (+-26, 26, +-26)
+            float[] signs = { -1f, 1f };
+            for (int ix = 0; ix < signs.Length; ix++)
+            {
+                for (int iz = 0; iz < signs.Length; iz++)
+                {
+                    float cx = signs[ix] * 26f;
+                    float cz = signs[iz] * 26f;
+                    Vector3 towerTop = origin + new Vector3(cx, 26f, cz);
+                    Vector3 toArena = new Vector3(-cx, 0f, -cz).normalized;
+                    Quaternion faceCenter = Quaternion.LookRotation(toArena, Vector3.up);
+
+                    // Inward-facing Norse war-banner draped along watchtower face
+                    SpawnZeroZdoDiegeticVisualCore(
+                        bannerPrefabs,
+                        towerTop + (toArena * 1.05f) + new Vector3(0f, -1.1f, 0f),
+                        faceCenter,
+                        new Vector3(1.15f, 1.15f, 1.15f),
+                        root);
+
+                    // Carved Norse dragon head crowning the watchtower parapet
+                    SpawnZeroZdoDiegeticVisualCore(
+                        dragonPrefabs,
+                        towerTop + (toArena * 0.45f) + new Vector3(0f, 1.75f, 0f),
+                        faceCenter,
+                        new Vector3(1.05f, 1.05f, 1.05f),
+                        root);
+                }
+            }
+
+            // 4 Cardinal Rim Buttress Pillars at (+-26, 16, 0) and (0, 16, +-26)
+            Vector3[] cardinalPillars =
+            {
+                new Vector3(-26f, 16f, 0f),
+                new Vector3(26f, 16f, 0f),
+                new Vector3(0f, 16f, 26f),
+                new Vector3(0f, 16f, -26f)
+            };
+
+            for (int i = 0; i < cardinalPillars.Length; i++)
+            {
+                Vector3 rel = cardinalPillars[i];
+                Vector3 toCenter = new Vector3(-rel.x, 0f, -rel.z).normalized;
+                Quaternion faceCenter = Quaternion.LookRotation(toCenter, Vector3.up);
+                Vector3 pillarPos = origin + rel;
+
+                SpawnZeroZdoDiegeticVisualCore(
+                    bannerPrefabs,
+                    pillarPos + (toCenter * 1.05f) + new Vector3(0f, -0.5f, 0f),
+                    faceCenter,
+                    new Vector3(1.1f, 1.1f, 1.1f),
+                    root);
+
+                SpawnZeroZdoDiegeticVisualCore(
+                    torchPrefabs,
+                    pillarPos + (toCenter * 0.55f) + new Vector3(0f, 1.65f, 0f),
+                    faceCenter,
+                    Vector3.one,
+                    root);
+            }
+        }
+
+        private static void ResolveThemeArchPrefabs(
+            string courseName,
+            out string[] bannerPrefabs,
+            out string[] torchPrefabs)
+        {
+            if (courseName.IndexOf("Ashlands", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                bannerPrefabs = new[] { "piece_banner04", "piece_banner03", "piece_banner01" };
+                torchPrefabs = new[] { "piece_brazierfloor01", "piece_groundtorch", "piece_dvergr_lantern" };
+                return;
+            }
+
+            if (courseName.IndexOf("DeepNorth", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                courseName.IndexOf("Glacier", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                bannerPrefabs = new[] { "piece_banner06", "piece_banner02", "piece_banner03" };
+                torchPrefabs = new[] { "piece_groundtorch_blue", "piece_dvergr_lantern", "piece_groundtorch" };
+                return;
+            }
+
+            if (courseName.IndexOf("SunkenCrypt", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                bannerPrefabs = new[] { "piece_banner05", "piece_banner01", "piece_banner03" };
+                torchPrefabs = new[] { "piece_groundtorch_green", "piece_groundtorch", "piece_dvergr_lantern" };
+                return;
+            }
+
+            if (courseName.IndexOf("Mistlands", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                bannerPrefabs = new[] { "piece_banner02", "piece_banner06", "piece_banner01" };
+                torchPrefabs = new[] { "piece_dvergr_lantern", "piece_groundtorch_blue", "piece_groundtorch" };
+                return;
+            }
+
+            bannerPrefabs = new[] { "piece_banner03", "piece_banner04", "piece_banner02" };
+            torchPrefabs = new[] { "piece_dvergr_lantern", "piece_brazierfloor01", "piece_groundtorch" };
+        }
+
+        private static void AttachDiegeticPointLight(
+            string name,
+            Vector3 worldPos,
+            Color color,
+            float range,
+            float intensity,
+            Transform parent)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            var lightObj = new GameObject(name);
+            lightObj.transform.SetParent(parent, false);
+            lightObj.transform.position = worldPos;
+            Light light = lightObj.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = color;
+            light.range = range;
+            light.intensity = intensity;
+            light.shadows = LightShadows.None;
         }
 
         private static GameObject InstantiateZeroZdoTileCore(
@@ -2171,8 +2795,15 @@ namespace ValheimDeathrun.Arena
         private static void ClearLocalSceneObjects()
         {
             ActiveGrapplePoints.Clear();
+            ActiveSiegeApproachPortals.Clear();
             _activeExtractionPortal = null;
             _spawnedInteractablesCourseKey = string.Empty;
+            if (_diegeticDecorRoot != null)
+            {
+                UnityEngine.Object.Destroy(_diegeticDecorRoot);
+                _diegeticDecorRoot = null;
+            }
+
             for (int i = 0; i < ActiveLocalObjects.Count; i++)
             {
                 if (ActiveLocalObjects[i] != null)
