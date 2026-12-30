@@ -3499,4 +3499,421 @@ namespace ValheimDeathrun.Core
                    placementKind == DeathrunPlacementKind.GroundedLand;
         }
     }
+
+    /// <summary>
+    /// Pure-C# Grounded Bot Navigation 3.0 math helpers shared by DeathrunBotController and headless xUnit tests:
+    /// - Dual-layer ground, viaduct, and stair vertical snapping (step-up &lt;= 1.4m, ignores ceilings &gt; 1.8m)
+    /// - 3-ray whisker obstacle avoidance (forward 1.5m + +/-35 deg)
+    /// - Stuck-unwedge heading rotation (&lt; 0.35m over 1.1s -> 80-115 deg steer)
+    /// - Shallow water recovery for grounded DraugrSiege Hearth-Guards (Y &lt; 29.8f -> 29.6f swim surface toward Hearth)
+    /// Never uses Queue&lt;T&gt;.
+    /// </summary>
+    public static class DeathrunBotNavMath
+    {
+        public const float MaxStepUpHeightMeters = 1.4f;
+        public const float OverheadCeilingIgnoreHeightMeters = 1.8f;
+        public const float MaxSnapDownDistanceMeters = 2.6f;
+        public const float GroundedStepDownToleranceMeters = 1.2f;
+        public const float AirborneLandingToleranceMeters = 0.35f;
+        public const float DefaultVerticalSnapRate = 18.0f;
+
+        public const float WhiskerForwardRangeMeters = 1.5f;
+        public const float WhiskerSideAngleDeg = 35.0f;
+        public const float WhiskerSideRangeMeters = 1.5f;
+
+        public const float StuckCheckWindowSec = 1.1f;
+        public const float StuckProgressThresholdMeters = 0.35f;
+        public const float UnwedgeMinAngleDeg = 80.0f;
+        public const float UnwedgeMaxAngleDeg = 115.0f;
+
+        public const float ShallowWaterTriggerY = 29.8f;
+        public const float ShallowWaterSwimSurfaceY = 29.6f;
+
+        /// <summary>
+        /// Normalizes a horizontal XZ direction vector, discarding Y. Returns Zero for degenerate or non-finite inputs.
+        /// </summary>
+        public static Vec3Data NormalizeHorizontal(Vec3Data v)
+        {
+            if (float.IsNaN(v.X) || float.IsInfinity(v.X) || float.IsNaN(v.Z) || float.IsInfinity(v.Z))
+            {
+                return Vec3Data.Zero;
+            }
+
+            float lenSq = (v.X * v.X) + (v.Z * v.Z);
+            if (lenSq <= 1e-8f)
+            {
+                return Vec3Data.Zero;
+            }
+
+            float invLen = 1f / (float)Math.Sqrt(lenSq);
+            return new Vec3Data(v.X * invLen, 0f, v.Z * invLen);
+        }
+
+        /// <summary>
+        /// Rotates a horizontal XZ vector clockwise (right = +angleDeg, left = -angleDeg) around +Y,
+        /// matching Unity's Quaternion.Euler(0, angleDeg, 0).
+        /// </summary>
+        public static Vec3Data RotateHorizontalXZ(Vec3Data dir, float angleDeg)
+        {
+            Vec3Data norm = NormalizeHorizontal(dir);
+            if (norm.Equals(Vec3Data.Zero) || float.IsNaN(angleDeg) || float.IsInfinity(angleDeg))
+            {
+                return norm;
+            }
+
+            double rad = angleDeg * (Math.PI / 180.0);
+            float cos = (float)Math.Cos(rad);
+            float sin = (float)Math.Sin(rad);
+            return NormalizeHorizontal(new Vec3Data(
+                (norm.X * cos) + (norm.Z * sin),
+                0f,
+                (-norm.X * sin) + (norm.Z * cos)));
+        }
+
+        /// <summary>
+        /// Dual-layer ground, viaduct, and stair vertical snapping.
+        /// Evaluates both piece/deck/stair/porch raycast hits and terrain ground height:
+        /// - Ignores overhead ceilings (&gt; 1.8m above currentY)
+        /// - Allows smooth step-up onto stairs/porches (&lt;= 1.4m above currentY)
+        /// - Ignores drops beyond 2.6m so chasms/dropped drawbridges still let gravity drop the bot
+        /// - Smoothly tracks stairs and keeps viaduct runners glued to deck planks without clipping.
+        /// </summary>
+        public static float ComputeSmoothedVerticalSnap(
+            float currentY,
+            float verticalVelocity,
+            bool wasGrounded,
+            bool hasPieceHit,
+            float pieceHitY,
+            bool hasTerrainGround,
+            float terrainGroundY,
+            float dt,
+            out bool isGrounded,
+            out float resolvedSurfaceY,
+            float snapRate = DefaultVerticalSnapRate)
+        {
+            isGrounded = false;
+            resolvedSurfaceY = currentY;
+
+            if (float.IsNaN(currentY) || float.IsInfinity(currentY))
+            {
+                return currentY;
+            }
+
+            bool pieceValid = IsWalkableSurfaceCandidate(currentY, hasPieceHit, pieceHitY);
+            bool terrainValid = IsWalkableSurfaceCandidate(currentY, hasTerrainGround, terrainGroundY);
+
+            if (!pieceValid && !terrainValid)
+            {
+                return currentY;
+            }
+
+            float targetY;
+            if (pieceValid && terrainValid)
+            {
+                targetY = Math.Max(pieceHitY, terrainGroundY);
+            }
+            else
+            {
+                targetY = pieceValid ? pieceHitY : terrainGroundY;
+            }
+
+            resolvedSurfaceY = targetY;
+
+            // Preserve intentional upward jumps / knockback launches away from a surface at or below feet
+            if (verticalVelocity > 0.5f && targetY <= currentY + 0.15f)
+            {
+                isGrounded = false;
+                return currentY;
+            }
+
+            float deltaY = targetY - currentY;
+
+            // Falling through air: only land once within landing tolerance or below surface
+            if (!wasGrounded && deltaY < -AirborneLandingToleranceMeters)
+            {
+                isGrounded = false;
+                return currentY;
+            }
+
+            // Walking off a steep ledge (> GroundedStepDownToleranceMeters): let gravity pull down
+            if (wasGrounded && deltaY < -GroundedStepDownToleranceMeters)
+            {
+                isGrounded = false;
+                return currentY;
+            }
+
+            isGrounded = true;
+
+            // Never clip beneath a solid viaduct/floor while descending
+            if (deltaY >= 0f && verticalVelocity < -0.5f)
+            {
+                return targetY;
+            }
+
+            if (Math.Abs(deltaY) <= 0.02f)
+            {
+                return targetY;
+            }
+
+            float safeDt = (dt > 0f && !float.IsNaN(dt) && !float.IsInfinity(dt)) ? Math.Min(dt, 0.25f) : 0.016f;
+            float rate = (snapRate > 0f && !float.IsNaN(snapRate) && !float.IsInfinity(snapRate)) ? snapRate : DefaultVerticalSnapRate;
+            float alpha = Clamp01(safeDt * rate);
+            return currentY + (deltaY * alpha);
+        }
+
+        private static bool IsWalkableSurfaceCandidate(float currentY, bool hasHit, float hitY)
+        {
+            if (!hasHit || float.IsNaN(hitY) || float.IsInfinity(hitY))
+            {
+                return false;
+            }
+
+            float delta = hitY - currentY;
+            if (delta > OverheadCeilingIgnoreHeightMeters)
+            {
+                return false;
+            }
+
+            if (delta > MaxStepUpHeightMeters)
+            {
+                return false;
+            }
+
+            if (delta < -MaxSnapDownDistanceMeters)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Evaluates 3 horizontal whisker rays (forward 1.5m and +/-35 deg left/right) and returns a
+        /// normalized horizontal steering direction around village cabins, barricades, and course pillars.
+        /// </summary>
+        public static Vec3Data ComputeWhiskerSteerDirection(
+            Vec3Data desiredDir,
+            bool forwardBlocked,
+            bool leftBlocked,
+            bool rightBlocked,
+            int tieBreakSign = 1)
+        {
+            return ComputeWhiskerSteerDirection(
+                desiredDir,
+                forwardBlocked,
+                leftBlocked,
+                rightBlocked,
+                forwardBlocked ? 0.4f : WhiskerForwardRangeMeters,
+                leftBlocked ? 0.4f : WhiskerSideRangeMeters,
+                rightBlocked ? 0.4f : WhiskerSideRangeMeters,
+                tieBreakSign);
+        }
+
+        /// <summary>
+        /// Evaluates 3 horizontal whisker rays with hit clearance distances (in meters) and returns a
+        /// normalized horizontal steering vector avoiding obstacles smoothly.
+        /// </summary>
+        public static Vec3Data ComputeWhiskerSteerDirection(
+            Vec3Data desiredDir,
+            bool forwardBlocked,
+            bool leftBlocked,
+            bool rightBlocked,
+            float forwardClearDist,
+            float leftClearDist,
+            float rightClearDist,
+            int tieBreakSign = 1)
+        {
+            Vec3Data forward = NormalizeHorizontal(desiredDir);
+            if (forward.Equals(Vec3Data.Zero))
+            {
+                return Vec3Data.Zero;
+            }
+
+            float leftClear = Clamp01(leftClearDist / WhiskerSideRangeMeters);
+            float rightClear = Clamp01(rightClearDist / WhiskerSideRangeMeters);
+            int preferredSign = tieBreakSign >= 0 ? 1 : -1;
+
+            if (!forwardBlocked)
+            {
+                if (!leftBlocked && !rightBlocked)
+                {
+                    return forward;
+                }
+
+                if (leftBlocked && !rightBlocked)
+                {
+                    float angle = 18f + ((1f - leftClear) * 14f);
+                    return RotateHorizontalXZ(forward, angle);
+                }
+
+                if (!leftBlocked && rightBlocked)
+                {
+                    float angle = -(18f + ((1f - rightClear) * 14f));
+                    return RotateHorizontalXZ(forward, angle);
+                }
+
+                // Both side whiskers grazed while center is open (doorway/narrow corridor): stay centered
+                float corridorBias = (rightClear - leftClear) * 16f;
+                return Math.Abs(corridorBias) < 1f ? forward : RotateHorizontalXZ(forward, corridorBias);
+            }
+
+            // Forward ray blocked (within 1.5m)
+            if (!leftBlocked && rightBlocked)
+            {
+                return RotateHorizontalXZ(forward, -55f);
+            }
+
+            if (leftBlocked && !rightBlocked)
+            {
+                return RotateHorizontalXZ(forward, 55f);
+            }
+
+            if (!leftBlocked && !rightBlocked)
+            {
+                float diff = rightClear - leftClear;
+                int sign = Math.Abs(diff) > 0.05f ? (diff > 0f ? 1 : -1) : preferredSign;
+                return RotateHorizontalXZ(forward, sign * 48f);
+            }
+
+            // Forward + both +/-35 deg whiskers blocked (flat wall / corner): sharp slide toward greater clearance
+            float cornerDiff = rightClear - leftClear;
+            int escapeSign = Math.Abs(cornerDiff) > 0.05f ? (cornerDiff > 0f ? 1 : -1) : preferredSign;
+            return RotateHorizontalXZ(forward, escapeSign * 85f);
+        }
+
+        /// <summary>
+        /// Returns true when horizontal movement over the stuck check window (&gt;= 1.1s) is below 0.35m.
+        /// </summary>
+        public static bool IsHorizontallyStuck(
+            Vec3Data anchorPos,
+            Vec3Data currentPos,
+            float elapsedSec,
+            float windowSec = StuckCheckWindowSec,
+            float minProgressMeters = StuckProgressThresholdMeters)
+        {
+            if (float.IsNaN(elapsedSec) || float.IsInfinity(elapsedSec) || elapsedSec < windowSec)
+            {
+                return false;
+            }
+
+            float dx = currentPos.X - anchorPos.X;
+            float dz = currentPos.Z - anchorPos.Z;
+            if (float.IsNaN(dx) || float.IsInfinity(dx) || float.IsNaN(dz) || float.IsInfinity(dz))
+            {
+                return false;
+            }
+
+            float dist = (float)Math.Sqrt((dx * dx) + (dz * dz));
+            return dist < minProgressMeters;
+        }
+
+        /// <summary>
+        /// Computes an unwedge steering direction rotated 80-115 degrees away from a blocked heading,
+        /// preferring an open whisker side when available and alternating across consecutive attempts.
+        /// </summary>
+        public static Vec3Data ComputeUnwedgeHeading(
+            Vec3Data blockedHeading,
+            int unwedgeAttempt,
+            int botSeed = 0,
+            bool leftClear = false,
+            bool rightClear = false)
+        {
+            Vec3Data baseDir = NormalizeHorizontal(blockedHeading);
+            if (baseDir.Equals(Vec3Data.Zero))
+            {
+                baseDir = new Vec3Data(0f, 0f, 1f);
+            }
+
+            int safeAttempt = unwedgeAttempt < 0 ? -unwedgeAttempt : unwedgeAttempt;
+            int safeSeed = botSeed == int.MinValue ? 0 : Math.Abs(botSeed);
+            float span = UnwedgeMaxAngleDeg - UnwedgeMinAngleDeg; // 35 deg
+            int bucket = ((safeSeed * 13) + (safeAttempt * 17)) % 36;
+            float angleMag = UnwedgeMinAngleDeg + ((bucket / 35f) * span);
+            if (angleMag < UnwedgeMinAngleDeg) angleMag = UnwedgeMinAngleDeg;
+            if (angleMag > UnwedgeMaxAngleDeg) angleMag = UnwedgeMaxAngleDeg;
+
+            int sign;
+            if (rightClear && !leftClear)
+            {
+                sign = 1;
+            }
+            else if (leftClear && !rightClear)
+            {
+                sign = -1;
+            }
+            else
+            {
+                sign = ((safeSeed + safeAttempt) % 2 == 0) ? 1 : -1;
+            }
+
+            return RotateHorizontalXZ(baseDir, sign * angleMag);
+        }
+
+        /// <summary>
+        /// Returns true only for grounded DraugrSiege modes (OpenWorldSiege, OpenWorldRealVillage, GroundedLand).
+        /// Keeps Gauntlet, Derby, Spleef, and HotPotato ocean splash elimination strictly intact.
+        /// </summary>
+        public static bool ShouldUseShallowWaterRecovery(
+            DeathrunGameMode mode,
+            DeathrunPlacementKind placementKind,
+            bool isOpenWorldSiegeActive)
+        {
+            if (mode != DeathrunGameMode.DraugrSiege)
+            {
+                return false;
+            }
+
+            return isOpenWorldSiegeActive ||
+                   placementKind == DeathrunPlacementKind.OpenWorldHere ||
+                   placementKind == DeathrunPlacementKind.GroundedLand;
+        }
+
+        /// <summary>
+        /// In grounded DraugrSiege modes, if a Hearth-Guard bot steps into coastal/pond water (Y &lt; 29.8f),
+        /// clamps vertical elevation to at least the 29.6f swim surface and computes a horizontal steering
+        /// vector uphill back toward the Siege Hearth.
+        /// </summary>
+        public static bool ComputeWaterRecoverySteer(
+            DeathrunGameMode mode,
+            DeathrunPlacementKind placementKind,
+            bool isOpenWorldSiegeActive,
+            Vec3Data botPos,
+            Vec3Data hearthPos,
+            out Vec3Data steerDir,
+            out float clampedY)
+        {
+            steerDir = Vec3Data.Zero;
+            clampedY = botPos.Y;
+
+            if (!ShouldUseShallowWaterRecovery(mode, placementKind, isOpenWorldSiegeActive))
+            {
+                return false;
+            }
+
+            if (float.IsNaN(botPos.Y) || float.IsInfinity(botPos.Y) || botPos.Y >= ShallowWaterTriggerY)
+            {
+                return false;
+            }
+
+            clampedY = Math.Max(botPos.Y, ShallowWaterSwimSurfaceY);
+            Vec3Data toHearth = new Vec3Data(hearthPos.X - botPos.X, 0f, hearthPos.Z - botPos.Z);
+            steerDir = NormalizeHorizontal(toHearth);
+            if (steerDir.Equals(Vec3Data.Zero))
+            {
+                steerDir = new Vec3Data(0f, 0f, 1f);
+            }
+
+            return true;
+        }
+
+        private static float Clamp01(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value) || value <= 0f)
+            {
+                return 0f;
+            }
+
+            return value >= 1f ? 1f : value;
+        }
+    }
 }

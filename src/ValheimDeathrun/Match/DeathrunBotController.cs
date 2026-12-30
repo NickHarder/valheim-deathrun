@@ -163,6 +163,15 @@ namespace ValheimDeathrun.Match
             public float DuelStrafePhase;
             public int PatrolIndex;
 
+            // Grounded Bot Navigation 3.0 state (zero Queue<T>)
+            public Vector3 StuckCheckOrigin;
+            public bool HasStuckCheckOrigin;
+            public float StuckCheckTimerSec;
+            public float UnwedgeActiveTimerSec;
+            public Vector3 UnwedgeDir;
+            public int UnwedgeAttempts;
+            public bool IsRecoveringFromWater;
+
             // VisEquipment int hashes
             public int WeaponHash;
             public int ChestHash;
@@ -205,6 +214,7 @@ namespace ValheimDeathrun.Match
         private static readonly List<DeathrunBotSyncEntry> BotSyncOutScratch = new List<DeathrunBotSyncEntry>(24);
         private static readonly List<int> StaleProxyIdsScratch = new List<int>(16);
         private static readonly RaycastHit[] GroundHitScratch = new RaycastHit[8];
+        private static readonly RaycastHit[] WhiskerHitScratch = new RaycastHit[8];
 
         // Client-side synced snapshots & Viking visual proxies
         private static readonly Dictionary<int, DeathrunBotSyncEntry> ClientSyncedBots =
@@ -458,11 +468,11 @@ namespace ValheimDeathrun.Match
                     AssignRoleOutfit(bot, DeathrunRole.DerbySkater, isEinherjar: false, variantIndex: i);
                     if (mode == DeathrunGameMode.RunicSpleef)
                     {
-                        bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("PickaxeIron");
+                        bot.WeaponHash = SafeItemHash("PickaxeIron", "Club");
                     }
                     else if (mode == DeathrunGameMode.HotPotato)
                     {
-                        bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("KnifeSilver");
+                        bot.WeaponHash = SafeItemHash("KnifeSilver", "KnifeFlint");
                     }
 
                     AttachPhysicalAvatar(bot);
@@ -1196,9 +1206,20 @@ namespace ValheimDeathrun.Match
                 }
 
                 bool inIceZone = IsInsideCourseIceZone(bot.Position);
-                Vector3 desiredHorizVel = (shouldHaltForTrap || bot.PauseTimerSec > 0f)
+                bool halted = shouldHaltForTrap || bot.PauseTimerSec > 0f;
+                Vector3 moveHeading = Vector3.zero;
+                if (halted)
+                {
+                    ResetStuckTracking(bot);
+                }
+                else
+                {
+                    moveHeading = ApplyObstacleAndUnwedgeSteer(bot, flatDir, dt, allowProgressTracking: true);
+                }
+
+                Vector3 desiredHorizVel = halted
                     ? Vector3.zero
-                    : flatDir * (inIceZone ? RunnerBotBaseSpeed * 1.18f : RunnerBotBaseSpeed);
+                    : moveHeading * (inIceZone ? RunnerBotBaseSpeed * 1.18f : RunnerBotBaseSpeed);
 
                 float accel = inIceZone ? 7.5f : 26.0f;
                 Vector3 curHoriz = new Vector3(bot.Velocity.x, 0f, bot.Velocity.z);
@@ -1209,9 +1230,9 @@ namespace ValheimDeathrun.Match
 
                 IntegrateGravityAndGround(bot, dt);
 
-                if (flatDir.sqrMagnitude > 0.01f && !shouldHaltForTrap)
+                if (moveHeading.sqrMagnitude > 0.01f && !halted)
                 {
-                    UpdateYawFromVector(bot, flatDir);
+                    UpdateYawFromVector(bot, moveHeading);
                 }
 
                 // Waypoint / Portal progression
@@ -1708,49 +1729,88 @@ namespace ValheimDeathrun.Match
                 if (guard.AttackCooldownSec > 0f) guard.AttackCooldownSec = Mathf.Max(0f, guard.AttackCooldownSec - dt);
                 if (guard.RepairCooldownSec > 0f) guard.RepairCooldownSec = Mathf.Max(0f, guard.RepairCooldownSec - dt);
 
-                // Autonomous barricade repair scan every 8.0s (< 85% HP -> +18% HP)
-                bool repairedOrMovingToRepair = false;
-                if (guard.RepairCooldownSec <= 0f && TryFindDamagedBarricadeServer(out ZDOID barricadeZdoId, out Vector3 barricadePos, out float maxHp))
-                {
-                    Vector3 toBarricade = barricadePos - guard.Position;
-                    toBarricade.y = 0f;
-                    if (toBarricade.magnitude <= 3.2f)
-                    {
-                        float restoreAmount = Mathf.Max(20f, maxHp * EinherjarRepairHpFraction);
-                        if (DeathrunMovementAndGadgets.ApplyBarricadeRepairServer(barricadeZdoId, restoreAmount))
-                        {
-                            guard.RepairFlagTimerSec = 1.0f;
-                            OnSiegeBarricadeRepairedByBot?.Invoke(guard.BotPeerId);
-                        }
+                // Shallow water recovery for grounded DraugrSiege Hearth-Guards (Y < 29.8f -> 29.6f swim surface uphill to Hearth)
+                bool recoveringFromWater = DeathrunBotNavMath.ComputeWaterRecoverySteer(
+                    _mode,
+                    DeathrunCourseManager.ActivePlacementKind,
+                    DeathrunCourseManager.IsOpenWorldSiegeActive,
+                    ToVec3Data(guard.Position),
+                    ToVec3Data(_courseOrigin),
+                    out Vec3Data waterSteer,
+                    out float clampedWaterY);
+                guard.IsRecoveringFromWater = recoveringFromWater;
 
-                        guard.RepairCooldownSec = EinherjarRepairIntervalSec;
-                        repairedOrMovingToRepair = true;
-                    }
-                    else
+                if (recoveringFromWater)
+                {
+                    guard.Position.y = clampedWaterY;
+                    if (guard.Velocity.y < 0f)
                     {
-                        Vector3 dir = toBarricade.normalized;
-                        guard.Velocity.x = dir.x * EinherjarMoveSpeed;
-                        guard.Velocity.z = dir.z * EinherjarMoveSpeed;
-                        UpdateYawFromVector(guard, dir);
-                        repairedOrMovingToRepair = true;
+                        guard.Velocity.y = 0f;
                     }
+
+                    Vector3 uphillDir = new Vector3(waterSteer.X, 0f, waterSteer.Z);
+                    Vector3 steeredUphill = ApplyObstacleAndUnwedgeSteer(guard, uphillDir, dt, allowProgressTracking: true);
+                    if (steeredUphill.sqrMagnitude < 0.01f)
+                    {
+                        steeredUphill = uphillDir;
+                    }
+
+                    guard.Velocity.x = steeredUphill.x * EinherjarMoveSpeed;
+                    guard.Velocity.z = steeredUphill.z * EinherjarMoveSpeed;
+                    UpdateYawFromVector(guard, steeredUphill);
                 }
-
-                if (!repairedOrMovingToRepair)
+                else
                 {
-                    Vector3 patrolTarget = _courseOrigin + patrolOffsets[guard.PatrolIndex % patrolOffsets.Length];
-                    Vector3 toPatrol = patrolTarget - guard.Position;
-                    toPatrol.y = 0f;
-                    if (toPatrol.magnitude <= 1.2f)
+                    // Autonomous barricade repair scan every 8.0s (< 85% HP -> +18% HP)
+                    bool repairedOrMovingToRepair = false;
+                    if (guard.RepairCooldownSec <= 0f && TryFindDamagedBarricadeServer(out ZDOID barricadeZdoId, out Vector3 barricadePos, out float maxHp))
                     {
-                        guard.PatrolIndex = (guard.PatrolIndex + 1) % patrolOffsets.Length;
+                        Vector3 toBarricade = barricadePos - guard.Position;
+                        toBarricade.y = 0f;
+                        if (toBarricade.magnitude <= 3.2f)
+                        {
+                            float restoreAmount = Mathf.Max(20f, maxHp * EinherjarRepairHpFraction);
+                            if (DeathrunMovementAndGadgets.ApplyBarricadeRepairServer(barricadeZdoId, restoreAmount))
+                            {
+                                guard.RepairFlagTimerSec = 1.0f;
+                                OnSiegeBarricadeRepairedByBot?.Invoke(guard.BotPeerId);
+                            }
+
+                            guard.RepairCooldownSec = EinherjarRepairIntervalSec;
+                            guard.Velocity.x = 0f;
+                            guard.Velocity.z = 0f;
+                            ResetStuckTracking(guard);
+                            repairedOrMovingToRepair = true;
+                        }
+                        else
+                        {
+                            Vector3 rawDir = toBarricade.normalized;
+                            Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, rawDir, dt, allowProgressTracking: true);
+                            guard.Velocity.x = steeredDir.x * EinherjarMoveSpeed;
+                            guard.Velocity.z = steeredDir.z * EinherjarMoveSpeed;
+                            UpdateYawFromVector(guard, steeredDir);
+                            repairedOrMovingToRepair = true;
+                        }
                     }
-                    else
+
+                    if (!repairedOrMovingToRepair)
                     {
-                        Vector3 dir = toPatrol.normalized;
-                        guard.Velocity.x = dir.x * (EinherjarMoveSpeed * 0.75f);
-                        guard.Velocity.z = dir.z * (EinherjarMoveSpeed * 0.75f);
-                        UpdateYawFromVector(guard, dir);
+                        Vector3 patrolTarget = _courseOrigin + patrolOffsets[guard.PatrolIndex % patrolOffsets.Length];
+                        Vector3 toPatrol = patrolTarget - guard.Position;
+                        toPatrol.y = 0f;
+                        if (toPatrol.magnitude <= 1.2f)
+                        {
+                            guard.PatrolIndex = (guard.PatrolIndex + 1) % patrolOffsets.Length;
+                            ResetStuckTracking(guard);
+                        }
+                        else
+                        {
+                            Vector3 rawDir = toPatrol.normalized;
+                            Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, rawDir, dt, allowProgressTracking: true);
+                            guard.Velocity.x = steeredDir.x * (EinherjarMoveSpeed * 0.75f);
+                            guard.Velocity.z = steeredDir.z * (EinherjarMoveSpeed * 0.75f);
+                            UpdateYawFromVector(guard, steeredDir);
+                        }
                     }
                 }
 
@@ -2460,20 +2520,63 @@ namespace ValheimDeathrun.Match
 
         private static void IntegrateGravityAndGround(SimulatedBotState bot, float dt)
         {
+            bool wasGrounded = bot.IsGrounded;
             bot.Velocity.y += BotGravity * dt;
             bot.Position += bot.Velocity * dt;
 
-            if (HasGroundAt(bot, bot.Position, out float groundY) &&
-                bot.Velocity.y <= 0.1f &&
-                bot.Position.y <= groundY + 0.35f)
+            bool hasPieceHit = ProbePieceDeckOrStairGround(bot, bot.Position, out float pieceHitY);
+            bool hasTerrainGround = ProbeZoneTerrainGround(bot.Position, out float terrainGroundY);
+
+            float snappedY = DeathrunBotNavMath.ComputeSmoothedVerticalSnap(
+                bot.Position.y,
+                bot.Velocity.y,
+                wasGrounded,
+                hasPieceHit,
+                pieceHitY,
+                hasTerrainGround,
+                terrainGroundY,
+                dt,
+                out bool grounded,
+                out _);
+
+            if (grounded)
             {
-                bot.Position.y = groundY;
-                bot.Velocity.y = 0f;
+                bot.Position.y = snappedY;
+                if (bot.Velocity.y < 0f)
+                {
+                    bot.Velocity.y = 0f;
+                }
+
                 bot.IsGrounded = true;
             }
             else
             {
                 bot.IsGrounded = false;
+            }
+
+            // Grounded DraugrSiege Hearth-Guards stay afloat at 29.6f when stepping into shallow coastal/pond water (< 29.8f)
+            if (bot.IsEinherjarGuard &&
+                DeathrunBotNavMath.ComputeWaterRecoverySteer(
+                    _mode,
+                    DeathrunCourseManager.ActivePlacementKind,
+                    DeathrunCourseManager.IsOpenWorldSiegeActive,
+                    ToVec3Data(bot.Position),
+                    ToVec3Data(_courseOrigin),
+                    out _,
+                    out float swimClampedY))
+            {
+                bot.Position.y = swimClampedY;
+                if (bot.Velocity.y < 0f)
+                {
+                    bot.Velocity.y = 0f;
+                }
+
+                bot.IsGrounded = true;
+                bot.IsRecoveringFromWater = true;
+            }
+            else
+            {
+                bot.IsRecoveringFromWater = false;
             }
 
             bot.Speed = new Vector2(bot.Velocity.x, bot.Velocity.z).magnitude;
@@ -2482,8 +2585,46 @@ namespace ValheimDeathrun.Match
         private static bool HasGroundAt(SimulatedBotState bot, Vector3 probePos, out float groundY)
         {
             groundY = probePos.y;
-            Vector3 rayOrigin = new Vector3(probePos.x, probePos.y + 1.0f, probePos.z);
-            int hits = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, GroundHitScratch, 2.4f);
+            bool hasPiece = ProbePieceDeckOrStairGround(bot, probePos, out float pieceY);
+            bool hasTerrain = ProbeZoneTerrainGround(probePos, out float terrainY);
+
+            bool pieceInRange = hasPiece &&
+                                (pieceY - probePos.y) <= DeathrunBotNavMath.MaxStepUpHeightMeters &&
+                                (probePos.y - pieceY) <= DeathrunBotNavMath.MaxSnapDownDistanceMeters;
+            bool terrainInRange = hasTerrain &&
+                                  (terrainY - probePos.y) <= DeathrunBotNavMath.MaxStepUpHeightMeters &&
+                                  (probePos.y - terrainY) <= DeathrunBotNavMath.MaxSnapDownDistanceMeters;
+
+            if (pieceInRange && terrainInRange)
+            {
+                groundY = Mathf.Max(pieceY, terrainY);
+                return true;
+            }
+
+            if (pieceInRange)
+            {
+                groundY = pieceY;
+                return true;
+            }
+
+            if (terrainInRange)
+            {
+                groundY = terrainY;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool ProbePieceDeckOrStairGround(SimulatedBotState bot, Vector3 probePos, out float hitY)
+        {
+            hitY = probePos.y;
+            Vector3 rayOrigin = new Vector3(
+                probePos.x,
+                probePos.y + DeathrunBotNavMath.OverheadCeilingIgnoreHeightMeters + 0.25f,
+                probePos.z);
+            float rayLength = DeathrunBotNavMath.OverheadCeilingIgnoreHeightMeters + 0.25f + DeathrunBotNavMath.MaxSnapDownDistanceMeters;
+            int hits = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, GroundHitScratch, rayLength);
 
             float bestY = float.MinValue;
             bool found = false;
@@ -2497,6 +2638,24 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
+                if (h.collider.GetComponentInParent<DeathrunBotAvatar>() != null ||
+                    h.collider.GetComponentInParent<Character>() != null)
+                {
+                    continue;
+                }
+
+                float deltaY = h.point.y - probePos.y;
+                if (deltaY > DeathrunBotNavMath.OverheadCeilingIgnoreHeightMeters ||
+                    deltaY > DeathrunBotNavMath.MaxStepUpHeightMeters)
+                {
+                    continue;
+                }
+
+                if (h.normal.y < 0.45f)
+                {
+                    continue;
+                }
+
                 if (h.point.y > bestY)
                 {
                     bestY = h.point.y;
@@ -2506,10 +2665,232 @@ namespace ValheimDeathrun.Match
 
             if (found)
             {
-                groundY = bestY;
+                hitY = bestY;
             }
 
             return found;
+        }
+
+        private static bool ProbeZoneTerrainGround(Vector3 probePos, out float groundY)
+        {
+            groundY = probePos.y;
+            if (ZoneSystem.instance != null && ZoneSystem.instance.GetGroundHeight(probePos, out float zgY))
+            {
+                groundY = zgY;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void ResetStuckTracking(SimulatedBotState bot)
+        {
+            if (bot == null)
+            {
+                return;
+            }
+
+            bot.HasStuckCheckOrigin = false;
+            bot.StuckCheckTimerSec = 0f;
+            bot.UnwedgeActiveTimerSec = 0f;
+            bot.UnwedgeAttempts = 0;
+        }
+
+        private static Vector3 ApplyObstacleAndUnwedgeSteer(
+            SimulatedBotState bot,
+            Vector3 desiredHorizDir,
+            float dt,
+            bool allowProgressTracking)
+        {
+            Vec3Data desiredNorm = DeathrunBotNavMath.NormalizeHorizontal(new Vec3Data(desiredHorizDir.x, 0f, desiredHorizDir.z));
+            if (desiredNorm.Equals(Vec3Data.Zero))
+            {
+                ResetStuckTracking(bot);
+                return Vector3.zero;
+            }
+
+            Vec3Data activeHeading = desiredNorm;
+
+            if (bot.UnwedgeActiveTimerSec > 0f)
+            {
+                bot.UnwedgeActiveTimerSec = Mathf.Max(0f, bot.UnwedgeActiveTimerSec - dt);
+                Vec3Data uw = DeathrunBotNavMath.NormalizeHorizontal(new Vec3Data(bot.UnwedgeDir.x, 0f, bot.UnwedgeDir.z));
+                if (!uw.Equals(Vec3Data.Zero))
+                {
+                    activeHeading = uw;
+                }
+            }
+            else if (allowProgressTracking)
+            {
+                if (!bot.HasStuckCheckOrigin)
+                {
+                    bot.StuckCheckOrigin = bot.Position;
+                    bot.HasStuckCheckOrigin = true;
+                    bot.StuckCheckTimerSec = 0f;
+                }
+                else
+                {
+                    bot.StuckCheckTimerSec += dt;
+                    if (bot.StuckCheckTimerSec >= DeathrunBotNavMath.StuckCheckWindowSec)
+                    {
+                        if (DeathrunBotNavMath.IsHorizontallyStuck(
+                            ToVec3Data(bot.StuckCheckOrigin),
+                            ToVec3Data(bot.Position),
+                            bot.StuckCheckTimerSec))
+                        {
+                            ProbeWhiskers(
+                                bot,
+                                desiredNorm,
+                                out _,
+                                out _,
+                                out bool lBlocked,
+                                out _,
+                                out bool rBlocked,
+                                out _);
+
+                            Vec3Data unwedge = DeathrunBotNavMath.ComputeUnwedgeHeading(
+                                desiredNorm,
+                                bot.UnwedgeAttempts,
+                                bot.BotId,
+                                leftClear: !lBlocked,
+                                rightClear: !rBlocked);
+
+                            bot.UnwedgeDir = new Vector3(unwedge.X, 0f, unwedge.Z);
+                            bot.UnwedgeActiveTimerSec = 0.85f;
+                            bot.UnwedgeAttempts++;
+                            activeHeading = unwedge;
+                        }
+                        else
+                        {
+                            bot.UnwedgeAttempts = 0;
+                        }
+
+                        bot.StuckCheckOrigin = bot.Position;
+                        bot.StuckCheckTimerSec = 0f;
+                    }
+                }
+            }
+
+            ProbeWhiskers(
+                bot,
+                activeHeading,
+                out bool fwdBlocked,
+                out float fwdClear,
+                out bool leftBlocked,
+                out float leftClear,
+                out bool rightBlocked,
+                out float rightClear);
+
+            int tieBreakSign = (bot.BotId % 2 == 0) ? 1 : -1;
+            Vec3Data steered = DeathrunBotNavMath.ComputeWhiskerSteerDirection(
+                activeHeading,
+                fwdBlocked,
+                leftBlocked,
+                rightBlocked,
+                fwdClear,
+                leftClear,
+                rightClear,
+                tieBreakSign);
+
+            return new Vector3(steered.X, 0f, steered.Z);
+        }
+
+        private static void ProbeWhiskers(
+            SimulatedBotState bot,
+            Vec3Data forwardDir,
+            out bool fwdBlocked,
+            out float fwdClearDist,
+            out bool leftBlocked,
+            out float leftClearDist,
+            out bool rightBlocked,
+            out float rightClearDist)
+        {
+            Vector3 origin = bot.Position + (Vector3.up * 0.95f);
+            Vec3Data leftDir = DeathrunBotNavMath.RotateHorizontalXZ(forwardDir, -DeathrunBotNavMath.WhiskerSideAngleDeg);
+            Vec3Data rightDir = DeathrunBotNavMath.RotateHorizontalXZ(forwardDir, DeathrunBotNavMath.WhiskerSideAngleDeg);
+
+            fwdBlocked = ProbeSingleWhisker(
+                bot,
+                origin,
+                new Vector3(forwardDir.X, 0f, forwardDir.Z),
+                DeathrunBotNavMath.WhiskerForwardRangeMeters,
+                out fwdClearDist);
+            leftBlocked = ProbeSingleWhisker(
+                bot,
+                origin,
+                new Vector3(leftDir.X, 0f, leftDir.Z),
+                DeathrunBotNavMath.WhiskerSideRangeMeters,
+                out leftClearDist);
+            rightBlocked = ProbeSingleWhisker(
+                bot,
+                origin,
+                new Vector3(rightDir.X, 0f, rightDir.Z),
+                DeathrunBotNavMath.WhiskerSideRangeMeters,
+                out rightClearDist);
+        }
+
+        private static bool ProbeSingleWhisker(
+            SimulatedBotState bot,
+            Vector3 origin,
+            Vector3 dir,
+            float maxDist,
+            out float clearDist)
+        {
+            clearDist = maxDist;
+            if (dir.sqrMagnitude < 0.0001f)
+            {
+                return false;
+            }
+
+            int hits = Physics.RaycastNonAlloc(origin, dir.normalized, WhiskerHitScratch, maxDist);
+            Collider ownCol = bot.Avatar != null ? bot.Avatar.HitCollider : null;
+            bool blocked = false;
+            float closest = maxDist;
+
+            for (int i = 0; i < hits; i++)
+            {
+                RaycastHit h = WhiskerHitScratch[i];
+                if (h.collider == null || h.collider.isTrigger || h.collider == ownCol)
+                {
+                    continue;
+                }
+
+                if (h.collider.GetComponentInParent<DeathrunBotAvatar>() != null ||
+                    h.collider.GetComponentInParent<Character>() != null)
+                {
+                    continue;
+                }
+
+                // Ignore walkable ramps/stairs so Siege guards climb steps instead of treating them as walls
+                if (h.normal.y >= 0.65f)
+                {
+                    continue;
+                }
+
+                if (h.distance < closest)
+                {
+                    closest = h.distance;
+                    blocked = true;
+                }
+            }
+
+            clearDist = closest;
+            return blocked;
+        }
+
+        private static Vec3Data ToVec3Data(Vector3 v)
+        {
+            return new Vec3Data(v.x, v.y, v.z);
+        }
+
+        private static int SafeItemHash(string itemName, string fallbackItemName = "")
+        {
+            if (ObjectDB.instance != null)
+            {
+                return VikingVisualCloneFactory.ResolveSafeHashOrZero(itemName, fallbackItemName);
+            }
+
+            return VikingVisualCloneFactory.HashOrZero(itemName);
         }
 
         private static bool IsInsideCourseIceZone(Vector3 worldPos)
@@ -2675,43 +3056,43 @@ namespace ValheimDeathrun.Match
 
         private static void AssignRoleOutfit(SimulatedBotState bot, DeathrunRole role, bool isEinherjar, int variantIndex)
         {
-            bot.HairHash = VikingVisualCloneFactory.HashOrZero(HairNames[Math.Abs(variantIndex) % HairNames.Length]);
-            bot.BeardHash = VikingVisualCloneFactory.HashOrZero(BeardNames[Math.Abs(variantIndex) % BeardNames.Length]);
+            bot.HairHash = SafeItemHash(HairNames[Math.Abs(variantIndex) % HairNames.Length], "Hair1");
+            bot.BeardHash = SafeItemHash(BeardNames[Math.Abs(variantIndex) % BeardNames.Length], string.Empty);
 
             if (role == DeathrunRole.Loki)
             {
-                bot.HelmetHash = VikingVisualCloneFactory.HashOrZero("HelmetMage");
-                bot.ChestHash = VikingVisualCloneFactory.HashOrZero("ArmorMageChest");
-                bot.LegHash = VikingVisualCloneFactory.HashOrZero("ArmorMageLegs");
-                bot.CapeHash = VikingVisualCloneFactory.HashOrZero("CapeFeather");
-                bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("StaffFireball");
+                bot.HelmetHash = SafeItemHash("HelmetMage", "HelmetLeather");
+                bot.ChestHash = SafeItemHash("ArmorMageChest", "ArmorLeatherChest");
+                bot.LegHash = SafeItemHash("ArmorMageLegs", "ArmorLeatherLegs");
+                bot.CapeHash = SafeItemHash("CapeFeather", "CapeDeerHide");
+                bot.WeaponHash = SafeItemHash("StaffFireball", "Club");
                 bot.ShieldHash = 0;
             }
             else if (isEinherjar)
             {
-                bot.HelmetHash = VikingVisualCloneFactory.HashOrZero("HelmetPadded");
-                bot.ChestHash = VikingVisualCloneFactory.HashOrZero("ArmorWolfChest");
-                bot.LegHash = VikingVisualCloneFactory.HashOrZero("ArmorWolfLegs");
-                bot.CapeHash = VikingVisualCloneFactory.HashOrZero("CapeWolf");
-                bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("BowHuntsman");
-                bot.ShieldHash = VikingVisualCloneFactory.HashOrZero("ShieldBlackmetal");
+                bot.HelmetHash = SafeItemHash("HelmetPadded", "HelmetIron");
+                bot.ChestHash = SafeItemHash("ArmorWolfChest", "ArmorIronChest");
+                bot.LegHash = SafeItemHash("ArmorWolfLegs", "ArmorIronLegs");
+                bot.CapeHash = SafeItemHash("CapeWolf", "CapeDeerHide");
+                bot.WeaponHash = SafeItemHash("BowHuntsman", "Bow");
+                bot.ShieldHash = SafeItemHash("ShieldBlackmetal", "ShieldWood");
             }
             else if (role == DeathrunRole.DerbySkater)
             {
-                bot.HelmetHash = VikingVisualCloneFactory.HashOrZero("HelmetDrake");
-                bot.ChestHash = VikingVisualCloneFactory.HashOrZero("ArmorCarapaceChest");
-                bot.LegHash = VikingVisualCloneFactory.HashOrZero("ArmorCarapaceLegs");
-                bot.CapeHash = VikingVisualCloneFactory.HashOrZero("CapeLinen");
-                bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("SledgeIron");
+                bot.HelmetHash = SafeItemHash("HelmetDrake", "HelmetIron");
+                bot.ChestHash = SafeItemHash("ArmorCarapaceChest", "ArmorIronChest");
+                bot.LegHash = SafeItemHash("ArmorCarapaceLegs", "ArmorIronLegs");
+                bot.CapeHash = SafeItemHash("CapeLinen", "CapeDeerHide");
+                bot.WeaponHash = SafeItemHash("SledgeIron", "Club");
                 bot.ShieldHash = 0;
             }
             else
             {
-                bot.HelmetHash = VikingVisualCloneFactory.HashOrZero(variantIndex % 2 == 0 ? "HelmetFenring" : "HelmetTrollLeather");
-                bot.ChestHash = VikingVisualCloneFactory.HashOrZero("ArmorFenringChest");
-                bot.LegHash = VikingVisualCloneFactory.HashOrZero("ArmorFenringLegs");
-                bot.CapeHash = VikingVisualCloneFactory.HashOrZero("CapeLinen");
-                bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("KnifeSilver");
+                bot.HelmetHash = SafeItemHash(variantIndex % 2 == 0 ? "HelmetFenring" : "HelmetTrollLeather", "HelmetLeather");
+                bot.ChestHash = SafeItemHash("ArmorFenringChest", "ArmorLeatherChest");
+                bot.LegHash = SafeItemHash("ArmorFenringLegs", "ArmorLeatherLegs");
+                bot.CapeHash = SafeItemHash("CapeLinen", "CapeDeerHide");
+                bot.WeaponHash = SafeItemHash("KnifeSilver", "KnifeFlint");
                 bot.ShieldHash = 0;
             }
         }
@@ -2721,20 +3102,20 @@ namespace ValheimDeathrun.Match
             switch (mode)
             {
                 case DeathrunFinaleMode.CrowbarShoveBridge:
-                    bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("SledgeIron");
+                    bot.WeaponHash = SafeItemHash("SledgeIron", "Club");
                     break;
                 case DeathrunFinaleMode.CatapultBasketDuel:
-                    bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("SledgeIron");
+                    bot.WeaponHash = SafeItemHash("SledgeIron", "Club");
                     break;
                 case DeathrunFinaleMode.InstagibArbalest:
-                    bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("CrossbowArbalest");
+                    bot.WeaponHash = SafeItemHash("CrossbowArbalest", "Bow");
                     break;
                 case DeathrunFinaleMode.AsksvinSkyJoust:
-                    bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("SpearCarapace");
+                    bot.WeaponHash = SafeItemHash("SpearCarapace", "SpearFlint");
                     break;
                 case DeathrunFinaleMode.VikingKnifePit:
                 default:
-                    bot.WeaponHash = VikingVisualCloneFactory.HashOrZero("KnifeSilver");
+                    bot.WeaponHash = SafeItemHash("KnifeSilver", "KnifeFlint");
                     break;
             }
         }
