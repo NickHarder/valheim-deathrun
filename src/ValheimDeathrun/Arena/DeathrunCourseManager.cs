@@ -1696,6 +1696,15 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
+            CinderSpawner[] cinderSpawners = root.GetComponentsInChildren<CinderSpawner>(true);
+            for (int i = 0; i < cinderSpawners.Length; i++)
+            {
+                if (cinderSpawners[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(cinderSpawners[i]);
+                }
+            }
+
             Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
             for (int i = 0; i < fireplaces.Length; i++)
             {
@@ -1797,6 +1806,15 @@ namespace ValheimDeathrun.Arena
                 if (effectAreas[i] != null)
                 {
                     UnityEngine.Object.DestroyImmediate(effectAreas[i]);
+                }
+            }
+
+            CinderSpawner[] cinderSpawners = root.GetComponentsInChildren<CinderSpawner>(true);
+            for (int i = 0; i < cinderSpawners.Length; i++)
+            {
+                if (cinderSpawners[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(cinderSpawners[i]);
                 }
             }
 
