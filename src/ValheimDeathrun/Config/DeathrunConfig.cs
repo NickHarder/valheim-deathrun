@@ -19,7 +19,8 @@ namespace ValheimDeathrun.Config
         // UI Scaling
         public static ConfigEntry<float> UiScale { get; private set; }
 
-        // SE Sky Sector Origin
+        // SE Sky Sector Origin & Placement Mode
+        public static ConfigEntry<string> CoursePlacementMode { get; private set; }
         public static ConfigEntry<float> CourseCenterX { get; private set; }
         public static ConfigEntry<float> CourseAltitudeY { get; private set; }
         public static ConfigEntry<float> CourseCenterZ { get; private set; }
@@ -71,6 +72,17 @@ namespace ValheimDeathrun.Config
                 new ConfigDescription(
                     "Multiplier for 1440p/4K HUD and modal scaling (0.75 - 2.0, default: 1.0).",
                     new AcceptableValueRange<float>(0.75f, 2.0f)));
+
+            CoursePlacementMode = config.Bind(
+                "Arena",
+                "CoursePlacementMode",
+                DeathrunGroundedMath.PlacementModeGrounded,
+                new ConfigDescription(
+                    "Where Deathrun arenas spawn: Grounded (biome terrain fortresses + coastal fjord viaducts & sea-coliseums, default), OpenWorld (host open-world Siege), or SkyCourseFallback (legacy Y=5600 sky arena).",
+                    new AcceptableValueList<string>(
+                        DeathrunGroundedMath.PlacementModeGrounded,
+                        DeathrunGroundedMath.PlacementModeOpenWorld,
+                        DeathrunGroundedMath.PlacementModeSkyFallback)));
 
             CourseCenterX = config.Bind(
                 "SkyArena",

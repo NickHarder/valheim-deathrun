@@ -235,7 +235,7 @@ namespace ValheimDeathrun.Combat
                 for (int i = 0; i < anchors.Count; i++)
                 {
                     GrapplingPoint gp = anchors[i];
-                    if (gp != null)
+                    if (gp != null && gp.m_anim != null)
                     {
                         gp.Deactivate();
                     }
@@ -1449,6 +1449,18 @@ namespace ValheimDeathrun.Combat
                 return;
             }
 
+            RandomMaterialValues[] randMatVals = root.GetComponentsInChildren<RandomMaterialValues>(true);
+            for (int i = 0; i < randMatVals.Length; i++)
+            {
+                if (randMatVals[i] != null) UnityEngine.Object.DestroyImmediate(randMatVals[i]);
+            }
+
+            EffectArea[] effectAreas = root.GetComponentsInChildren<EffectArea>(true);
+            for (int i = 0; i < effectAreas.Length; i++)
+            {
+                if (effectAreas[i] != null) UnityEngine.Object.DestroyImmediate(effectAreas[i]);
+            }
+
             ItemDrop[] drops = root.GetComponentsInChildren<ItemDrop>(true);
             for (int i = 0; i < drops.Length; i++)
             {
@@ -2037,32 +2049,7 @@ namespace ValheimDeathrun.Combat
 
         private static void DestroyServerZdo(ZDOID zdoid)
         {
-            if (zdoid == ZDOID.None || ZDOMan.instance == null)
-            {
-                return;
-            }
-
-            ZDO zdo = ZDOMan.instance.GetZDO(zdoid);
-            if (zdo == null)
-            {
-                return;
-            }
-
-            if (!zdo.IsOwner())
-            {
-                zdo.SetOwner(ZDOMan.GetSessionID());
-            }
-
-            ZNetView foundView = ZNetScene.instance != null ? ZNetScene.instance.FindInstance(zdo) : null;
-            GameObject go = foundView != null ? foundView.gameObject : null;
-            if (go != null)
-            {
-                ZNetScene.instance.Destroy(go);
-            }
-            else
-            {
-                ZDOMan.instance.DestroyZDO(zdo);
-            }
+            DeathrunCourseManager.DestroyNetworkedZdoSafe(zdoid);
         }
 
         // -----------------------------------------------------------------

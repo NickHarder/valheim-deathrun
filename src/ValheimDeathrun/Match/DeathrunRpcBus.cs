@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Core;
 
 namespace ValheimDeathrun.Match
@@ -52,6 +53,7 @@ namespace ValheimDeathrun.Match
         public static event Action<ZPackage> OnMatchStateReceived;
         public static event Action<byte[]> OnDerbyBitmaskSyncClient;
         public static event Action<string[]> OnDemisterLeadersSyncClient;
+        public static event Action<Vector3> OnCourseOriginSyncClient;
         public static event Action<Vector3, Quaternion, byte> OnTeleportPeerClient;
         public static event Action<Vector3, float> OnTrapImpulseClient;
         public static event Action<List<DeathrunBotSyncEntry>> OnBotSyncClient;
@@ -346,6 +348,12 @@ namespace ValheimDeathrun.Match
             {
                 pkg.Write(demisterLeaderPeerIds[i] ?? string.Empty);
             }
+
+            // Backward-compatible trailing ActiveCourseOrigin (originX, originY, originZ) = 12 bytes
+            Vector3 origin = DeathrunCourseManager.CourseOrigin;
+            pkg.Write(origin.x);
+            pkg.Write(origin.y);
+            pkg.Write(origin.z);
 
             BroadcastMatchState(pkg);
         }
@@ -984,6 +992,24 @@ namespace ValheimDeathrun.Match
                     }
 
                     OnDemisterLeadersSyncClient?.Invoke(leaders);
+                }
+
+                // Backward-compatible trailing ActiveCourseOrigin (3 floats = 12 bytes)
+                if (pkg.GetPos() + 12 <= pkg.Size())
+                {
+                    float originX = pkg.ReadSingle();
+                    float originY = pkg.ReadSingle();
+                    float originZ = pkg.ReadSingle();
+                    var syncedOrigin = new Vector3(originX, originY, originZ);
+                    if (ZNet.instance == null || !ZNet.instance.IsServer())
+                    {
+                        DeathrunCourseManager.ApplySyncedCourseOriginClient(
+                            syncedOrigin,
+                            DeathrunStateMachine.CurrentMode,
+                            DeathrunStateMachine.ActiveCourseName);
+                    }
+
+                    OnCourseOriginSyncClient?.Invoke(syncedOrigin);
                 }
 
                 if (OnMatchStateReceived != null)

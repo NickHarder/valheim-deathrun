@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
@@ -296,6 +297,117 @@ namespace ValheimDeathrun.Combat
             OnPlayerEliminatedServer?.Invoke(victimPeerId, killerPeerId);
         }
 
+        internal static bool IsTaggedAsksvinRodeoMount(Character character)
+        {
+            if (character == null || character.m_nview == null || !character.m_nview.IsValid())
+            {
+                return false;
+            }
+
+            ZDO zdo = character.m_nview.GetZDO();
+            return zdo != null && zdo.GetBool(DeathrunZdoKeys.AsksvinMount, false);
+        }
+
+        internal static bool IsTaggedSiegeMob(Character character)
+        {
+            if (character == null || character.m_nview == null || !character.m_nview.IsValid())
+            {
+                return false;
+            }
+
+            ZDO zdo = character.m_nview.GetZDO();
+            if (zdo == null)
+            {
+                return false;
+            }
+
+            return zdo.GetBool(DeathrunZdoKeys.SiegeMob, false) ||
+                   (ActiveMode == DeathrunGameMode.DraugrSiege &&
+                    zdo.GetBool(DeathrunZdoKeys.CoursePiece, false) &&
+                    !zdo.GetBool(DeathrunZdoKeys.AsksvinMount, false));
+        }
+
+        internal static bool IsProtectedTamedSurvivalPet(Character character)
+        {
+            if (character == null)
+            {
+                return false;
+            }
+
+            bool isPlayer = character is Player;
+            bool isTamed = !isPlayer && character.IsTamed();
+            bool isAsksvinMount = false;
+            bool isCourseOrSiegeMob = false;
+
+            if (character.m_nview != null && character.m_nview.IsValid())
+            {
+                ZDO zdo = character.m_nview.GetZDO();
+                if (zdo != null)
+                {
+                    isAsksvinMount = zdo.GetBool(DeathrunZdoKeys.AsksvinMount, false);
+                    isCourseOrSiegeMob = zdo.GetBool(DeathrunZdoKeys.CoursePiece, false) ||
+                                         zdo.GetBool(DeathrunZdoKeys.SiegeMob, false);
+                }
+            }
+
+            return DeathrunSurvivalShieldPolicy.ShouldProtectTamedSurvivalPet(
+                IsMatchActive,
+                isPlayer,
+                isTamed,
+                isAsksvinMount,
+                isCourseOrSiegeMob);
+        }
+
+        internal static bool IsCourseTaggedZdo(ZDO zdo)
+        {
+            if (zdo == null)
+            {
+                return false;
+            }
+
+            return zdo.GetBool(DeathrunZdoKeys.CoursePiece, false) ||
+                   zdo.GetBool(DeathrunZdoKeys.BarricadePiece, false) ||
+                   zdo.GetBool(DeathrunZdoKeys.DerbyTile, false) ||
+                   zdo.GetBool(DeathrunZdoKeys.BasaltPad, false) ||
+                   zdo.GetBool(DeathrunZdoKeys.CatapultDuel, false) ||
+                   zdo.GetBool(DeathrunZdoKeys.SiegeWard, false);
+        }
+
+        internal static bool IsProtectedSurvivalVehicleOrTombstone(GameObject go, ZDO zdo)
+        {
+            if (go == null)
+            {
+                return false;
+            }
+
+            bool isCourseTagged = IsCourseTaggedZdo(zdo);
+            bool isVagon = go.GetComponentInParent<Vagon>() != null;
+            bool isShip = go.GetComponentInParent<Ship>() != null;
+            bool isTombstone = go.GetComponentInParent<TombStone>() != null;
+
+            return DeathrunSurvivalShieldPolicy.ShouldProtectSurvivalVehicleOrTombstone(
+                IsMatchActive,
+                isCourseTagged,
+                isVagon,
+                isShip,
+                isTombstone);
+        }
+
+        private static bool IsProtectedOpenWorldOrGroundedWorldObject(GameObject go, ZDO zdo)
+        {
+            if (IsProtectedSurvivalVehicleOrTombstone(go, zdo))
+            {
+                return true;
+            }
+
+            return DeathrunSurvivalShieldPolicy.ShouldProtectOpenWorldOrGroundedStructure(
+                IsMatchActive,
+                ActiveMode,
+                DeathrunCourseManager.IsOpenWorldSiegeActive,
+                DeathrunCourseManager.ActivePlacementKind,
+                IsCourseTaggedZdo(zdo));
+        }
+
         // -----------------------------------------------------------------
         // 1. WearNTear.UpdateSupport — Prevent sky course & barricade collapse
         // -----------------------------------------------------------------
@@ -359,6 +471,13 @@ namespace ValheimDeathrun.Combat
 
                 if (!isCoursePiece && !isBarricade && !isDerbyTile && !isBasaltPad && !isCatapultDuel)
                 {
+                    // Protect untagged survival Vagon/Ship/TombStone and non-dr_ world & player-base structures
+                    // across OpenWorldSiege, OpenWorldRealVillage, and Grounded Siege venues.
+                    if (IsProtectedOpenWorldOrGroundedWorldObject(__instance.gameObject, zdo))
+                    {
+                        return false;
+                    }
+
                     return true;
                 }
 
@@ -427,19 +546,21 @@ namespace ValheimDeathrun.Combat
 
                 if (!(__instance is Player victim))
                 {
-                    if (__instance.m_nview != null && __instance.m_nview.IsValid())
+                    if (IsTaggedAsksvinRodeoMount(__instance))
                     {
-                        ZDO mountZdo = __instance.m_nview.GetZDO();
-                        if (mountZdo != null && mountZdo.GetBool(DeathrunZdoKeys.RodeoMount, false))
-                        {
-                            DeathrunBalanceData mountCfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
-                            float chargeMult = Mathf.Clamp(mountCfg.AsksvinChargeKnockbackMultiplier, 0.5f, 8.0f);
-                            float baseMountPush = hit.m_pushForce > 0.5f ? hit.m_pushForce : 8.0f;
-                            Vector3 pushDir = ComputeHorizontalPushDirection(__instance, hit.GetAttacker(), hit);
-                            ZeroDamageTypes(ref hit.m_damage);
-                            __instance.ApplyPushback(pushDir, Mathf.Clamp(baseMountPush * chargeMult, 12f, 65f));
-                            return false;
-                        }
+                        DeathrunBalanceData mountCfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+                        float chargeMult = Mathf.Clamp(mountCfg.AsksvinChargeKnockbackMultiplier, 0.5f, 8.0f);
+                        float baseMountPush = hit.m_pushForce > 0.5f ? hit.m_pushForce : 8.0f;
+                        Vector3 pushDir = ComputeHorizontalPushDirection(__instance, hit.GetAttacker(), hit);
+                        ZeroDamageTypes(ref hit.m_damage);
+                        __instance.ApplyPushback(pushDir, Mathf.Clamp(baseMountPush * chargeMult, 12f, 65f));
+                        return false;
+                    }
+
+                    if (IsProtectedTamedSurvivalPet(__instance))
+                    {
+                        ZeroDamageTypes(ref hit.m_damage);
+                        return false;
                     }
 
                     return true;
@@ -822,6 +943,23 @@ namespace ValheimDeathrun.Combat
                 bool isCatapultDuel = zdo.GetBool(DeathrunZdoKeys.CatapultDuel, false);
                 bool isSiegeWard = zdo.GetBool(DeathrunZdoKeys.SiegeWard, false);
 
+                if (!isCoursePiece && !isBarricade && !isCatapultDuel && !isSiegeWard &&
+                    IsProtectedOpenWorldOrGroundedWorldObject(hovered.gameObject, zdo))
+                {
+                    if (__instance == Player.m_localPlayer)
+                    {
+                        __instance.Message(
+                            MessageHud.MessageType.Center,
+                            "World structures and vehicles are protected during Deathrun!",
+                            0,
+                            null,
+                            false);
+                    }
+
+                    __result = false;
+                    return false;
+                }
+
                 if ((isCoursePiece && !isBarricade) || isCatapultDuel || isSiegeWard)
                 {
                     if (__instance == Player.m_localPlayer)
@@ -900,6 +1038,12 @@ namespace ValheimDeathrun.Combat
                 bool isCatapultDuel = zdo.GetBool(DeathrunZdoKeys.CatapultDuel, false);
                 bool isSiegeWard = zdo.GetBool(DeathrunZdoKeys.SiegeWard, false);
 
+                if (!isCoursePiece && !isBarricade && !isCatapultDuel && !isSiegeWard &&
+                    IsProtectedOpenWorldOrGroundedWorldObject(__instance.gameObject, zdo))
+                {
+                    return false;
+                }
+
                 if ((isCoursePiece && !isBarricade) || isCatapultDuel || isSiegeWard)
                 {
                     return false;
@@ -926,7 +1070,7 @@ namespace ValheimDeathrun.Combat
             [HarmonyPrefix]
             private static bool Prefix()
             {
-                return !IsMatchActive;
+                return !(IsMatchActive && DeathrunCourseManager.CourseOrigin.y >= SkyArenaPathfindingPatches.SkyArenaAltitudeFloorY);
             }
         }
 
@@ -952,6 +1096,145 @@ namespace ValheimDeathrun.Combat
                 {
                     __result = true;
                 }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 9. RandEventSystem.UpdateRandomEvent — Suppress vanilla raids during matches
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(RandEventSystem), nameof(RandEventSystem.UpdateRandomEvent), new[] { typeof(float) })]
+        private static class RandEventSystemUpdateRandomEventPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(float dt)
+            {
+                bool isServer = ZNet.instance != null && ZNet.instance.IsServer();
+                bool matchActive = IsMatchActive || DeathrunStateMachine.IsMatchActive;
+                if (DeathrunSurvivalShieldPolicy.ShouldSuppressVanillaRaids(matchActive, isServer))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 10. Destructible.Damage / RPC_Damage — Protect survival vehicles, TombStone & world props
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(Destructible), nameof(Destructible.Damage), new[] { typeof(HitData) })]
+        private static class DestructibleDamagePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(Destructible __instance, HitData hit)
+            {
+                if (!IsMatchActive || __instance == null)
+                {
+                    return true;
+                }
+
+                ZDO zdo = __instance.m_nview != null && __instance.m_nview.IsValid()
+                    ? __instance.m_nview.GetZDO()
+                    : null;
+
+                if (IsProtectedOpenWorldOrGroundedWorldObject(__instance.gameObject, zdo))
+                {
+                    if (hit != null)
+                    {
+                        ZeroDamageTypes(ref hit.m_damage);
+                    }
+
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Destructible), nameof(Destructible.RPC_Damage), new[] { typeof(long), typeof(HitData) })]
+        private static class DestructibleRpcDamagePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(Destructible __instance, long sender, HitData hit)
+            {
+                if (!IsMatchActive || __instance == null)
+                {
+                    return true;
+                }
+
+                ZDO zdo = __instance.m_nview != null && __instance.m_nview.IsValid()
+                    ? __instance.m_nview.GetZDO()
+                    : null;
+
+                if (IsProtectedOpenWorldOrGroundedWorldObject(__instance.gameObject, zdo))
+                {
+                    if (hit != null)
+                    {
+                        ZeroDamageTypes(ref hit.m_damage);
+                    }
+
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 11. MonsterAI.SetTarget & BaseAI.IsEnemy — Prevent SiegeMobs targeting tamed survival pets
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(typeof(MonsterAI), nameof(MonsterAI.SetTarget), new[] { typeof(Character) })]
+        private static class MonsterAISetTargetPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(MonsterAI __instance, Character attacker)
+            {
+                if (!IsMatchActive || __instance == null || attacker == null)
+                {
+                    return true;
+                }
+
+                bool isSiegeMob = IsTaggedSiegeMob(__instance.m_character);
+                bool targetIsProtectedPet = IsProtectedTamedSurvivalPet(attacker);
+                if (DeathrunSurvivalShieldPolicy.ShouldBlockSiegeMobTarget(IsMatchActive, isSiegeMob, targetIsProtectedPet))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(BaseAI), nameof(BaseAI.IsEnemy), new[] { typeof(Character), typeof(Character) })]
+        private static class BaseAIIsEnemyPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(Character a, Character b, ref bool __result)
+            {
+                if (!IsMatchActive || a == null || b == null)
+                {
+                    return true;
+                }
+
+                bool blockA = DeathrunSurvivalShieldPolicy.ShouldBlockSiegeMobTarget(
+                    IsMatchActive,
+                    IsTaggedSiegeMob(a),
+                    IsProtectedTamedSurvivalPet(b));
+                bool blockB = DeathrunSurvivalShieldPolicy.ShouldBlockSiegeMobTarget(
+                    IsMatchActive,
+                    IsTaggedSiegeMob(b),
+                    IsProtectedTamedSurvivalPet(a));
+
+                if (blockA || blockB)
+                {
+                    __result = false;
+                    return false;
+                }
+
+                return true;
             }
         }
     }

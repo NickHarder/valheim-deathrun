@@ -116,6 +116,14 @@ namespace ValheimDeathrun.Match
         private static float _localKillFloorCooldownSec;
         private static int _localCheckpointReached;
 
+        // Cross-sector ZDO-synced warp & kinematic 3.5s floor-hold arrival driver
+        private const float WarpFloorHoldMaxSec = 3.5f;
+        private const float WarpFloorHoldMinSec = 0.12f;
+        private static bool _warpFloorHoldActive;
+        private static Vector3 _warpFloorHoldPos;
+        private static Quaternion _warpFloorHoldRot = Quaternion.identity;
+        private static float _warpFloorHoldElapsedSec;
+
         // --------------------------------------------------------------------
         // Synced Client-Visible Public State & Pinned UI API (DR2-5b)
         // --------------------------------------------------------------------
@@ -477,7 +485,7 @@ namespace ValheimDeathrun.Match
                 _initialized = false;
             }
 
-            if (GUIManager.IsHeadless() && ZNet.instance != null && ZNet.instance.IsServer())
+            if ((GUIManager.IsHeadless() || Player.m_localPlayer == null) && ZNet.instance != null && ZNet.instance.IsServer())
             {
                 ZNet.instance.SetReferencePosition(Vector3.zero);
             }
@@ -560,6 +568,17 @@ namespace ValheimDeathrun.Match
             bool practiceSoloLoki,
             out string feedback)
         {
+            return StartMatchServer(mode, courseName, botCount, practiceSoloLoki, out feedback, hostAnchorPos: null);
+        }
+
+        public static bool StartMatchServer(
+            DeathrunGameMode mode,
+            string courseName,
+            int botCount,
+            bool practiceSoloLoki,
+            out string feedback,
+            Vector3? hostAnchorPos)
+        {
             feedback = string.Empty;
 
             if (ZNet.instance != null && !ZNet.instance.IsServer())
@@ -579,19 +598,18 @@ namespace ValheimDeathrun.Match
             // Sync custom captured courses to all remote peers before loading (DR_CustomCourseSync)
             TryBroadcastCustomCourseIfNeededServer(resolvedCourse);
 
-            // Pin headless dedicated server reference position to SE sky course origin before spawning ZDOs
-            if (GUIManager.IsHeadless() && ZNet.instance != null && ZNet.instance.IsServer())
+            if (!hostAnchorPos.HasValue && !GUIManager.IsHeadless() && Player.m_localPlayer != null)
             {
-                ZNet.instance.SetReferencePosition(DeathrunCourseManager.CourseOrigin);
+                hostAnchorPos = Player.m_localPlayer.transform.position;
             }
 
             // Safe dismount & reset any prior round mythic entities before spawning new course
             DeathrunMythicTwistsController.DespawnAsksvinMountsSafeServer(DeathrunRpcBus.BroadcastForceDismount);
             DeathrunMythicTwistsController.ResetAll();
 
-            if (!DeathrunCourseManager.LoadAndSpawnCourseServer(resolvedCourse, out CourseSidecarData sidecar))
+            if (!DeathrunCourseManager.LoadAndSpawnCourseServer(resolvedCourse, out CourseSidecarData sidecar, hostAnchorPos))
             {
-                if (GUIManager.IsHeadless() && ZNet.instance != null && ZNet.instance.IsServer())
+                if ((GUIManager.IsHeadless() || Player.m_localPlayer == null) && ZNet.instance != null && ZNet.instance.IsServer())
                 {
                     ZNet.instance.SetReferencePosition(Vector3.zero);
                 }
@@ -599,6 +617,12 @@ namespace ValheimDeathrun.Match
                 DeathrunCrossModMutex.ReleaseIfOwned();
                 feedback = $"Failed to load or spawn course '{resolvedCourse}'.";
                 return false;
+            }
+
+            // Pin headless/no-local-player server reference position to resolved grounded/coastal/sky course origin
+            if ((GUIManager.IsHeadless() || Player.m_localPlayer == null) && ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                ZNet.instance.SetReferencePosition(DeathrunCourseManager.CourseOrigin);
             }
 
             DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
@@ -700,10 +724,16 @@ namespace ValheimDeathrun.Match
             if (mode == DeathrunGameMode.DraugrSiege)
             {
                 EnterPhaseServer(DeathrunPhase.Fortify, bal.SiegeFortifyDurationSec);
-                DeathrunCourseManager.SetArenaEnvironment("Clear");
-                string fortifyToast = bal.EnableSiegeShieldGeneratorDome
-                    ? "FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([E] Refuel / [Shift+E] Overcharge)!"
-                    : "FORTIFY THE MEADHALL! Place barricades before the Draugr horde arrives!";
+                if (!DeathrunCourseManager.IsOpenWorldSiegeActive)
+                {
+                    DeathrunCourseManager.SetArenaEnvironment("Clear");
+                }
+
+                string fortifyToast = DeathrunCourseManager.IsOpenWorldSiegeActive
+                    ? "OPEN-WORLD SIEGE! Defend your base! World structures are protected — fortify with barricades!"
+                    : (bal.EnableSiegeShieldGeneratorDome
+                        ? "FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([E] Refuel / [Shift+E] Overcharge)!"
+                        : "FORTIFY THE MEADHALL! Place barricades before the Draugr horde arrives!");
                 NotifyLocalBannerAndToast(fortifyToast);
             }
             else
@@ -763,7 +793,7 @@ namespace ValheimDeathrun.Match
             ClientDemisterLeaders.Clear();
             SiegeNails.Clear();
 
-            if (GUIManager.IsHeadless() && ZNet.instance != null && ZNet.instance.IsServer())
+            if ((GUIManager.IsHeadless() || Player.m_localPlayer == null) && ZNet.instance != null && ZNet.instance.IsServer())
             {
                 ZNet.instance.SetReferencePosition(Vector3.zero);
             }
@@ -864,9 +894,18 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            if (GUIManager.IsHeadless() && ZNet.instance != null && ZNet.instance.IsServer())
+            if ((GUIManager.IsHeadless() || Player.m_localPlayer == null) && ZNet.instance != null && ZNet.instance.IsServer())
             {
                 ZNet.instance.SetReferencePosition(DeathrunCourseManager.CourseOrigin);
+
+                bool isBuiltGroundedSiegeHeadless =
+                    CurrentMode == DeathrunGameMode.DraugrSiege &&
+                    DeathrunCourseManager.ActivePlacementKind == DeathrunPlacementKind.GroundedLand &&
+                    !DeathrunCourseManager.IsOpenWorldSiegeActive;
+                DeathrunGroundedLocator.TickContinuousFoliageSweep(
+                    dt,
+                    isBuiltGroundedSiegeHeadless,
+                    DeathrunCourseManager.CourseOrigin);
             }
 
             _disconnectPruneTimerSec -= dt;
@@ -882,8 +921,8 @@ namespace ValheimDeathrun.Match
 
             DeathrunMythicTwistsController.TickServerPruneFallenMounts(
                 IsSkyGridMode(CurrentMode)
-                    ? DeathrunConstants.DerbyKillFloorY
-                    : DeathrunConstants.KillFloorY);
+                    ? DeathrunCourseManager.ActiveDerbyKillFloorY
+                    : DeathrunCourseManager.ActiveKillFloorY);
 
             DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
             _phaseElapsedSec += dt;
@@ -1253,7 +1292,7 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                if (pos.y < DeathrunConstants.DerbyKillFloorY)
+                if (pos.y < DeathrunCourseManager.ActiveDerbyKillFloorY)
                 {
                     continue;
                 }
@@ -1490,8 +1529,24 @@ namespace ValheimDeathrun.Match
             Player localPlayer = Player.m_localPlayer;
             if (localPlayer == null)
             {
+                _warpFloorHoldActive = false;
                 return;
             }
+
+            if (_warpFloorHoldActive)
+            {
+                TickWarpFloorHoldClient(localPlayer, dt);
+            }
+
+            bool isBuiltGroundedSiegeClient =
+                IsMatchActive &&
+                CurrentMode == DeathrunGameMode.DraugrSiege &&
+                DeathrunCourseManager.ActivePlacementKind == DeathrunPlacementKind.GroundedLand &&
+                !DeathrunCourseManager.IsOpenWorldSiegeActive;
+            DeathrunGroundedLocator.TickContinuousFoliageSweep(
+                dt,
+                isBuiltGroundedSiegeClient,
+                DeathrunCourseManager.CourseOrigin);
 
             if (IsMatchActive && CurrentMode == DeathrunGameMode.HotPotato && CurrentPhase == DeathrunPhase.DerbyActive && ClientHotPotatoHolderPeerIds.Count > 0)
             {
@@ -1533,6 +1588,11 @@ namespace ValheimDeathrun.Match
 
             if (!IsMatchActive)
             {
+                if (_warpFloorHoldActive)
+                {
+                    ReleaseWarpFloorHold(localPlayer);
+                }
+
                 DeathrunMovementAndGadgets.CleanupArcadeModeVisuals();
                 DeathrunHudOverlay.SetReticleHint(string.Empty, false);
                 DeathrunTacticalRadar.UpdateRadar(
@@ -2025,8 +2085,8 @@ namespace ValheimDeathrun.Match
             }
 
             float killFloor = IsSkyGridMode(CurrentMode)
-                ? DeathrunConstants.DerbyKillFloorY
-                : DeathrunConstants.KillFloorY;
+                ? DeathrunCourseManager.ActiveDerbyKillFloorY
+                : DeathrunCourseManager.ActiveKillFloorY;
 
             if (localPlayer.transform.position.y < killFloor && _localKillFloorCooldownSec <= 0f)
             {
@@ -2127,6 +2187,15 @@ namespace ValheimDeathrun.Match
 
             if (CurrentPhase == DeathrunPhase.Prep ||
                 CurrentPhase == DeathrunPhase.Fortify ||
+                CurrentPhase == DeathrunPhase.Running ||
+                CurrentPhase == DeathrunPhase.DerbyActive ||
+                CurrentPhase == DeathrunPhase.FinaleDuel)
+            {
+                CharacterSnapshotService.ClearWeatherDebuffs(localPlayer);
+            }
+
+            if (CurrentPhase == DeathrunPhase.Prep ||
+                CurrentPhase == DeathrunPhase.Fortify ||
                 CurrentPhase == DeathrunPhase.FinaleDuel ||
                 roleChanged ||
                 (LocalRole == DeathrunRole.Undead && undeadChanged))
@@ -2149,9 +2218,7 @@ namespace ValheimDeathrun.Match
                     DeathrunGhostController.StopAndCleanup();
 
                     Vector3 spawnPos = ResolveSpawnPositionForRole(LocalRole);
-                    DeathrunMovementAndGadgets.ForceLocalDismount(localPlayer);
-                    DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
-                    localPlayer.TeleportTo(spawnPos, Quaternion.identity, false);
+                    WarpLocalPlayerWithFloorHold(localPlayer, spawnPos, Quaternion.identity);
 
                     if (CurrentPhase == DeathrunPhase.Fortify &&
                         CurrentMode == DeathrunGameMode.DraugrSiege &&
@@ -2237,9 +2304,10 @@ namespace ValheimDeathrun.Match
             }
             else if (roleChanged && LocalRole == DeathrunRole.Spectator && _activeCourse != null)
             {
-                DeathrunMovementAndGadgets.ForceLocalDismount(localPlayer);
-                DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
-                localPlayer.TeleportTo(DeathrunCourseManager.ToWorld(_activeCourse.SpectatorOffset), Quaternion.identity, false);
+                WarpLocalPlayerWithFloorHold(
+                    localPlayer,
+                    DeathrunCourseManager.ToWorld(_activeCourse.SpectatorOffset),
+                    Quaternion.identity);
             }
         }
 
@@ -2251,7 +2319,7 @@ namespace ValheimDeathrun.Match
         {
             if (args == null || args.Length == 0)
             {
-                return "Usage: /dr <start [gauntlet|siege|derby|spleef|hotpotato] [course] | stop | capture <name> [gauntlet|siege|derby] | practice [runner|loki|siege|derby|spleef|hotpotato] [course] | freerun | pb [course] | profile <save|load|list|reset> [name] | status | menu>";
+                return "Usage: /dr <start [gauntlet|siege|derby|spleef|hotpotato] [course] | here | stop | capture <name> [gauntlet|siege|derby] | practice [runner|loki|siege|derby|spleef|hotpotato] [course] | freerun | pb [course] | profile <save|load|list|reset> [name] | status | menu>";
             }
 
             string sub = args[0].Trim().ToLowerInvariant();
@@ -2328,6 +2396,73 @@ namespace ValheimDeathrun.Match
 
                     StopMatchServer("Stopped via /dr stop");
                     return "Stopped ValheimDeathrun match, restored snapshots, swept sky ZDOs, and released mutex.";
+                }
+
+                case "here":
+                {
+                    if (!isLocalAdmin)
+                    {
+                        DeathrunRpcBus.SendHostCommandRequest("here");
+                        return "Sent /dr here Open-World Siege request to server.";
+                    }
+
+                    Vector3? anchor = (!GUIManager.IsHeadless() && Player.m_localPlayer != null)
+                        ? (Vector3?)Player.m_localPlayer.transform.position
+                        : null;
+                    StartMatchServer(
+                        DeathrunGameMode.DraugrSiege,
+                        DeathrunGroundedMath.OpenWorldSiegeCourseName,
+                        0,
+                        practiceSoloLoki: false,
+                        out string hereFeedback,
+                        hostAnchorPos: anchor);
+                    return hereFeedback;
+                }
+
+                case "village":
+                {
+                    if (!isLocalAdmin)
+                    {
+                        DeathrunRpcBus.SendHostCommandRequest("village");
+                        return "Sent /dr village Real Valheim Village Siege request to server.";
+                    }
+
+                    Vector3? anchor = (!GUIManager.IsHeadless() && Player.m_localPlayer != null)
+                        ? (Vector3?)Player.m_localPlayer.transform.position
+                        : null;
+                    StartMatchServer(
+                        DeathrunGameMode.DraugrSiege,
+                        DeathrunGroundedMath.OpenWorldRealVillageCourseName,
+                        0,
+                        practiceSoloLoki: false,
+                        out string villageFeedback,
+                        hostAnchorPos: anchor);
+                    return villageFeedback;
+                }
+
+                case "placement":
+                {
+                    if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                    {
+                        string currentPlacement = DeathrunConfig.CoursePlacementMode != null
+                            ? DeathrunGroundedMath.NormalizePlacementMode(DeathrunConfig.CoursePlacementMode.Value)
+                            : DeathrunGroundedMath.PlacementModeGrounded;
+                        return $"Current CoursePlacementMode: {currentPlacement}. Usage: /dr placement <Grounded|OpenWorld|SkyCourseFallback>";
+                    }
+
+                    if (!isLocalAdmin)
+                    {
+                        DeathrunRpcBus.SendHostCommandRequest(string.Join(" ", args));
+                        return $"Sent '/dr {string.Join(" ", args)}' request to server.";
+                    }
+
+                    string normalized = DeathrunGroundedMath.NormalizePlacementMode(args[1]);
+                    if (DeathrunConfig.CoursePlacementMode != null)
+                    {
+                        DeathrunConfig.CoursePlacementMode.Value = normalized;
+                    }
+
+                    return $"Set CoursePlacementMode to '{normalized}'.";
                 }
 
                 case "start":
@@ -2910,6 +3045,36 @@ namespace ValheimDeathrun.Match
             }
 
             string[] args = trimmed.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (args.Length > 0 && string.Equals(args[0], "here", StringComparison.OrdinalIgnoreCase))
+            {
+                Vector3? senderAnchor = TryResolveAuthoritativeSenderPositionServer(sender, out Vector3 authPos)
+                    ? (Vector3?)authPos
+                    : null;
+                StartMatchServer(
+                    DeathrunGameMode.DraugrSiege,
+                    DeathrunGroundedMath.OpenWorldSiegeCourseName,
+                    0,
+                    practiceSoloLoki: false,
+                    out _,
+                    hostAnchorPos: senderAnchor);
+                return;
+            }
+
+            if (args.Length > 0 && string.Equals(args[0], "village", StringComparison.OrdinalIgnoreCase))
+            {
+                Vector3? senderAnchor = TryResolveAuthoritativeSenderPositionServer(sender, out Vector3 authPos)
+                    ? (Vector3?)authPos
+                    : null;
+                StartMatchServer(
+                    DeathrunGameMode.DraugrSiege,
+                    DeathrunGroundedMath.OpenWorldRealVillageCourseName,
+                    0,
+                    practiceSoloLoki: false,
+                    out _,
+                    hostAnchorPos: senderAnchor);
+                return;
+            }
+
             ExecuteCommand(args, isLocalAdmin: true);
         }
 
@@ -2951,6 +3116,11 @@ namespace ValheimDeathrun.Match
 
         public static void OnRpcBalanceSync(long sender, string balanceJson)
         {
+            if (ZNet.instance != null && ZNet.instance.IsServer())
+            {
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(balanceJson))
             {
                 return;
@@ -3032,12 +3202,10 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            DeathrunMovementAndGadgets.ForceLocalDismount(local);
-            DeathrunMovementAndGadgets.ForceDetachAllGrapples(local);
             Quaternion safeRot = (rot.x == 0f && rot.y == 0f && rot.z == 0f && rot.w == 0f)
                 ? Quaternion.identity
                 : rot;
-            local.TeleportTo(pos, safeRot, false);
+            WarpLocalPlayerWithFloorHold(local, pos, safeRot);
         }
 
         private static void HandleTrapImpulseClient(Vector3 impulse, float stunSec)
@@ -5075,6 +5243,11 @@ namespace ValheimDeathrun.Match
 
         private static bool IsBuiltInCourse(string courseName)
         {
+            if (DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(courseName))
+            {
+                return true;
+            }
+
             for (int i = 0; i < DeathrunCourseManager.BuiltInCourseNames.Length; i++)
             {
                 if (string.Equals(DeathrunCourseManager.BuiltInCourseNames[i], courseName, StringComparison.OrdinalIgnoreCase))
@@ -5159,11 +5332,12 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            string courseKey = $"{_activeCourse.CourseName}_{CurrentMode}";
+            Vector3 origin = DeathrunCourseManager.CourseOrigin;
+            string courseKey = $"{_activeCourse.CourseName}_{CurrentMode}_{Mathf.RoundToInt(origin.x)}_{Mathf.RoundToInt(origin.y)}_{Mathf.RoundToInt(origin.z)}";
             if (!string.Equals(_clientLoadedCourseKey, courseKey, StringComparison.OrdinalIgnoreCase))
             {
                 _clientLoadedCourseKey = courseKey;
-                Vector3 origin = DeathrunCourseManager.CourseOrigin;
+                _clientDerbyGridSpawned = false;
 
                 // DR-1: Deterministically spawn GrapplingPoints, portals, checkpoints, and Loki levers on clients
                 DeathrunCourseManager.SpawnClientCourseInteractables(_activeCourse, origin, courseKey);
@@ -5180,7 +5354,6 @@ namespace ValheimDeathrun.Match
                 (ZNet.instance == null || !ZNet.instance.IsServer()))
             {
                 _clientDerbyGridSpawned = true;
-                Vector3 origin = DeathrunCourseManager.CourseOrigin;
                 DerbyGridLayoutKind layoutKind = DerbyGridSimulation.ResolveLayoutKind(ActiveCourseName);
                 _derbyGrid = new DerbyGridSimulation(
                     DerbyGridSimulation.DefaultTiers,
@@ -5289,9 +5462,7 @@ namespace ValheimDeathrun.Match
                 Player.m_localPlayer != null &&
                 DeathrunPeerIdHelper.AreSamePeer(peerId, GetLocalPeerKey()))
             {
-                DeathrunMovementAndGadgets.ForceLocalDismount(Player.m_localPlayer);
-                DeathrunMovementAndGadgets.ForceDetachAllGrapples(Player.m_localPlayer);
-                Player.m_localPlayer.TeleportTo(worldPos, safeRot, false);
+                WarpLocalPlayerWithFloorHold(Player.m_localPlayer, worldPos, safeRot);
                 return;
             }
 
@@ -5301,6 +5472,190 @@ namespace ValheimDeathrun.Match
                 DeathrunRpcBus.SendForceDismount(peerUid);
                 DeathrunRpcBus.SendTeleportPeer(peerUid, worldPos, safeRot, reasonCode);
             }
+        }
+
+        private static void WarpLocalPlayerWithFloorHold(Player localPlayer, Vector3 worldPos, Quaternion rot)
+        {
+            if (GUIManager.IsHeadless() || localPlayer == null)
+            {
+                return;
+            }
+
+            Quaternion safeRot = (rot.x == 0f && rot.y == 0f && rot.z == 0f && rot.w == 0f)
+                ? Quaternion.identity
+                : rot;
+
+            DeathrunMovementAndGadgets.ForceLocalDismount(localPlayer);
+            DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
+
+            CharacterSnapshotService.WarpPlayerImmediate(localPlayer, worldPos, safeRot);
+            if (IsMatchActive)
+            {
+                CharacterSnapshotService.ClearWeatherDebuffs(localPlayer);
+            }
+            PokeLocalZone3x3(worldPos);
+
+            _warpFloorHoldPos = worldPos;
+            _warpFloorHoldRot = safeRot;
+            _warpFloorHoldElapsedSec = 0f;
+            _warpFloorHoldActive = true;
+
+            localPlayer.m_maxAirAltitude = worldPos.y;
+            localPlayer.transform.SetPositionAndRotation(worldPos, safeRot);
+            if (localPlayer.m_body != null)
+            {
+                localPlayer.m_body.position = worldPos;
+                localPlayer.m_body.rotation = safeRot;
+                if (!localPlayer.m_body.isKinematic)
+                {
+                    localPlayer.m_body.linearVelocity = Vector3.zero;
+                    localPlayer.m_body.angularVelocity = Vector3.zero;
+                }
+            }
+
+            Physics.SyncTransforms();
+            localPlayer.m_nview?.GetZDO()?.SetPosition(worldPos);
+            ZNet.instance?.SetReferencePosition(worldPos);
+        }
+
+        private static void TickWarpFloorHoldClient(Player localPlayer, float dt)
+        {
+            if (!_warpFloorHoldActive)
+            {
+                return;
+            }
+
+            if (localPlayer == null || localPlayer.IsDead())
+            {
+                ReleaseWarpFloorHold(localPlayer);
+                return;
+            }
+
+            _warpFloorHoldElapsedSec += Mathf.Max(0f, dt);
+
+            PokeLocalZone3x3(_warpFloorHoldPos);
+            localPlayer.InvalidateCachedLiquidDepth();
+            localPlayer.m_maxAirAltitude = _warpFloorHoldPos.y;
+            localPlayer.transform.SetPositionAndRotation(_warpFloorHoldPos, _warpFloorHoldRot);
+            if (localPlayer.m_body != null)
+            {
+                localPlayer.m_body.position = _warpFloorHoldPos;
+                localPlayer.m_body.rotation = _warpFloorHoldRot;
+                if (!localPlayer.m_body.isKinematic)
+                {
+                    localPlayer.m_body.linearVelocity = Vector3.zero;
+                }
+            }
+
+            Physics.SyncTransforms();
+            localPlayer.m_nview?.GetZDO()?.SetPosition(_warpFloorHoldPos);
+            ZNet.instance?.SetReferencePosition(_warpFloorHoldPos);
+
+            bool areaReady = ZNetScene.instance == null || ZNetScene.instance.IsAreaReady(_warpFloorHoldPos);
+            bool hasFloor = HasSolidFloorBeneath(localPlayer, _warpFloorHoldPos, out float floorY);
+            bool timedOut = _warpFloorHoldElapsedSec >= WarpFloorHoldMaxSec;
+
+            if ((areaReady && hasFloor && _warpFloorHoldElapsedSec >= WarpFloorHoldMinSec) || timedOut)
+            {
+                if (hasFloor && floorY + 0.15f > _warpFloorHoldPos.y && (floorY - _warpFloorHoldPos.y) <= 2.5f)
+                {
+                    _warpFloorHoldPos.y = floorY + 0.15f;
+                    localPlayer.transform.SetPositionAndRotation(_warpFloorHoldPos, _warpFloorHoldRot);
+                    if (localPlayer.m_body != null)
+                    {
+                        localPlayer.m_body.position = _warpFloorHoldPos;
+                        localPlayer.m_body.rotation = _warpFloorHoldRot;
+                    }
+
+                    Physics.SyncTransforms();
+                    localPlayer.m_nview?.GetZDO()?.SetPosition(_warpFloorHoldPos);
+                    ZNet.instance?.SetReferencePosition(_warpFloorHoldPos);
+                }
+
+                ReleaseWarpFloorHold(localPlayer);
+            }
+        }
+
+        private static void ReleaseWarpFloorHold(Player localPlayer)
+        {
+            _warpFloorHoldActive = false;
+            _warpFloorHoldElapsedSec = 0f;
+
+            if (localPlayer != null)
+            {
+                if (localPlayer.m_body != null && !localPlayer.m_body.isKinematic)
+                {
+                    localPlayer.m_body.linearVelocity = Vector3.zero;
+                }
+
+                localPlayer.m_maxAirAltitude = localPlayer.transform.position.y;
+            }
+        }
+
+        private static void PokeLocalZone3x3(Vector3 worldPos)
+        {
+            if (ZoneSystem.instance == null)
+            {
+                return;
+            }
+
+            Vector2s centerZone = ZoneSystem.GetZone(worldPos);
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    ZoneSystem.instance.PokeLocalZone(
+                        new Vector2s((short)(centerZone.x + dx), (short)(centerZone.y + dz)));
+                }
+            }
+        }
+
+        private static bool HasSolidFloorBeneath(Player localPlayer, Vector3 pos, out float highestFloorY)
+        {
+            highestFloorY = pos.y;
+            Vector3 rayOrigin = pos + (Vector3.up * 1.5f);
+            RaycastHit[] hits = Physics.RaycastAll(rayOrigin, Vector3.down, 7.5f, ~0, QueryTriggerInteraction.Ignore);
+            if (hits == null || hits.Length == 0)
+            {
+                return false;
+            }
+
+            bool found = false;
+            float bestY = float.MinValue;
+            Transform playerRoot = localPlayer != null ? localPlayer.transform : null;
+
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider col = hits[i].collider;
+                if (col == null || !col.enabled || col.isTrigger)
+                {
+                    continue;
+                }
+
+                // Ignore Water layer (4) and the player's own hierarchy colliders
+                if (col.gameObject.layer == 4)
+                {
+                    continue;
+                }
+
+                if (playerRoot != null && col.transform.IsChildOf(playerRoot))
+                {
+                    continue;
+                }
+
+                if (hits[i].point.y > bestY)
+                {
+                    bestY = hits[i].point.y;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                highestFloorY = bestY;
+            }
+
+            return found;
         }
 
         private static long ResolvePeerUidByPeerId(string peerId)
@@ -5650,7 +6005,29 @@ namespace ValheimDeathrun.Match
 
         private static string PickNextCourse(DeathrunGameMode mode, string current)
         {
-            if (mode == DeathrunGameMode.DraugrSiege) return "MeadhallHoldout";
+            if (mode == DeathrunGameMode.DraugrSiege)
+            {
+                if (DeathrunGroundedMath.IsOpenWorldSiegeCourseName(current))
+                {
+                    return DeathrunGroundedMath.OpenWorldSiegeCourseName;
+                }
+
+                if (DeathrunGroundedMath.IsRealVillageSiegeCourseName(current))
+                {
+                    return DeathrunGroundedMath.OpenWorldRealVillageCourseName;
+                }
+
+                string[] siegeRotation = { "MeadhallHoldout", "AshlandsCharredBastion", "MistlandsDvergrKeep", "DeepNorthFrosthold" };
+                for (int i = 0; i < siegeRotation.Length; i++)
+                {
+                    if (string.Equals(siegeRotation[i], current, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return siegeRotation[(i + 1) % siegeRotation.Length];
+                    }
+                }
+
+                return siegeRotation[0];
+            }
             if (IsSkyGridMode(mode))
             {
                 string[] gridCandidates = { "GlacierDerbyGrid", "AshlandsMagmaDonut", "BifrostIslandPads", "DeepNorthShatterRink" };

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.UI;
 
@@ -170,22 +171,23 @@ namespace ValheimDeathrun.Camera
         }
 
         /// <summary>
-        /// Pure clamping helper constraining spectator positions to the SE Deathrun sky sector.
+        /// Clamping helper constraining spectator positions around the active Deathrun CourseOrigin.
         /// </summary>
         public static Vector3 ClampToSector(Vector3 pos)
         {
+            Vector3 origin = DeathrunCourseManager.CourseOrigin;
             float clampedX = Mathf.Clamp(
                 pos.x,
-                DeathrunConstants.CourseCenterX - SectorClampHalfSpanXZ,
-                DeathrunConstants.CourseCenterX + SectorClampHalfSpanXZ);
+                origin.x - SectorClampHalfSpanXZ,
+                origin.x + SectorClampHalfSpanXZ);
             float clampedY = Mathf.Clamp(
                 pos.y,
-                DeathrunConstants.CourseAltitudeY + SectorClampMinDeltaY,
-                DeathrunConstants.CourseAltitudeY + SectorClampMaxDeltaY);
+                origin.y + SectorClampMinDeltaY,
+                origin.y + SectorClampMaxDeltaY);
             float clampedZ = Mathf.Clamp(
                 pos.z,
-                DeathrunConstants.CourseCenterZ - SectorClampHalfSpanXZ,
-                DeathrunConstants.CourseCenterZ + SectorClampHalfSpanXZ);
+                origin.z - SectorClampHalfSpanXZ,
+                origin.z + SectorClampHalfSpanXZ);
             return new Vector3(clampedX, clampedY, clampedZ);
         }
 

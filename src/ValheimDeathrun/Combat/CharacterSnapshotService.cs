@@ -4,7 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using HarmonyLib;
+using Splatform;
 using UnityEngine;
+using ValheimDeathrun.Core;
 
 namespace ValheimDeathrun.Combat
 {
@@ -19,6 +21,9 @@ namespace ValheimDeathrun.Combat
     {
         private const float SkyArenaMinAltitudeY = 5450f;
         private static readonly long MaxRecoverySnapshotAgeTicks = TimeSpan.FromHours(24).Ticks;
+        private static readonly int WetStatusEffectHash = "Wet".GetStableHashCode();
+        private static readonly int ColdStatusEffectHash = "Cold".GetStableHashCode();
+        private static readonly int FreezingStatusEffectHash = "Freezing".GetStableHashCode();
 
         public struct SavedStatusEffect
         {
@@ -78,6 +83,34 @@ namespace ValheimDeathrun.Combat
 
         public static bool HasActiveSnapshot { get; private set; }
         public static bool SuppressProfileSave { get; set; }
+
+        internal static bool IsSurvivalDeathShieldActive =>
+            DeathrunSurvivalShieldPolicy.ShouldActivateDeathShield(
+                DeathrunCombatFirewall.IsMatchActive,
+                HasActiveSnapshot,
+                SuppressProfileSave);
+
+        /// <summary>
+        /// Clears survival weather debuffs ("Wet", "Cold", "Freezing") quietly on round start/spawn.
+        /// Pre-match status effects and Foods are preserved in the active snapshot and restored on match end.
+        /// </summary>
+        public static void ClearWeatherDebuffs(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            SEMan seman = player.GetSEMan();
+            if (seman == null)
+            {
+                return;
+            }
+
+            seman.RemoveStatusEffect(WetStatusEffectHash, quiet: true);
+            seman.RemoveStatusEffect(ColdStatusEffectHash, quiet: true);
+            seman.RemoveStatusEffect(FreezingStatusEffectHash, quiet: true);
+        }
 
         internal static bool HasSavedInventory =>
             _localSnapshot != null &&
@@ -259,6 +292,7 @@ namespace ValheimDeathrun.Combat
             }
 
             player.UpdateEquipmentStatusEffects();
+            ClearWeatherDebuffs(player);
 
             _localSnapshot = snap;
             HasActiveSnapshot = true;
@@ -649,12 +683,20 @@ namespace ValheimDeathrun.Combat
             player.m_teleportCooldown = 10f;
             player.m_maxAirAltitude = pos.y;
 
-            if (player.m_body != null && !player.m_body.isKinematic)
+            player.transform.SetPositionAndRotation(pos, rot);
+            if (player.m_body != null)
             {
-                player.m_body.linearVelocity = Vector3.zero;
+                player.m_body.position = pos;
+                player.m_body.rotation = rot;
+                if (!player.m_body.isKinematic)
+                {
+                    player.m_body.linearVelocity = Vector3.zero;
+                    player.m_body.angularVelocity = Vector3.zero;
+                }
             }
 
-            player.transform.SetPositionAndRotation(pos, rot);
+            Physics.SyncTransforms();
+            player.m_nview?.GetZDO()?.SetPosition(pos);
 
             if (player == Player.m_localPlayer && ZNet.instance != null)
             {
@@ -1056,13 +1098,63 @@ namespace ValheimDeathrun.Combat
             }
         }
 
+        [HarmonyPatch(
+            typeof(Minimap),
+            nameof(Minimap.AddPin),
+            new[]
+            {
+                typeof(Vector3),
+                typeof(Minimap.PinType),
+                typeof(string),
+                typeof(bool),
+                typeof(bool),
+                typeof(long),
+                typeof(PlatformUserID)
+            })]
+        private static class MinimapAddPinDeathShieldPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(Minimap.PinType type, ref Minimap.PinData __result)
+            {
+                if (DeathrunSurvivalShieldPolicy.ShouldBlockMinimapDeathPin(
+                        IsSurvivalDeathShieldActive,
+                        type == Minimap.PinType.Death))
+                {
+                    __result = null;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerProfile), nameof(PlayerProfile.SetDeathPoint), new[] { typeof(Vector3) })]
+        private static class PlayerProfileSetDeathPointPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix()
+            {
+                return !IsSurvivalDeathShieldActive;
+            }
+        }
+
         [HarmonyPatch(typeof(Skills), nameof(Skills.OnDeath), new Type[0])]
         private static class SkillsOnDeathPatch
         {
             [HarmonyPrefix]
             private static bool Prefix()
             {
-                return !SuppressProfileSave && !HasActiveSnapshot && !DeathrunCombatFirewall.IsMatchActive;
+                return !IsSurvivalDeathShieldActive;
+            }
+        }
+
+        [HarmonyPatch(typeof(Skills), nameof(Skills.Clear), new Type[0])]
+        private static class SkillsClearPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix()
+            {
+                return !IsSurvivalDeathShieldActive;
             }
         }
 
@@ -1072,7 +1164,7 @@ namespace ValheimDeathrun.Combat
             [HarmonyPrefix]
             private static bool Prefix()
             {
-                return !SuppressProfileSave && !HasActiveSnapshot && !DeathrunCombatFirewall.IsMatchActive;
+                return !IsSurvivalDeathShieldActive;
             }
         }
 
@@ -1082,6 +1174,13 @@ namespace ValheimDeathrun.Combat
             [HarmonyPostfix]
             private static void Postfix(Player __instance)
             {
+                if (__instance != null &&
+                    __instance == Player.m_localPlayer &&
+                    (DeathrunCombatFirewall.IsMatchActive || HasActiveSnapshot))
+                {
+                    ClearWeatherDebuffs(__instance);
+                }
+
                 TryRecoverCrashSnapshot(__instance);
             }
         }

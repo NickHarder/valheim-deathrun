@@ -1094,7 +1094,7 @@ namespace ValheimDeathrun.Tests
                 DeathrunBalanceConfig.SetCurrent(standalone, raiseEvent: false);
 
                 // Simulate PartyHub leg taking a pre-leg snapshot and applying Chaos/DoubleSpeed twists
-                DeathrunBalanceData? snapshot = DeathrunBalanceConfig.Current.Clone();
+                DeathrunBalanceData? snapshot = DeathrunBalanceConfig.Current!.Clone();
                 var partyHubTwist = snapshot!.Clone();
                 partyHubTwist.CheckpointLives = 3;
                 partyHubTwist.LokiCatwalkSpeedMultiplier = 2.5f;

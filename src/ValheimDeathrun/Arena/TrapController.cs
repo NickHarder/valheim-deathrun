@@ -1010,11 +1010,19 @@ namespace ValheimDeathrun.Arena
 
                 if (isServer)
                 {
+                    if (ZDOMan.instance != null)
+                    {
+                        for (int j = 0; j < st.SpawnedZdos.Count; j++)
+                        {
+                            DeathrunCourseManager.DestroyNetworkedZdoSafe(st.SpawnedZdos[j]);
+                        }
+                    }
+
                     for (int j = 0; j < st.RigObjects.Count; j++)
                     {
                         if (st.RigObjects[j] != null)
                         {
-                            UnityEngine.Object.Destroy(st.RigObjects[j]);
+                            DeathrunCourseManager.DestroyGameObjectSafe(st.RigObjects[j]);
                         }
                     }
 
@@ -1022,32 +1030,7 @@ namespace ValheimDeathrun.Arena
                     {
                         if (st.ActiveProjectiles[j] != null)
                         {
-                            UnityEngine.Object.Destroy(st.ActiveProjectiles[j]);
-                        }
-                    }
-
-                    if (ZDOMan.instance != null)
-                    {
-                        long myUid = ZDOMan.GetSessionID();
-                        for (int j = 0; j < st.SpawnedZdos.Count; j++)
-                        {
-                            ZDOID id = st.SpawnedZdos[j];
-                            if (id.IsNone())
-                            {
-                                continue;
-                            }
-
-                            ZDO zdo = ZDOMan.instance.GetZDO(id);
-                            if (zdo != null && zdo.IsValid())
-                            {
-                                if (!zdo.IsOwner())
-                                {
-                                    zdo.SetOwner(myUid);
-                                }
-
-                                zdo.Set(DeathrunZdoKeys.CoursePiece, false);
-                                ZDOMan.instance.DestroyZDO(zdo);
-                            }
+                            DeathrunCourseManager.DestroyGameObjectSafe(st.ActiveProjectiles[j]);
                         }
                     }
                 }
@@ -1345,6 +1328,7 @@ namespace ValheimDeathrun.Arena
                             hitData.m_pushForce = 12f;
                             hitData.m_dir = aimDir;
                             hitData.m_point = spawnPos;
+                            proj.m_ttl = Mathf.Min(proj.m_ttl > 0f ? proj.m_ttl : 2.2f, 2.2f);
                             proj.Setup(null, aimDir * BallistaBoltSpeed, 0f, hitData, null, null);
                         }
                         else
@@ -1356,7 +1340,10 @@ namespace ValheimDeathrun.Arena
                             }
                         }
 
-                        UnityEngine.Object.Destroy(boltObj, 2.2f);
+                        if (boltObj.GetComponent<ZNetView>() == null)
+                        {
+                            UnityEngine.Object.Destroy(boltObj, 2.2f);
+                        }
                     }
                 }
             }
@@ -1707,6 +1694,12 @@ namespace ValheimDeathrun.Arena
                 GameObject proj = station.ActiveProjectiles[i];
                 if (proj == null)
                 {
+                    continue;
+                }
+
+                if (proj.GetComponent<ZNetView>() != null)
+                {
+                    DeathrunCourseManager.DestroyGameObjectSafe(proj);
                     continue;
                 }
 
@@ -2078,13 +2071,22 @@ namespace ValheimDeathrun.Arena
                 }
 
                 if (col.GetComponentInParent<Player>() != null ||
-                    col.GetComponentInParent<WearNTear>() != null)
+                    col.GetComponentInParent<WearNTear>() != null ||
+                    col.GetComponentInParent<Vagon>() != null ||
+                    col.GetComponentInParent<Ship>() != null ||
+                    col.GetComponentInParent<TombStone>() != null)
                 {
                     continue;
                 }
 
                 IDestructible destructible = col.GetComponentInParent<IDestructible>();
                 if (destructible == null || HitDestructibleScratch.Contains(destructible))
+                {
+                    continue;
+                }
+
+                if (destructible is Character targetChar &&
+                    ValheimDeathrun.Combat.DeathrunCombatFirewall.IsProtectedTamedSurvivalPet(targetChar))
                 {
                     continue;
                 }

@@ -2,6 +2,7 @@ using System;
 using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Arena;
 using ValheimDeathrun.Core;
 
 namespace ValheimDeathrun.Audio
@@ -111,9 +112,11 @@ namespace ValheimDeathrun.Audio
                 return;
             }
 
-            // 1. Suppress high-altitude sky wind roar at Y >= 5400m while active.
+            // 1. Suppress high-altitude sky wind roar ONLY when CourseOrigin and player are at Y >= 5400m.
             Player local = Player.m_localPlayer;
-            bool shouldSuppressWind = local != null &&
+            bool isSkyCourse = DeathrunCourseManager.CourseOrigin.y >= SkyCourseWindSuppressMinY;
+            bool shouldSuppressWind = isSkyCourse &&
+                                      local != null &&
                                       ShouldSuppressSkyWind(isMatchActive, local.transform.position.y);
 
             if (shouldSuppressWind)

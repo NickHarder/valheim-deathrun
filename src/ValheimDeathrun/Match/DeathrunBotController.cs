@@ -340,15 +340,7 @@ namespace ValheimDeathrun.Match
             LokiPredictor.Reset();
             RunnerTracks.Clear();
 
-            if (DeathrunConfig.CourseCenterX != null &&
-                DeathrunConfig.CourseAltitudeY != null &&
-                DeathrunConfig.CourseCenterZ != null)
-            {
-                _courseOrigin = new Vector3(
-                    DeathrunConfig.CourseCenterX.Value,
-                    DeathrunConfig.CourseAltitudeY.Value,
-                    DeathrunConfig.CourseCenterZ.Value);
-            }
+            _courseOrigin = DeathrunCourseManager.CourseOrigin;
 
             DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
 
@@ -945,7 +937,7 @@ namespace ValheimDeathrun.Match
                     }
 
                     Vector3 pos = p.transform.position;
-                    if (pos.y < DeathrunConstants.KillFloorY)
+                    if (pos.y < DeathrunCourseManager.ActiveKillFloorY)
                     {
                         continue;
                     }
@@ -1128,7 +1120,7 @@ namespace ValheimDeathrun.Match
                 if (bot.GrappleCooldownSec > 0f) bot.GrappleCooldownSec = Mathf.Max(0f, bot.GrappleCooldownSec - dt);
                 if (bot.BasaltCooldownSec > 0f) bot.BasaltCooldownSec = Mathf.Max(0f, bot.BasaltCooldownSec - dt);
 
-                if (bot.Position.y < DeathrunConstants.KillFloorY)
+                if (bot.Position.y < DeathrunCourseManager.ActiveKillFloorY)
                 {
                     EliminateBotServer(bot);
                     continue;
@@ -1354,7 +1346,7 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                if (bot.Position.y < DeathrunConstants.KillFloorY)
+                if (bot.Position.y < DeathrunCourseManager.ActiveKillFloorY)
                 {
                     EliminateBotServer(bot);
                     continue;
@@ -1539,6 +1531,17 @@ namespace ValheimDeathrun.Match
                     (float)(BotRng.NextDouble() * 2.0 - 1.0),
                     0.2f,
                     (float)(BotRng.NextDouble() * 2.0 - 1.0));
+                if (DeathrunCourseManager.IsOpenWorldSiegeActive)
+                {
+                    if (ZoneSystem.instance != null && ZoneSystem.instance.GetGroundHeight(spawnPos, out float groundY))
+                    {
+                        spawnPos.y = groundY + 0.35f;
+                    }
+                    else if (WorldGenerator.instance != null)
+                    {
+                        spawnPos.y = WorldGenerator.instance.GetHeight(spawnPos.x, spawnPos.z) + 0.35f;
+                    }
+                }
                 SpawnSiegeCreatureServer(prefabName, spawnPos);
             }
         }
@@ -1596,6 +1599,7 @@ namespace ValheimDeathrun.Match
                 {
                     zdo.Persistent = false;
                     zdo.Set(DeathrunZdoKeys.CoursePiece, true);
+                    zdo.Set(DeathrunZdoKeys.SiegeMob, true);
                     SpawnedSiegeZdos.Add(zdo.m_uid);
                 }
             }
@@ -1608,7 +1612,6 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            long myUid = ZDOMan.GetSessionID();
             for (int i = SpawnedSiegeZdos.Count - 1; i >= 0; i--)
             {
                 ZDO zdo = ZDOMan.instance.GetZDO(SpawnedSiegeZdos[i]);
@@ -1618,16 +1621,10 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                // DR-3: Destroy & prune mobs that fell below KillFloorY (5560m)
-                if (zdo.GetPosition().y < DeathrunConstants.KillFloorY)
+                // DR-3: Destroy & prune mobs that fell below ActiveKillFloorY
+                if (zdo.GetPosition().y < DeathrunCourseManager.ActiveKillFloorY)
                 {
-                    if (!zdo.IsOwner())
-                    {
-                        zdo.SetOwner(myUid);
-                    }
-
-                    zdo.Set(DeathrunZdoKeys.CoursePiece, false);
-                    ZDOMan.instance.DestroyZDO(zdo);
+                    DeathrunCourseManager.DestroyNetworkedZdoSafe(zdo);
                     SpawnedSiegeZdos.RemoveAt(i);
                 }
             }
@@ -1839,7 +1836,7 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                if (bot.Position.y < DeathrunConstants.DerbyKillFloorY)
+                if (bot.Position.y < DeathrunCourseManager.ActiveDerbyKillFloorY)
                 {
                     EliminateBotServer(bot);
                     continue;
@@ -1975,7 +1972,7 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                if (bot.Position.y < DeathrunConstants.DerbyKillFloorY)
+                if (bot.Position.y < DeathrunCourseManager.ActiveDerbyKillFloorY)
                 {
                     EliminateBotServer(bot);
                     continue;
@@ -2093,7 +2090,7 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                if (bot.Position.y < DeathrunConstants.DerbyKillFloorY)
+                if (bot.Position.y < DeathrunCourseManager.ActiveDerbyKillFloorY)
                 {
                     EliminateBotServer(bot);
                     continue;
@@ -2195,7 +2192,7 @@ namespace ValheimDeathrun.Match
                     }
 
                     Vector3 pos = p.transform.position;
-                    if (pos.y < DeathrunConstants.DerbyKillFloorY)
+                    if (pos.y < DeathrunCourseManager.ActiveDerbyKillFloorY)
                     {
                         continue;
                     }
@@ -2326,7 +2323,7 @@ namespace ValheimDeathrun.Match
                     }
 
                     Vector3 pos = p.transform.position;
-                    if (pos.y < DeathrunConstants.DerbyKillFloorY)
+                    if (pos.y < DeathrunCourseManager.ActiveDerbyKillFloorY)
                     {
                         continue;
                     }
@@ -2698,7 +2695,7 @@ namespace ValheimDeathrun.Match
             for (int i = 0; i < players.Count; i++)
             {
                 Player p = players[i];
-                if (p == null || p.IsDead() || p.transform.position.y < DeathrunConstants.KillFloorY)
+                if (p == null || p.IsDead() || p.transform.position.y < DeathrunCourseManager.ActiveKillFloorY)
                 {
                     continue;
                 }
@@ -2883,23 +2880,7 @@ namespace ValheimDeathrun.Match
 
         private static void DestroyTaggedZdo(ZDOID zdoid)
         {
-            if (zdoid == ZDOID.None || ZDOMan.instance == null)
-            {
-                return;
-            }
-
-            ZDO zdo = ZDOMan.instance.GetZDO(zdoid);
-            if (zdo == null || !zdo.IsValid())
-            {
-                return;
-            }
-
-            if (!zdo.IsOwner())
-            {
-                zdo.SetOwner(ZDOMan.GetSessionID());
-            }
-
-            ZDOMan.instance.DestroyZDO(zdo);
+            DeathrunCourseManager.DestroyNetworkedZdoSafe(zdoid);
         }
 
         private static Vector3 ToWorld(Vec3Data offset)

@@ -2502,4 +2502,728 @@ namespace ValheimDeathrun.Core
             return true;
         }
     }
+
+    // ------------------------------------------------------------------------
+    // Grounded Biome & Coastal Fjord Placement Math (Pure-C#, Zero Queue<T>)
+    // ------------------------------------------------------------------------
+
+    public enum DeathrunPlacementKind
+    {
+        GroundedLand = 0,
+        CoastalFjordViaduct = 1,
+        CoastalBayColiseum = 2,
+        OpenWorldHere = 3,
+        SkyCourseFallback = 4
+    }
+
+    public sealed class GroundedPlacementSpec
+    {
+        public Vec3Data Origin { get; set; }
+        public DeathrunPlacementKind PlacementKind { get; set; } = DeathrunPlacementKind.SkyCourseFallback;
+        public float KillFloorY { get; set; } = DeathrunConstants.KillFloorY;
+        public float DerbyKillFloorY { get; set; } = DeathrunConstants.DerbyKillFloorY;
+        public float SeabedY { get; set; } = DeathrunGroundedMath.ViaductSeabedAnchorY;
+        public float MinFootprintGroundY { get; set; }
+        public float MaxFootprintGroundY { get; set; }
+        public bool IsOpenWorldSiege { get; set; }
+        public string SiteSummary { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// Pure-C# placement, pier-anchoring, foundation-skirt, and dynamic kill-floor math
+    /// shared by DeathrunGroundedLocator, DeathrunCourseManager, and xUnit tests.
+    /// Never uses System.Collections.Generic.Queue&lt;T&gt;.
+    /// </summary>
+    public static class DeathrunGroundedMath
+    {
+        public const string PlacementModeGrounded = "Grounded";
+        public const string PlacementModeOpenWorld = "OpenWorld";
+        public const string PlacementModeSkyFallback = "SkyCourseFallback";
+        public const string OpenWorldSiegeCourseName = "OpenWorldSiege";
+        public const string OpenWorldRealVillageCourseName = "OpenWorldRealVillage";
+
+        public static readonly string[] RealVillageLocationNames =
+        {
+            "WoodVillage1",
+            "WoodFarm1",
+            "DraugrVillage",
+            "GoblinCamp2",
+            "StoneTowerRuins03",
+            "StoneTowerRuins07",
+            "StoneTowerRuins08",
+            "DvergrTown",
+            "Mistlands_Harbor1"
+        };
+
+        public const float RealVillagePrivateAreaBufferMeters = 150f;
+        public const float ContinuousFoliageSweepIntervalSec = 1.0f;
+
+        public const float SkyAltitudeThresholdY = 5400f;
+        public const float OceanWaterLevelY = 30.0f;
+        public const float ViaductDeckAltitudeY = 45.0f;
+        public const float ViaductKillFloorY = 31.2f;
+        public const float ViaductSeabedAnchorY = 20.0f;
+
+        public const float DerbyColiseumOriginY = 36.0f;
+        public const float DerbyCoastalKillFloorY = 30.8f;
+
+        public const float GroundedSiegeKillFloorY = -1000f;
+        public const float SiegeOriginClearanceY = 0.22f;
+        public const float SiegeSkirtEmbedDepth = 2.5f;
+        public const float MaxGroundedSiegeReliefMeters = 8.0f;
+
+        public const float SeScanMinX = 1500f;
+        public const float SeScanMaxX = 6200f;
+        public const float SeScanMinZ = -6200f;
+        public const float SeScanMaxZ = -1500f;
+        public const float PrivateAreaBufferMeters = 200f;
+
+        public const float CoastalWaterMaxHeightY = 26.0f;
+        public const float CoastalShoreMinHeightY = 34.0f;
+
+        public static string NormalizePlacementMode(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return PlacementModeGrounded;
+            }
+
+            string t = raw.Trim();
+            if (string.Equals(t, PlacementModeSkyFallback, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(t, "Sky", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(t, "SkyArena", StringComparison.OrdinalIgnoreCase))
+            {
+                return PlacementModeSkyFallback;
+            }
+
+            if (string.Equals(t, PlacementModeOpenWorld, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(t, "Here", StringComparison.OrdinalIgnoreCase))
+            {
+                return PlacementModeOpenWorld;
+            }
+
+            return PlacementModeGrounded;
+        }
+
+        public static bool IsOpenWorldSiegeCourseName(string courseName)
+        {
+            return !string.IsNullOrWhiteSpace(courseName) &&
+                   string.Equals(courseName.Trim(), OpenWorldSiegeCourseName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsRealVillageSiegeCourseName(string courseName)
+        {
+            return !string.IsNullOrWhiteSpace(courseName) &&
+                   string.Equals(courseName.Trim(), OpenWorldRealVillageCourseName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsOpenWorldAnySiegeCourseName(string courseName)
+        {
+            return IsOpenWorldSiegeCourseName(courseName) || IsRealVillageSiegeCourseName(courseName);
+        }
+
+        public static int GetRealVillageLocationPriority(string locationName)
+        {
+            if (string.IsNullOrWhiteSpace(locationName))
+            {
+                return 0;
+            }
+
+            string trimmed = locationName.Trim();
+            if (trimmed.IndexOf("WoodVillage1", StringComparison.OrdinalIgnoreCase) >= 0) return 1000;
+            if (trimmed.IndexOf("DraugrVillage", StringComparison.OrdinalIgnoreCase) >= 0) return 960;
+            if (trimmed.IndexOf("WoodFarm1", StringComparison.OrdinalIgnoreCase) >= 0) return 920;
+            if (trimmed.IndexOf("GoblinCamp2", StringComparison.OrdinalIgnoreCase) >= 0) return 880;
+            if (trimmed.IndexOf("DvergrTown", StringComparison.OrdinalIgnoreCase) >= 0) return 860;
+            if (trimmed.IndexOf("Mistlands_Harbor1", StringComparison.OrdinalIgnoreCase) >= 0) return 840;
+            if (trimmed.IndexOf("StoneTowerRuins03", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                trimmed.IndexOf("StoneTowerRuins07", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                trimmed.IndexOf("StoneTowerRuins08", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return 780;
+            }
+
+            return 0;
+        }
+
+        public static float ScoreRealVillageCandidate(
+            string locationName,
+            bool isPlaced,
+            float groundY,
+            float distanceFromReferenceMeters,
+            bool hasWardWithin150m)
+        {
+            if (hasWardWithin150m)
+            {
+                return -10000f;
+            }
+
+            int basePriority = GetRealVillageLocationPriority(locationName);
+            if (basePriority <= 0)
+            {
+                return -10000f;
+            }
+
+            if (groundY < 31.0f)
+            {
+                return -5000f;
+            }
+
+            float placedBonus = isPlaced ? 250f : 0f;
+            float distBonus = Math.Max(0f, 300f - (Math.Max(0f, distanceFromReferenceMeters) * 0.04f));
+            return basePriority + placedBonus + distBonus;
+        }
+
+        public static bool Is3x3ZoneGridFreeOfLocations(
+            Func<int, int, bool> zoneHasLocationFn,
+            int centerZoneX,
+            int centerZoneZ)
+        {
+            if (zoneHasLocationFn == null)
+            {
+                return true;
+            }
+
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    if (zoneHasLocationFn(centerZoneX + dx, centerZoneZ + dz))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        public static float ComputeGroundedSiegeOriginY(float maxFootprintGroundY)
+        {
+            return maxFootprintGroundY + SiegeOriginClearanceY;
+        }
+
+        public static float ComputeSiegeSkirtBottomY(float minFootprintGroundY)
+        {
+            return minFootprintGroundY - SiegeSkirtEmbedDepth;
+        }
+
+        public static void ResolveDynamicKillFloors(
+            DeathrunGameMode mode,
+            float originY,
+            DeathrunPlacementKind placementKind,
+            out float killFloorY,
+            out float derbyKillFloorY)
+        {
+            if (originY >= SkyAltitudeThresholdY || placementKind == DeathrunPlacementKind.SkyCourseFallback)
+            {
+                killFloorY = DeathrunConstants.KillFloorY;
+                derbyKillFloorY = DeathrunConstants.DerbyKillFloorY;
+                return;
+            }
+
+            if (mode == DeathrunGameMode.DraugrSiege ||
+                placementKind == DeathrunPlacementKind.GroundedLand ||
+                placementKind == DeathrunPlacementKind.OpenWorldHere)
+            {
+                killFloorY = GroundedSiegeKillFloorY;
+                derbyKillFloorY = GroundedSiegeKillFloorY;
+                return;
+            }
+
+            if (mode == DeathrunGameMode.LokisGauntlet || placementKind == DeathrunPlacementKind.CoastalFjordViaduct)
+            {
+                killFloorY = ViaductKillFloorY;
+                derbyKillFloorY = DerbyCoastalKillFloorY;
+                return;
+            }
+
+            // KnockbackDerby / RunicSpleef / HotPotato coastal sea-coliseum
+            killFloorY = DerbyCoastalKillFloorY;
+            derbyKillFloorY = DerbyCoastalKillFloorY;
+        }
+
+        public static DeathrunPlacementKind InferPlacementKindFromOrigin(
+            DeathrunGameMode mode,
+            string courseName,
+            float originY)
+        {
+            if (originY >= SkyAltitudeThresholdY)
+            {
+                return DeathrunPlacementKind.SkyCourseFallback;
+            }
+
+            if (IsOpenWorldAnySiegeCourseName(courseName))
+            {
+                return DeathrunPlacementKind.OpenWorldHere;
+            }
+
+            if (mode == DeathrunGameMode.DraugrSiege)
+            {
+                return DeathrunPlacementKind.GroundedLand;
+            }
+
+            if (mode == DeathrunGameMode.LokisGauntlet)
+            {
+                return DeathrunPlacementKind.CoastalFjordViaduct;
+            }
+
+            return DeathrunPlacementKind.CoastalBayColiseum;
+        }
+
+        public static Vec3Data ComputeFinaleArenaCenter(Vec3Data courseOrigin)
+        {
+            if (courseOrigin.Y < SkyAltitudeThresholdY)
+            {
+                // Coastal Fjord sea-bastion beside the viaduct at Y = origin.Y + 1 (46m over ocean)
+                return new Vec3Data(courseOrigin.X + 42f, courseOrigin.Y + 1f, courseOrigin.Z);
+            }
+
+            return new Vec3Data(courseOrigin.X, courseOrigin.Y + 22f, courseOrigin.Z);
+        }
+
+        public static float ScoreGroundedSiegeCandidate(
+            bool biomeMatches,
+            float minGroundY,
+            float maxGroundY,
+            float centerGroundY)
+        {
+            if (minGroundY < 32.0f || centerGroundY < 32.5f)
+            {
+                return -10000f;
+            }
+
+            float relief = Math.Max(0f, maxGroundY - minGroundY);
+            if (relief > MaxGroundedSiegeReliefMeters)
+            {
+                return -5000f - (relief * 100f);
+            }
+
+            // Strongly prefer gentle clearings (relief <= 4m) over steeper hillsides (4m..8m).
+            float flatnessScore = (MaxGroundedSiegeReliefMeters - relief) * 160f;
+            if (relief <= 3.5f)
+            {
+                flatnessScore += (3.5f - relief) * 90f;
+            }
+            else
+            {
+                float excess = relief - 3.5f;
+                flatnessScore -= excess * excess * 12f;
+            }
+
+            float biomeScore = biomeMatches ? 360f : 120f;
+            // Mild preference for scenic lowland/midland elevation (35m..70m) without steep peaks
+            float elevBonus = Math.Max(0f, 30f - Math.Abs(centerGroundY - 46f));
+            float peakPenalty = Math.Max(0f, centerGroundY - 85f) * 3f;
+            return Math.Max(1f, biomeScore + flatnessScore + elevBonus - peakPenalty);
+        }
+
+        public static float ScoreCoastalFjordCandidate(
+            float maxFootprintWaterY,
+            int scenicShoreSamples,
+            int totalRingSamples,
+            float avgShoreHeightY)
+        {
+            if (maxFootprintWaterY >= CoastalWaterMaxHeightY)
+            {
+                return -10000f;
+            }
+
+            if (totalRingSamples <= 0 || scenicShoreSamples <= 0)
+            {
+                return -2000f;
+            }
+
+            float shoreRatio = scenicShoreSamples / (float)totalRingSamples;
+            // Ideal fjord / bay has 30%..75% wooded cliffs/hills around open water
+            float idealRatioPenalty = Math.Abs(shoreRatio - 0.52f) * 400f;
+            float depthBonus = Math.Min(12f, CoastalWaterMaxHeightY - maxFootprintWaterY) * 15f;
+            float cliffBonus = Math.Min(25f, Math.Max(0f, avgShoreHeightY - CoastalShoreMinHeightY)) * 8f;
+            return 1000f - idealRatioPenalty + depthBonus + cliffBonus;
+        }
+
+        /// <summary>
+        /// Generates deterministic 4x4m bridge pier stack coordinates every 16m along Z = -48..+48
+        /// beneath both the main viaduct deck (X = +-2) and Loki's parapet gallery (X = 10, 12),
+        /// anchored down into the seabed (Y = 20m).
+        /// </summary>
+        public static List<Vec3Data> BuildViaductPierPositions(Vec3Data origin, float seabedY = ViaductSeabedAnchorY)
+        {
+            var result = new List<Vec3Data>(256);
+            float topY = origin.Y - 2.0f;
+            float bottomY = Math.Min(seabedY, topY);
+
+            int[] pierZs = { -48, -32, -16, 0, 16, 32, 48 };
+            float[] mainXs = { -2f, 2f };
+            float[] lokiXs = { 10f, 12f };
+
+            for (int i = 0; i < pierZs.Length; i++)
+            {
+                float z = origin.Z + pierZs[i];
+                for (float y = topY; y >= bottomY - 0.01f; y -= 2.0f)
+                {
+                    for (int m = 0; m < mainXs.Length; m++)
+                    {
+                        result.Add(new Vec3Data(origin.X + mainXs[m], y, z));
+                    }
+
+                    // Loki parapet runs Z = -46..+42 so support Z = -48..+32 piers under Loki gallery
+                    if (pierZs[i] <= 32)
+                    {
+                        for (int l = 0; l < lokiXs.Length; l++)
+                        {
+                            result.Add(new Vec3Data(origin.X + lokiXs[l], y, z));
+                        }
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Generates deterministic foundation piers beneath the outer +-26m Sea-Coliseum perimeter
+        /// walls, corner watchtowers, and spectator piers down to seabedY (Y = 20m).
+        /// </summary>
+        public static List<Vec3Data> BuildDerbyColiseumPierPositions(Vec3Data origin, float seabedY = ViaductSeabedAnchorY)
+        {
+            var result = new List<Vec3Data>(256);
+            float topY = origin.Y - 2.0f;
+            float bottomY = Math.Min(seabedY, topY);
+
+            var pierFootprints = new List<(float X, float Z)>(32)
+            {
+                // 4 Corner watchtower sea-piers
+                (-26f, -26f), (26f, -26f), (-26f, 26f), (26f, 26f),
+                // Cardinal & intermediate perimeter wall sea-piers
+                (-16f, -26f), (-8f, -26f), (0f, -26f), (8f, -26f), (16f, -26f),
+                (-16f, 26f), (-8f, 26f), (0f, 26f), (8f, 26f), (16f, 26f),
+                (-26f, -16f), (-26f, -8f), (-26f, 0f), (-26f, 8f), (-26f, 16f),
+                (26f, -16f), (26f, -8f), (26f, 0f), (26f, 8f), (26f, 16f),
+                // South spectator balcony sea-piers
+                (-6f, -28f), (6f, -28f)
+            };
+
+            for (int i = 0; i < pierFootprints.Count; i++)
+            {
+                float wx = origin.X + pierFootprints[i].X;
+                float wz = origin.Z + pierFootprints[i].Z;
+                for (float y = topY; y >= bottomY - 0.01f; y -= 2.0f)
+                {
+                    result.Add(new Vec3Data(wx, y, wz));
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Generates stone sea-tower foundation piers straight down into the seabed (Y = 20m)
+        /// beneath coastal Finale duel arenas (CatapultBasketDuel twin pads, CrowbarShoveBridge, etc.).
+        /// </summary>
+        public static List<Vec3Data> BuildFinaleSeaTowerPierPositions(
+            Vec3Data finaleCenter,
+            DeathrunFinaleMode mode,
+            float seabedY = ViaductSeabedAnchorY)
+        {
+            var result = new List<Vec3Data>(192);
+            float topY = finaleCenter.Y - 2.0f;
+            float bottomY = Math.Min(seabedY, topY);
+            var footprints = new List<(float X, float Z)>(12);
+
+            switch (mode)
+            {
+                case DeathrunFinaleMode.CatapultBasketDuel:
+                    // Twin 10x10m sea-bastions at Z = -14 and Z = +14
+                    footprints.Add((-3f, -17f));
+                    footprints.Add((3f, -17f));
+                    footprints.Add((-3f, -11f));
+                    footprints.Add((3f, -11f));
+                    footprints.Add((-3f, 11f));
+                    footprints.Add((3f, 11f));
+                    footprints.Add((-3f, 17f));
+                    footprints.Add((3f, 17f));
+                    break;
+
+                case DeathrunFinaleMode.CrowbarShoveBridge:
+                    footprints.Add((0f, -12f));
+                    footprints.Add((0f, 0f));
+                    footprints.Add((0f, 12f));
+                    break;
+
+                case DeathrunFinaleMode.AsksvinSkyJoust:
+                    footprints.Add((-2f, -16f));
+                    footprints.Add((2f, -16f));
+                    footprints.Add((-2f, 0f));
+                    footprints.Add((2f, 0f));
+                    footprints.Add((-2f, 16f));
+                    footprints.Add((2f, 16f));
+                    break;
+
+                default:
+                    // InstagibArbalest / VikingKnifePit central sea-bastion
+                    footprints.Add((-4f, -4f));
+                    footprints.Add((4f, -4f));
+                    footprints.Add((-4f, 4f));
+                    footprints.Add((4f, 4f));
+                    break;
+            }
+
+            for (int i = 0; i < footprints.Count; i++)
+            {
+                float wx = finaleCenter.X + footprints[i].X;
+                float wz = finaleCenter.Z + footprints[i].Z;
+                for (float y = topY; y >= bottomY - 0.01f; y -= 2.0f)
+                {
+                    result.Add(new Vec3Data(wx, y, wz));
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Generates perimeter stone foundation skirt block positions beneath a grounded DraugrSiege
+        /// fortress extending down to minFootprintGroundY - 2.5m so sloped terrain never leaves gaps.
+        /// </summary>
+        public static List<Vec3Data> BuildSiegeFoundationSkirtPositions(
+            Vec3Data origin,
+            float minFootprintGroundY,
+            float halfWidthX = 10f,
+            float halfDepthZ = 8f)
+        {
+            var result = new List<Vec3Data>(128);
+            float bottomY = ComputeSiegeSkirtBottomY(minFootprintGroundY);
+            float topY = origin.Y - 1.5f;
+            if (topY < bottomY)
+            {
+                return result;
+            }
+
+            for (float y = topY; y >= bottomY - 0.01f; y -= 2.0f)
+            {
+                for (float x = -halfWidthX; x <= halfWidthX + 0.01f; x += 4.0f)
+                {
+                    result.Add(new Vec3Data(origin.X + x, y, origin.Z - halfDepthZ));
+                    result.Add(new Vec3Data(origin.X + x, y, origin.Z + halfDepthZ));
+                }
+
+                for (float z = -halfDepthZ + 4.0f; z <= halfDepthZ - 4.0f + 0.01f; z += 4.0f)
+                {
+                    result.Add(new Vec3Data(origin.X - halfWidthX, y, origin.Z + z));
+                    result.Add(new Vec3Data(origin.X + halfWidthX, y, origin.Z + z));
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Generates exterior stone_stair flight placements descending from grounded Siege fortress
+        /// causeway entrances down to local terrain height so players and horde mobs can climb seamlessly.
+        /// </summary>
+        public static List<(Vec3Data Pos, float YawDeg)> BuildSiegeEntranceStairPlacements(
+            Vec3Data origin,
+            Func<float, float, float> sampleGroundY)
+        {
+            var result = new List<(Vec3Data Pos, float YawDeg)>(24);
+            if (sampleGroundY == null)
+            {
+                return result;
+            }
+
+            // 4 cardinal causeway/gate exits matching all built Siege blueprints:
+            // South extraction gate (-Z, ascends inward +Z -> yaw 0),
+            // North causeway (+Z, ascends inward -Z -> yaw 180),
+            // West causeway (-X, ascends inward +X -> yaw 90),
+            // East causeway (+X, ascends inward -X -> yaw 270).
+            var entrances = new (float StartX, float StartZ, float StepX, float StepZ, float YawDeg)[]
+            {
+                (0f, -35.0f, 0f, -1.5f, 0f),
+                (0f, 27.0f, 0f, 1.5f, 180f),
+                (-27.0f, 0f, -1.5f, 0f, 90f),
+                (27.0f, 0f, 1.5f, 0f, 270f)
+            };
+
+            const int maxStepsPerEntrance = 6;
+            for (int e = 0; e < entrances.Length; e++)
+            {
+                var ent = entrances[e];
+                for (int step = 0; step < maxStepsPerEntrance; step++)
+                {
+                    float wx = origin.X + ent.StartX + (ent.StepX * step);
+                    float wz = origin.Z + ent.StartZ + (ent.StepZ * step);
+                    float stepY = origin.Y - (step * 1.0f);
+                    float groundY = sampleGroundY(wx, wz);
+
+                    // Always place the first threshold step if the deck is above terrain, then continue down to groundY
+                    if (step > 0 && stepY <= groundY + 0.15f)
+                    {
+                        break;
+                    }
+
+                    if (step == 0 && (origin.Y - groundY) <= 0.35f)
+                    {
+                        break;
+                    }
+
+                    result.Add((new Vec3Data(wx, Math.Max(groundY - 0.15f, stepY - 0.5f), wz), ent.YawDeg));
+
+                    if ((stepY - 1.0f) <= groundY + 0.15f)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Builds the dynamic runtime sidecar for OpenWorldSiege (/dr here), anchoring a 4-wave
+        /// DraugrSiege holdout right at the host player's live open-world position/base.
+        /// </summary>
+        public static CourseSidecarData BuildOpenWorldSiegeSidecar()
+        {
+            return BuildOpenWorldSiegeSidecar(OpenWorldSiegeCourseName);
+        }
+
+        /// <summary>
+        /// Builds the dynamic runtime sidecar for OpenWorldRealVillage, anchoring a 4-wave
+        /// DraugrSiege holdout inside a real generated Valheim village or ruin.
+        /// </summary>
+        public static CourseSidecarData BuildOpenWorldRealVillageSidecar()
+        {
+            return BuildOpenWorldSiegeSidecar(OpenWorldRealVillageCourseName);
+        }
+
+        private static CourseSidecarData BuildOpenWorldSiegeSidecar(string courseName)
+        {
+            return new CourseSidecarData
+            {
+                CourseName = string.IsNullOrWhiteSpace(courseName) ? OpenWorldSiegeCourseName : courseName.Trim(),
+                Mode = DeathrunGameMode.DraugrSiege,
+                RunnerSpawn = new Vec3Data(0f, 0.5f, 0f),
+                LokiSpawn = new Vec3Data(0f, 0.5f, 28f),
+                PortalOffset = new Vec3Data(0f, 0.5f, -24f),
+                ExtractionOffset = new Vec3Data(0f, 0.5f, -24f),
+                SpectatorOffset = new Vec3Data(0f, 14.0f, -28f),
+                Waypoints = new List<Vec3Data>
+                {
+                    new Vec3Data(0f, 0.5f, 12f),
+                    new Vec3Data(0f, 0.5f, 0f),
+                    new Vec3Data(-12f, 0.5f, 0f),
+                    new Vec3Data(12f, 0.5f, 0f),
+                    new Vec3Data(0f, 0.5f, -12f),
+                    new Vec3Data(0f, 0.5f, -24f)
+                },
+                SiegeSpawnPoints = new List<Vec3Data>
+                {
+                    new Vec3Data(-28f, 0.5f, 0f),
+                    new Vec3Data(28f, 0.5f, 0f),
+                    new Vec3Data(0f, 0.5f, 28f),
+                    new Vec3Data(-24f, 0.5f, -22f),
+                    new Vec3Data(24f, 0.5f, -22f),
+                    new Vec3Data(0f, 0.5f, -34f)
+                }
+            };
+        }
+    }
+
+    /// <summary>
+    /// Pure-C# survival-world protection and zero-footprint character sandbox decision rules
+    /// shared by DeathrunCombatFirewall, CharacterSnapshotService, and headless unit tests.
+    /// </summary>
+    public static class DeathrunSurvivalShieldPolicy
+    {
+        public static readonly string[] WeatherDebuffNames =
+        {
+            "Wet",
+            "Cold",
+            "Freezing"
+        };
+
+        public static bool ShouldSuppressVanillaRaids(bool isMatchActive, bool isServer)
+        {
+            return isMatchActive && isServer;
+        }
+
+        public static bool ShouldActivateDeathShield(
+            bool isMatchActive,
+            bool hasActiveSnapshot,
+            bool suppressProfileSave)
+        {
+            return isMatchActive || hasActiveSnapshot || suppressProfileSave;
+        }
+
+        public static bool ShouldBlockMinimapDeathPin(bool isDeathShieldActive, bool isDeathPinType)
+        {
+            return isDeathShieldActive && isDeathPinType;
+        }
+
+        public static bool ShouldProtectTamedSurvivalPet(
+            bool isMatchActive,
+            bool isPlayer,
+            bool isTamed,
+            bool isAsksvinMount,
+            bool isCourseOrSiegeMob)
+        {
+            if (!isMatchActive || isPlayer || !isTamed)
+            {
+                return false;
+            }
+
+            if (isAsksvinMount || isCourseOrSiegeMob)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public static bool ShouldBlockSiegeMobTarget(
+            bool isMatchActive,
+            bool isSiegeMob,
+            bool targetIsProtectedPet)
+        {
+            return isMatchActive && isSiegeMob && targetIsProtectedPet;
+        }
+
+        public static bool ShouldProtectSurvivalVehicleOrTombstone(
+            bool isMatchActive,
+            bool isCourseTagged,
+            bool isVagon,
+            bool isShip,
+            bool isTombstone)
+        {
+            if (!isMatchActive || isCourseTagged)
+            {
+                return false;
+            }
+
+            return isVagon || isShip || isTombstone;
+        }
+
+        public static bool ShouldProtectOpenWorldOrGroundedStructure(
+            bool isMatchActive,
+            DeathrunGameMode activeMode,
+            bool isOpenWorldSiegeActive,
+            DeathrunPlacementKind placementKind,
+            bool isCourseTagged)
+        {
+            if (!isMatchActive || isCourseTagged)
+            {
+                return false;
+            }
+
+            if (activeMode != DeathrunGameMode.DraugrSiege)
+            {
+                return false;
+            }
+
+            return isOpenWorldSiegeActive ||
+                   placementKind == DeathrunPlacementKind.OpenWorldHere ||
+                   placementKind == DeathrunPlacementKind.GroundedLand;
+        }
+    }
 }

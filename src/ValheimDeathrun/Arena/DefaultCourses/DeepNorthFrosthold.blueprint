@@ -1,6 +1,6 @@
 #Name:DeepNorthFrosthold
 #Creator:ValheimDeathrun
-#Description:Glacial Deep North stone-and-ice fortress crowned with frost-blue braziers, ice-block battlements, an elevated north watch-walk, Arsenal Resupply Crate, an icy northern kiting causeway, and continuous stone bridges to all six undead breach pads and the south Valkyrie Extraction dais.
+#Description:Grounded glacial Mountain/Deep North stone-and-ice fortress crowned with frost-blue braziers, sealed upstairs watch-walk, pitched roof canopy, ice battlements, Arsenal Resupply Crate, and wide 4m-6m stone roads to all six undead breach pads.
 #Category:DeathrunCourse
 #Center:stone_floor_2x2
 #SnapPoints
@@ -9,7 +9,7 @@
 0;1.0;2;0;0;0;1;ArsenalCrate
 0;13.0;-32;0;0;0;1;SpectatorSpawn
 #Pieces
-// Central Glacial Keep Foundation — X=[-10..10], Z=[-8..8] step 2 (99 pieces)
+// Central Fortress Ground Floor (continuous 2m grid) (99 pieces)
 stone_floor_2x2;Building;-10;0;-8;0;0;0;1
 stone_floor_2x2;Building;-8;0;-8;0;0;0;1
 stone_floor_2x2;Building;-6;0;-8;0;0;0;1
@@ -40,7 +40,6 @@ stone_floor_2x2;Building;-2;0;-4;0;0;0;1
 stone_floor_2x2;Building;0;0;-4;0;0;0;1
 stone_floor_2x2;Building;2;0;-4;0;0;0;1
 stone_floor_2x2;Building;4;0;-4;0;0;0;1
-stone_floor_2x2;Building;6;0;0;0;0;0;1
 stone_floor_2x2;Building;6;0;-4;0;0;0;1
 stone_floor_2x2;Building;8;0;-4;0;0;0;1
 stone_floor_2x2;Building;10;0;-4;0;0;0;1
@@ -63,6 +62,7 @@ stone_floor_2x2;Building;-2;0;0;0;0;0;1
 stone_floor_2x2;Building;0;0;0;0;0;0;1
 stone_floor_2x2;Building;2;0;0;0;0;0;1
 stone_floor_2x2;Building;4;0;0;0;0;0;1
+stone_floor_2x2;Building;6;0;0;0;0;0;1
 stone_floor_2x2;Building;8;0;0;0;0;0;1
 stone_floor_2x2;Building;10;0;0;0;0;0;1
 stone_floor_2x2;Building;-10;0;2;0;0;0;1
@@ -109,28 +109,59 @@ stone_floor_2x2;Building;4;0;8;0;0;0;1
 stone_floor_2x2;Building;6;0;8;0;0;0;1
 stone_floor_2x2;Building;8;0;8;0;0;0;1
 stone_floor_2x2;Building;10;0;8;0;0;0;1
-// Perimeter Stone Curtain Walls & Ice Battlements (20 pieces)
+// Fortress Curtain Walls & Stacked Corner Battlements (44 pieces)
 stone_wall_4x2;Building;-8;1;-9;0;0;0;1
-stone_wall_4x2;Building;-4;1;-9;0;0;0;1
-stone_wall_4x2;Building;4;1;-9;0;0;0;1
-stone_wall_4x2;Building;8;1;-9;0;0;0;1
+stone_wall_4x2;Building;-8;3;-9;0;0;0;1
 stone_wall_4x2;Building;-8;1;9;0;0;0;1
+stone_wall_4x2;Building;-8;3;9;0;0;0;1
+stone_wall_4x2;Building;-4;1;-9;0;0;0;1
+stone_wall_4x2;Building;-4;3;-9;0;0;0;1
 stone_wall_4x2;Building;-4;1;9;0;0;0;1
+stone_wall_4x2;Building;-4;3;9;0;0;0;1
+stone_wall_4x2;Building;4;1;-9;0;0;0;1
+stone_wall_4x2;Building;4;3;-9;0;0;0;1
 stone_wall_4x2;Building;4;1;9;0;0;0;1
+stone_wall_4x2;Building;4;3;9;0;0;0;1
+stone_wall_4x2;Building;8;1;-9;0;0;0;1
+stone_wall_4x2;Building;8;3;-9;0;0;0;1
 stone_wall_4x2;Building;8;1;9;0;0;0;1
+stone_wall_4x2;Building;8;3;9;0;0;0;1
 stone_wall_4x2;Building;-11;1;-6;0;0.7071068;0;0.7071068
-stone_wall_4x2;Building;-11;1;6;0;0.7071068;0;0.7071068
+stone_wall_4x2;Building;-11;3;-6;0;0.7071068;0;0.7071068
 stone_wall_4x2;Building;11;1;-6;0;0.7071068;0;0.7071068
+stone_wall_4x2;Building;11;3;-6;0;0.7071068;0;0.7071068
+stone_wall_4x2;Building;-11;1;6;0;0.7071068;0;0.7071068
+stone_wall_4x2;Building;-11;3;6;0;0.7071068;0;0.7071068
 stone_wall_4x2;Building;11;1;6;0;0.7071068;0;0.7071068
-piece_icecube;Building;-11;2;-9;0;0;0;1
-piece_icecube;Building;11;2;-9;0;0;0;1
-piece_icecube;Building;-11;2;9;0;0;0;1
-piece_icecube;Building;11;2;9;0;0;0;1
-piece_icecube;Building;-4;3;-9;0;0;0;1
-piece_icecube;Building;4;3;-9;0;0;0;1
-piece_icecube;Building;-4;3;9;0;0;0;1
-piece_icecube;Building;4;3;9;0;0;0;1
-// Elevated Glacial Watch-Walk at Y=4 (11 pieces)
+stone_wall_4x2;Building;11;3;6;0;0.7071068;0;0.7071068
+stone_pillar;Building;-11;0;-9;0;0;0;1
+stone_pillar;Building;-11;2;-9;0;0;0;1
+stone_pillar;Building;-11;4;-9;0;0;0;1
+stone_pillar;Building;-11;6;-9;0;0;0;1
+piece_groundtorch_blue;Furniture;-11;7.2;-9;0;0;0;1
+stone_pillar;Building;-11;0;9;0;0;0;1
+stone_pillar;Building;-11;2;9;0;0;0;1
+stone_pillar;Building;-11;4;9;0;0;0;1
+stone_pillar;Building;-11;6;9;0;0;0;1
+piece_groundtorch_blue;Furniture;-11;7.2;9;0;0;0;1
+stone_pillar;Building;11;0;-9;0;0;0;1
+stone_pillar;Building;11;2;-9;0;0;0;1
+stone_pillar;Building;11;4;-9;0;0;0;1
+stone_pillar;Building;11;6;-9;0;0;0;1
+piece_groundtorch_blue;Furniture;11;7.2;-9;0;0;0;1
+stone_pillar;Building;11;0;9;0;0;0;1
+stone_pillar;Building;11;2;9;0;0;0;1
+stone_pillar;Building;11;4;9;0;0;0;1
+stone_pillar;Building;11;6;9;0;0;0;1
+piece_groundtorch_blue;Furniture;11;7.2;9;0;0;0;1
+// Sealed Upstairs Archer Loft (zero holes), Twin Stairs & Pitched Roof (53 pieces)
+stone_floor_2x2;Building;-6;4;4;0;0;0;1
+stone_floor_2x2;Building;-4;4;4;0;0;0;1
+stone_floor_2x2;Building;-2;4;4;0;0;0;1
+stone_floor_2x2;Building;0;4;4;0;0;0;1
+stone_floor_2x2;Building;2;4;4;0;0;0;1
+stone_floor_2x2;Building;4;4;4;0;0;0;1
+stone_floor_2x2;Building;6;4;4;0;0;0;1
 stone_floor_2x2;Building;-6;4;6;0;0;0;1
 stone_floor_2x2;Building;-4;4;6;0;0;0;1
 stone_floor_2x2;Building;-2;4;6;0;0;0;1
@@ -139,10 +170,45 @@ stone_floor_2x2;Building;2;4;6;0;0;0;1
 stone_floor_2x2;Building;4;4;6;0;0;0;1
 stone_floor_2x2;Building;6;4;6;0;0;0;1
 stone_floor_2x2;Building;-6;4;8;0;0;0;1
+stone_floor_2x2;Building;-4;4;8;0;0;0;1
 stone_floor_2x2;Building;-2;4;8;0;0;0;1
+stone_floor_2x2;Building;0;4;8;0;0;0;1
 stone_floor_2x2;Building;2;4;8;0;0;0;1
+stone_floor_2x2;Building;4;4;8;0;0;0;1
 stone_floor_2x2;Building;6;4;8;0;0;0;1
-// Continuous South Causeway (X=-2,0,2, Z=-10..-34) -> Extraction (-26) & Spawn #6 (-34) (39 pieces)
+stone_pillar;Building;-6;1;4;0;0;0;1
+stone_pillar;Building;-6;3;4;0;0;0;1
+stone_pillar;Building;0;1;4;0;0;0;1
+stone_pillar;Building;0;3;4;0;0;0;1
+stone_pillar;Building;6;1;4;0;0;0;1
+stone_pillar;Building;6;3;4;0;0;0;1
+stone_stair;Building;-8;1;4;0;0;0;1
+stone_stair;Building;-8;2;5;0;0;0;1
+stone_stair;Building;-8;3;6;0;0;0;1
+stone_floor_2x2;Building;-8;4;8;0;0;0;1
+stone_stair;Building;8;1;4;0;0;0;1
+stone_stair;Building;8;2;5;0;0;0;1
+stone_stair;Building;8;3;6;0;0;0;1
+stone_floor_2x2;Building;8;4;8;0;0;0;1
+stone_pillar;Building;-6;5;8;0;0;0;1
+stone_pillar;Building;-2;5;8;0;0;0;1
+stone_pillar;Building;2;5;8;0;0;0;1
+stone_pillar;Building;6;5;8;0;0;0;1
+darkwood_roof;Building;-6;6.5;6;0;0;0;1
+darkwood_roof;Building;-6;6.5;8;0;1;0;0
+darkwood_roof;Building;-4;6.5;6;0;0;0;1
+darkwood_roof;Building;-4;6.5;8;0;1;0;0
+darkwood_roof;Building;-2;6.5;6;0;0;0;1
+darkwood_roof;Building;-2;6.5;8;0;1;0;0
+darkwood_roof;Building;0;6.5;6;0;0;0;1
+darkwood_roof;Building;0;6.5;8;0;1;0;0
+darkwood_roof;Building;2;6.5;6;0;0;0;1
+darkwood_roof;Building;2;6.5;8;0;1;0;0
+darkwood_roof;Building;4;6.5;6;0;0;0;1
+darkwood_roof;Building;4;6.5;8;0;1;0;0
+darkwood_roof;Building;6;6.5;6;0;0;0;1
+darkwood_roof;Building;6;6.5;8;0;1;0;0
+// Wide 4m-6m Solid Courtyard Roads to All 6 Siege Spawns & Extraction (154 pieces)
 stone_floor_2x2;Building;-2;0;-10;0;0;0;1
 stone_floor_2x2;Building;0;0;-10;0;0;0;1
 stone_floor_2x2;Building;2;0;-10;0;0;0;1
@@ -182,7 +248,6 @@ stone_floor_2x2;Building;2;0;-32;0;0;0;1
 stone_floor_2x2;Building;-2;0;-34;0;0;0;1
 stone_floor_2x2;Building;0;0;-34;0;0;0;1
 stone_floor_2x2;Building;2;0;-34;0;0;0;1
-// Continuous North Glacial Causeway (X=-2,0,2, Z=10..26) -> Spawn #3 (0, 1.2, 24) (27 pieces)
 stone_floor_2x2;Building;-2;0;10;0;0;0;1
 stone_floor_2x2;Building;0;0;10;0;0;0;1
 stone_floor_2x2;Building;2;0;10;0;0;0;1
@@ -210,7 +275,6 @@ stone_floor_2x2;Building;2;0;24;0;0;0;1
 stone_floor_2x2;Building;-2;0;26;0;0;0;1
 stone_floor_2x2;Building;0;0;26;0;0;0;1
 stone_floor_2x2;Building;2;0;26;0;0;0;1
-// Continuous West Causeway (X=-12..-26, Z=-2,0,2) -> Spawn #1 (-24, 1.2, 0) (24 pieces)
 stone_floor_2x2;Building;-12;0;-2;0;0;0;1
 stone_floor_2x2;Building;-12;0;0;0;0;0;1
 stone_floor_2x2;Building;-12;0;2;0;0;0;1
@@ -235,7 +299,6 @@ stone_floor_2x2;Building;-24;0;2;0;0;0;1
 stone_floor_2x2;Building;-26;0;-2;0;0;0;1
 stone_floor_2x2;Building;-26;0;0;0;0;0;1
 stone_floor_2x2;Building;-26;0;2;0;0;0;1
-// Continuous East Causeway (X=12..26, Z=-2,0,2) -> Spawn #2 (24 pieces)
 stone_floor_2x2;Building;12;0;-2;0;0;0;1
 stone_floor_2x2;Building;12;0;0;0;0;0;1
 stone_floor_2x2;Building;12;0;2;0;0;0;1
@@ -260,7 +323,6 @@ stone_floor_2x2;Building;24;0;2;0;0;0;1
 stone_floor_2x2;Building;26;0;-2;0;0;0;1
 stone_floor_2x2;Building;26;0;0;0;0;0;1
 stone_floor_2x2;Building;26;0;2;0;0;0;1
-// Continuous Southwest Branch Causeway (X=-4..-22, Z=-16,-18) -> Spawn #4 (-20, 1.2, -16) (20 pieces)
 stone_floor_2x2;Building;-4;0;-16;0;0;0;1
 stone_floor_2x2;Building;-4;0;-18;0;0;0;1
 stone_floor_2x2;Building;-6;0;-16;0;0;0;1
@@ -281,7 +343,6 @@ stone_floor_2x2;Building;-20;0;-16;0;0;0;1
 stone_floor_2x2;Building;-20;0;-18;0;0;0;1
 stone_floor_2x2;Building;-22;0;-16;0;0;0;1
 stone_floor_2x2;Building;-22;0;-18;0;0;0;1
-// Continuous Southeast Branch Causeway (X=4..22, Z=-16,-18) -> Spawn #5 (20 pieces)
 stone_floor_2x2;Building;4;0;-16;0;0;0;1
 stone_floor_2x2;Building;4;0;-18;0;0;0;1
 stone_floor_2x2;Building;6;0;-16;0;0;0;1
@@ -302,7 +363,7 @@ stone_floor_2x2;Building;20;0;-16;0;0;0;1
 stone_floor_2x2;Building;20;0;-18;0;0;0;1
 stone_floor_2x2;Building;22;0;-16;0;0;0;1
 stone_floor_2x2;Building;22;0;-18;0;0;0;1
-// Glacial Torches, Extraction Gate & Northern Ice Flanks (9 pieces)
+// Extraction Gate, Courtyard Lighting & Biome Accent Props (9 pieces)
 darkwood_gate;Building;0;1;-28;0;0;0;1
 piece_groundtorch_blue;Furniture;-3;1;-26;0;0;0;1
 piece_groundtorch_blue;Furniture;3;1;-26;0;0;0;1

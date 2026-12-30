@@ -30,8 +30,15 @@ namespace ValheimDeathrun.Combat
                 _generator = GetComponent<ShieldGenerator>();
             }
 
+            if (_generator != null && _generator.m_nview == null)
+            {
+                _generator.m_nview = _generator.GetComponent<ZNetView>();
+            }
+
             DeathrunBalanceData cfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
-            float fuel = _generator != null ? _generator.GetFuel() : 0f;
+            float fuel = _generator != null && _generator.m_nview != null && _generator.m_nview.IsValid()
+                ? _generator.GetFuel()
+                : 0f;
             int maxFuel = _generator != null && _generator.m_maxFuel > 0 ? _generator.m_maxFuel : 10;
 
             string overchargeLine = fuel >= 4f
@@ -76,6 +83,11 @@ namespace ValheimDeathrun.Combat
                 _generator = GetComponent<ShieldGenerator>();
             }
 
+            if (_generator != null && _generator.m_nview == null)
+            {
+                _generator.m_nview = _generator.GetComponent<ZNetView>();
+            }
+
             ZDOID zdoId = ZDOID.None;
             if (_generator != null && _generator.m_nview != null && _generator.m_nview.IsValid())
             {
@@ -87,7 +99,9 @@ namespace ValheimDeathrun.Combat
             }
 
             DeathrunBalanceData cfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
-            float fuel = _generator != null ? _generator.GetFuel() : 0f;
+            float fuel = _generator != null && _generator.m_nview != null && _generator.m_nview.IsValid()
+                ? _generator.GetFuel()
+                : 0f;
             int maxFuel = _generator != null && _generator.m_maxFuel > 0 ? _generator.m_maxFuel : 10;
             int nailCost = Mathf.Max(1, cfg.SiegeShieldRefuelNailCost);
 
@@ -424,9 +438,10 @@ namespace ValheimDeathrun.Combat
             }
 
             ZNetView nview = wardObj.GetComponent<ZNetView>();
+            ZDO zdo = null;
             if (nview != null && nview.IsValid())
             {
-                ZDO zdo = nview.GetZDO();
+                zdo = nview.GetZDO();
                 if (zdo != null && zdo.IsValid())
                 {
                     zdo.Persistent = false;
@@ -439,11 +454,23 @@ namespace ValheimDeathrun.Combat
             ShieldGenerator shieldGen = wardObj.GetComponent<ShieldGenerator>();
             if (shieldGen != null)
             {
+                if (shieldGen.m_nview == null)
+                {
+                    shieldGen.m_nview = nview;
+                }
+
                 shieldGen.m_maxFuel = 10;
                 shieldGen.m_maxShieldRadius = 16f;
                 shieldGen.m_radius = 16f;
                 shieldGen.m_enableAttack = true;
-                shieldGen.SetFuel(Mathf.Clamp(initialFuel, 0f, 10f));
+
+                // ShieldGenerator initializes m_nview and registers "RPC_SetFuel" in Start(),
+                // not Awake(); write initial fuel directly onto ZDO on the instantiation frame.
+                if (zdo != null && zdo.IsValid())
+                {
+                    zdo.Set(ZDOVars.s_fuel, Mathf.Clamp(initialFuel, 0f, 10f));
+                }
+
                 AttachNailRefuelOverlay(shieldGen);
                 _activeSiegeWard = shieldGen;
             }
@@ -462,13 +489,20 @@ namespace ValheimDeathrun.Combat
                 return false;
             }
 
-            if (ward.m_nview != null && ward.m_nview.IsValid())
+            if (ward.m_nview == null)
             {
-                ZDO zdo = ward.m_nview.GetZDO();
-                if (zdo != null && !zdo.IsOwner())
-                {
-                    zdo.SetOwner(ZDOMan.GetSessionID());
-                }
+                ward.m_nview = ward.GetComponent<ZNetView>();
+            }
+
+            if (ward.m_nview == null || !ward.m_nview.IsValid())
+            {
+                return false;
+            }
+
+            ZDO wardZdo = ward.m_nview.GetZDO();
+            if (wardZdo != null && !wardZdo.IsOwner())
+            {
+                wardZdo.SetOwner(ZDOMan.GetSessionID());
             }
 
             DeathrunBalanceData cfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
@@ -555,6 +589,7 @@ namespace ValheimDeathrun.Combat
                 {
                     zdo.Persistent = false;
                     zdo.Set(DeathrunZdoKeys.CoursePiece, true);
+                    zdo.Set(DeathrunZdoKeys.SiegeMob, true);
                     _wave4HeraldZdoId = zdo.m_uid;
                 }
             }
@@ -988,6 +1023,7 @@ namespace ValheimDeathrun.Combat
                 if (clone != null)
                 {
                     StripSingletonAndNetworkComponents(clone);
+                    Character.s_characters?.RemoveAll(c => c == null);
                     DisableAllAnimatorEvents(clone);
                     clone.transform.SetParent(null, true);
                     clone.SetActive(true);
@@ -1324,6 +1360,24 @@ namespace ValheimDeathrun.Combat
                 return;
             }
 
+            BaseAI[] ais = root.GetComponentsInChildren<BaseAI>(true);
+            for (int i = 0; i < ais.Length; i++)
+            {
+                if (ais[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(ais[i]);
+                }
+            }
+
+            Character[] characters = root.GetComponentsInChildren<Character>(true);
+            for (int i = 0; i < characters.Length; i++)
+            {
+                if (characters[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(characters[i]);
+                }
+            }
+
             Valkyrie[] valkyries = root.GetComponentsInChildren<Valkyrie>(true);
             for (int i = 0; i < valkyries.Length; i++)
             {
@@ -1357,6 +1411,24 @@ namespace ValheimDeathrun.Combat
                 if (transformSyncs[i] != null)
                 {
                     UnityEngine.Object.DestroyImmediate(transformSyncs[i]);
+                }
+            }
+
+            RandomMaterialValues[] randMatVals = root.GetComponentsInChildren<RandomMaterialValues>(true);
+            for (int i = 0; i < randMatVals.Length; i++)
+            {
+                if (randMatVals[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(randMatVals[i]);
+                }
+            }
+
+            EffectArea[] effectAreas = root.GetComponentsInChildren<EffectArea>(true);
+            for (int i = 0; i < effectAreas.Length; i++)
+            {
+                if (effectAreas[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(effectAreas[i]);
                 }
             }
 
@@ -1416,6 +1488,24 @@ namespace ValheimDeathrun.Combat
                 fx = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity, staging);
                 if (fx != null)
                 {
+                    RandomMaterialValues[] randMatVals = fx.GetComponentsInChildren<RandomMaterialValues>(true);
+                    for (int i = 0; i < randMatVals.Length; i++)
+                    {
+                        if (randMatVals[i] != null)
+                        {
+                            UnityEngine.Object.DestroyImmediate(randMatVals[i]);
+                        }
+                    }
+
+                    EffectArea[] effectAreas = fx.GetComponentsInChildren<EffectArea>(true);
+                    for (int i = 0; i < effectAreas.Length; i++)
+                    {
+                        if (effectAreas[i] != null)
+                        {
+                            UnityEngine.Object.DestroyImmediate(effectAreas[i]);
+                        }
+                    }
+
                     ZSyncTransform[] syncs = fx.GetComponentsInChildren<ZSyncTransform>(true);
                     for (int i = 0; i < syncs.Length; i++)
                     {
@@ -1501,36 +1591,12 @@ namespace ValheimDeathrun.Combat
 
         private static void DestroyServerZdoSafe(ZDOID zdoId)
         {
-            if (zdoId.IsNone() || ZNet.instance == null || !ZNet.instance.IsServer() || ZDOMan.instance == null)
+            if (zdoId.IsNone() || ZNet.instance == null || !ZNet.instance.IsServer())
             {
                 return;
             }
 
-            ZDO zdo = ZDOMan.instance.GetZDO(zdoId);
-            if (zdo == null || !zdo.IsValid() || zdo.GetPrefab() == PlayerPrefabHash)
-            {
-                return;
-            }
-
-            if (!zdo.IsOwner())
-            {
-                zdo.SetOwner(ZDOMan.GetSessionID());
-            }
-
-            zdo.Set(DeathrunZdoKeys.CoursePiece, false);
-            zdo.Set(DeathrunZdoKeys.RodeoMount, false);
-            zdo.Set(DeathrunZdoKeys.SiegeWard, false);
-
-            ZNetView foundView = ZNetScene.instance != null ? ZNetScene.instance.FindInstance(zdo) : null;
-            GameObject go = foundView != null ? foundView.gameObject : null;
-            if (go != null)
-            {
-                ZNetScene.instance.Destroy(go);
-            }
-            else
-            {
-                ZDOMan.instance.DestroyZDO(zdo);
-            }
+            ValheimDeathrun.Arena.DeathrunCourseManager.DestroyNetworkedZdoSafe(zdoId);
         }
 
         private static Vector3 EvaluateCubicBezier(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)

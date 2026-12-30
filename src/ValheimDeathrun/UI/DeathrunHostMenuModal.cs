@@ -34,7 +34,16 @@ namespace ValheimDeathrun.UI
             "MeadhallHoldout",
             "AshlandsCharredBastion",
             "MistlandsDvergrKeep",
-            "DeepNorthFrosthold"
+            "DeepNorthFrosthold",
+            DeathrunGroundedMath.OpenWorldSiegeCourseName,
+            DeathrunGroundedMath.OpenWorldRealVillageCourseName
+        };
+
+        private static readonly string[] PlacementModeOptions =
+        {
+            DeathrunGroundedMath.PlacementModeGrounded,
+            DeathrunGroundedMath.PlacementModeOpenWorld,
+            DeathrunGroundedMath.PlacementModeSkyFallback
         };
 
         private static readonly string[] BuiltInDerbyCourses =
@@ -282,7 +291,10 @@ namespace ValheimDeathrun.UI
             }
             else
             {
-                summary = $"READY (SE Sky Sector 4096, 5600, -4096) | Mutex Owner: {(string.IsNullOrEmpty(owner) ? "None (Free)" : owner)}";
+                string placementLabel = DeathrunConfig.CoursePlacementMode != null
+                    ? DeathrunGroundedMath.NormalizePlacementMode(DeathrunConfig.CoursePlacementMode.Value)
+                    : DeathrunGroundedMath.PlacementModeGrounded;
+                summary = $"READY (Coastal Viaducts, Sea-Coliseums & Grounded Siege | Placement: {placementLabel}) | Mutex Owner: {(string.IsNullOrEmpty(owner) ? "None (Free)" : owner)}";
                 style = _mutexOkStyle;
             }
 
@@ -327,10 +339,10 @@ namespace ValheimDeathrun.UI
 
             GUILayout.Space(8f);
 
-            // Course Selection (Built-in + Custom Captured Courses)
+            // Course Selection (Coastal Viaducts, Sea-Coliseums & Grounded Siege)
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Course / Arena Blueprint (Built-in & Custom)", _subHeaderStyle);
+            GUILayout.Label("Course / Arena Blueprint — Coastal Viaducts, Sea-Coliseums & Grounded Siege", _subHeaderStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Refresh List", GUILayout.Width(105f), GUILayout.Height(22f)))
             {
@@ -341,6 +353,47 @@ namespace ValheimDeathrun.UI
 
             List<string> modeCourses = GetCoursesForMode(_selectedMode);
             DrawWrappedCourseButtons(modeCourses, 4);
+
+            GUILayout.Space(6f);
+
+            // Arena Placement Mode Selector (Grounded | OpenWorld | SkyCourseFallback)
+            string activePlacement = DeathrunConfig.CoursePlacementMode != null
+                ? DeathrunGroundedMath.NormalizePlacementMode(DeathrunConfig.CoursePlacementMode.Value)
+                : DeathrunGroundedMath.PlacementModeGrounded;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Placement:", _subHeaderStyle, GUILayout.Width(86f));
+            for (int i = 0; i < PlacementModeOptions.Length; i++)
+            {
+                string opt = PlacementModeOptions[i];
+                bool selected = string.Equals(activePlacement, opt, StringComparison.OrdinalIgnoreCase);
+                if (GUILayout.Button(opt, selected ? _tabActiveStyle : _tabButtonStyle, GUILayout.Height(26f)))
+                {
+                    if (canControl && DeathrunConfig.CoursePlacementMode != null)
+                    {
+                        DeathrunConfig.CoursePlacementMode.Value = opt;
+                        _statusFeedback = $"Arena placement set to '{opt}'.";
+                    }
+                    else
+                    {
+                        RunHostOrRemoteCommand(new[] { "placement", opt });
+                    }
+                }
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(6f);
+
+            // 1-Click Open-World & Real Valheim Village Siege Launchers
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Defend Right Here (Open-World Siege)", _primaryBtnStyle, GUILayout.Height(30f)))
+            {
+                RunHostOrRemoteCommand(new[] { "here" });
+            }
+            if (GUILayout.Button("Real Valheim Village Siege", _primaryBtnStyle, GUILayout.Height(30f)))
+            {
+                RunHostOrRemoteCommand(new[] { "village" });
+            }
+            GUILayout.EndHorizontal();
             GUILayout.EndVertical();
 
             GUILayout.Space(8f);
@@ -406,7 +459,7 @@ namespace ValheimDeathrun.UI
             }
             else if (string.Equals(captureToken, "derby", StringComparison.OrdinalIgnoreCase))
             {
-                captureCheatSheet = "Optional signs: #spectator (363-tile Derby grid spawns deterministically)";
+                captureCheatSheet = "Optional signs: #spectator (363-tile Sea-Coliseum Derby grid spawns deterministically)";
             }
             else
             {
@@ -876,10 +929,10 @@ namespace ValheimDeathrun.UI
 
         private static List<string> GetCoursesForMode(DeathrunGameMode mode)
         {
-            bool isSkyGridMode = mode == DeathrunGameMode.KnockbackDerby ||
-                                 mode == DeathrunGameMode.RunicSpleef ||
-                                 mode == DeathrunGameMode.HotPotato;
-            DeathrunGameMode targetCourseMode = isSkyGridMode ? DeathrunGameMode.KnockbackDerby : mode;
+            bool isColiseumMode = mode == DeathrunGameMode.KnockbackDerby ||
+                                  mode == DeathrunGameMode.RunicSpleef ||
+                                  mode == DeathrunGameMode.HotPotato;
+            DeathrunGameMode targetCourseMode = isColiseumMode ? DeathrunGameMode.KnockbackDerby : mode;
 
             var result = new List<string>(DiscoveredCourses.Count + 4);
             for (int i = 0; i < DiscoveredCourses.Count; i++)
@@ -896,7 +949,7 @@ namespace ValheimDeathrun.UI
             {
                 string[] fallback = mode == DeathrunGameMode.DraugrSiege
                     ? BuiltInSiegeCourses
-                    : (isSkyGridMode ? BuiltInDerbyCourses : BuiltInGauntletCourses);
+                    : (isColiseumMode ? BuiltInDerbyCourses : BuiltInGauntletCourses);
                 for (int i = 0; i < fallback.Length; i++)
                 {
                     result.Add(fallback[i]);
@@ -908,6 +961,11 @@ namespace ValheimDeathrun.UI
 
         private static DeathrunGameMode ResolveCourseMode(string courseName)
         {
+            if (DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(courseName))
+            {
+                return DeathrunGameMode.DraugrSiege;
+            }
+
             for (int i = 0; i < BuiltInSiegeCourses.Length; i++)
             {
                 if (string.Equals(courseName, BuiltInSiegeCourses[i], StringComparison.OrdinalIgnoreCase))

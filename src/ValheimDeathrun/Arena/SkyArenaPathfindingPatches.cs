@@ -21,20 +21,7 @@ namespace ValheimDeathrun.Arena
 
         public static Vector3 GetActiveArenaCenter()
         {
-            if (DeathrunConfig.CourseCenterX != null &&
-                DeathrunConfig.CourseAltitudeY != null &&
-                DeathrunConfig.CourseCenterZ != null)
-            {
-                return new Vector3(
-                    DeathrunConfig.CourseCenterX.Value,
-                    DeathrunConfig.CourseAltitudeY.Value,
-                    DeathrunConfig.CourseCenterZ.Value);
-            }
-
-            return new Vector3(
-                DeathrunConstants.CourseCenterX,
-                DeathrunConstants.CourseAltitudeY,
-                DeathrunConstants.CourseCenterZ);
+            return DeathrunCourseManager.CourseOrigin;
         }
 
         public static void PokeArenaNavMesh(Vector3 center)

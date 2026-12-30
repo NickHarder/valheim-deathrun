@@ -135,6 +135,8 @@ namespace ValheimDeathrun.Core
         public const string CheckpointId = "dr_checkpoint_id";
         public const string SiegeWard = "dr_siege_ward";
         public const string RodeoMount = "dr_rodeo_mount";
+        public const string AsksvinMount = RodeoMount;
+        public const string SiegeMob = "dr_siege_mob";
 
         public static readonly string[] AllAllowedKeys =
         {
@@ -149,7 +151,8 @@ namespace ValheimDeathrun.Core
             CatapultDuel,
             CheckpointId,
             SiegeWard,
-            RodeoMount
+            RodeoMount,
+            SiegeMob
         };
     }
 
