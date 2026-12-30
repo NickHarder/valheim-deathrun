@@ -68,6 +68,8 @@ namespace ValheimDeathrun.UI
             "3. Leaderboards & Controls"
         };
 
+        private const float VenueReadinessRefreshIntervalSec = 2.0f;
+
         private static bool _isBlockingInput;
         private static int _activeTab;
         private static DeathrunGameMode _selectedMode = DeathrunGameMode.LokisGauntlet;
@@ -81,6 +83,16 @@ namespace ValheimDeathrun.UI
         private static Vector2 _setupScroll;
         private static Vector2 _balanceScroll;
         private static Vector2 _leaderboardScroll;
+
+        // 2.0s throttled live venue readiness cache (zero per-frame scans in OnGUI)
+        private static float _lastVenueReadinessRefreshTime = -999f;
+        private static string _cachedVenueBiome = "Unknown";
+        private static float _cachedVenueElevationY;
+        private static bool _cachedVenueWardClear = true;
+        private static string _cachedVenueVillageName = string.Empty;
+        private static float _cachedVenueVillageDist = -1f;
+        private static string _cachedVenuePlacementMode = string.Empty;
+        private static string _cachedVenueReadinessLine = string.Empty;
 
         private static readonly List<string> DiscoveredCourses = new List<string>(16);
         private static readonly Dictionary<string, DeathrunGameMode> DiscoveredCourseModes =
@@ -107,6 +119,19 @@ namespace ValheimDeathrun.UI
 
         public static bool IsOpen { get; private set; }
 
+        /// <summary>
+        /// Returns true whenever a vanilla Valheim UI overlay owns keyboard/cursor focus
+        /// (Console, Chat input, TextInput popup, Minimap, or Escape Menu).
+        /// </summary>
+        public static bool IsVanillaUiBlockingInput()
+        {
+            return global::Console.IsVisible() ||
+                   (Chat.instance != null && Chat.instance.HasFocus()) ||
+                   TextInput.IsVisible() ||
+                   Minimap.IsOpen() ||
+                   Menu.IsVisible();
+        }
+
         public static void Toggle()
         {
             if (GUIManager.IsHeadless())
@@ -118,7 +143,7 @@ namespace ValheimDeathrun.UI
             {
                 Close();
             }
-            else
+            else if (!IsVanillaUiBlockingInput())
             {
                 Open();
             }
@@ -126,7 +151,7 @@ namespace ValheimDeathrun.UI
 
         public static void Open()
         {
-            if (GUIManager.IsHeadless())
+            if (GUIManager.IsHeadless() || IsVanillaUiBlockingInput())
             {
                 return;
             }
@@ -136,6 +161,7 @@ namespace ValheimDeathrun.UI
                 _selectedBotCount = Mathf.Clamp(DeathrunConfig.DefaultBotCount.Value, 0, 11);
             }
 
+            _lastVenueReadinessRefreshTime = -999f;
             RefreshAvailableCourses();
             IsOpen = true;
             SetInputBlock(true);
@@ -196,7 +222,14 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
-            if (Event.current != null &&
+            if (Menu.IsVisible())
+            {
+                Close();
+                return;
+            }
+
+            if (!IsVanillaUiBlockingInput() &&
+                Event.current != null &&
                 Event.current.type == EventType.KeyDown &&
                 Event.current.keyCode == KeyCode.Escape)
             {
@@ -382,6 +415,12 @@ namespace ValheimDeathrun.UI
             GUILayout.EndHorizontal();
 
             GUILayout.Space(6f);
+
+            // Throttled (2.0s cached) Live Biome, Elevation, 150m Ward & Nearest Real Village Readiness Strip
+            RefreshLiveVenueReadinessIfDue(activePlacement);
+            GUILayout.Label(_cachedVenueReadinessLine, _cachedVenueWardClear ? _mutexOkStyle : _mutexWarnStyle);
+
+            GUILayout.Space(4f);
 
             // 1-Click Open-World & Real Valheim Village Siege Launchers
             GUILayout.BeginHorizontal();
@@ -919,6 +958,69 @@ namespace ValheimDeathrun.UI
                 string line = string.Join(" ", args);
                 DeathrunRpcBus.SendHostCommandRequest(line);
                 _statusFeedback = $"Sent '/dr {line}' request to server.";
+            }
+        }
+
+        private static void RefreshLiveVenueReadinessIfDue(string activePlacementMode)
+        {
+            float now = Time.unscaledTime;
+            bool dueForScan = (now - _lastVenueReadinessRefreshTime) >= VenueReadinessRefreshIntervalSec;
+            if (dueForScan)
+            {
+                _lastVenueReadinessRefreshTime = now;
+                Player localPlayer = Player.m_localPlayer;
+                if (localPlayer != null)
+                {
+                    Vector3 pos = localPlayer.transform.position;
+                    Heightmap.Biome biome = localPlayer.GetCurrentBiome();
+                    if (biome == Heightmap.Biome.None && WorldGenerator.instance != null)
+                    {
+                        biome = WorldGenerator.instance.GetBiome(pos.x, pos.z);
+                    }
+
+                    _cachedVenueBiome = biome == Heightmap.Biome.None ? "Unknown" : biome.ToString();
+                    _cachedVenueElevationY = pos.y;
+                    _cachedVenueWardClear = DeathrunGroundedLocator.IsPositionClearOfPrivateAreaWards(
+                        pos,
+                        DeathrunGroundedMath.RealVillagePrivateAreaBufferMeters);
+
+                    if (DeathrunGroundedLocator.TryFindRealValheimVillage(
+                            pos,
+                            out string villageName,
+                            out float villageDist,
+                            out _))
+                    {
+                        _cachedVenueVillageName = villageName;
+                        _cachedVenueVillageDist = villageDist;
+                    }
+                    else
+                    {
+                        _cachedVenueVillageName = string.Empty;
+                        _cachedVenueVillageDist = -1f;
+                    }
+                }
+                else
+                {
+                    _cachedVenueBiome = "Offline";
+                    _cachedVenueElevationY = 0f;
+                    _cachedVenueWardClear = true;
+                    _cachedVenueVillageName = string.Empty;
+                    _cachedVenueVillageDist = -1f;
+                }
+            }
+
+            if (dueForScan ||
+                string.IsNullOrEmpty(_cachedVenueReadinessLine) ||
+                !string.Equals(_cachedVenuePlacementMode, activePlacementMode, StringComparison.OrdinalIgnoreCase))
+            {
+                _cachedVenuePlacementMode = activePlacementMode;
+                _cachedVenueReadinessLine = DeathrunGroundedMath.FormatLiveVenueReadinessLine(
+                    _cachedVenueBiome,
+                    _cachedVenueElevationY,
+                    _cachedVenueWardClear,
+                    _cachedVenueVillageName,
+                    _cachedVenueVillageDist,
+                    activePlacementMode);
             }
         }
 

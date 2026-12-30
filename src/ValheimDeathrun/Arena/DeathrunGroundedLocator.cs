@@ -552,12 +552,106 @@ namespace ValheimDeathrun.Arena
             };
         }
 
+        /// <summary>
+        /// Returns true when no player-owned PrivateArea ward (guard_stone) exists within
+        /// <paramref name="bufferMeters"/> horizontally of <paramref name="worldPos"/>.
+        /// Ignores Deathrun's own CoursePiece / SiegeWard structures.
+        /// </summary>
+        public static bool IsPositionClearOfPrivateAreaWards(
+            Vector3 worldPos,
+            float bufferMeters = DeathrunGroundedMath.RealVillagePrivateAreaBufferMeters)
+        {
+            CollectActiveWardPositions(WardPositionsScratch);
+            if (IsNearAnyWard(worldPos.x, worldPos.z, WardPositionsScratch, bufferMeters))
+            {
+                return false;
+            }
+
+            if (PrivateArea.m_allAreas != null)
+            {
+                float minDistSq = bufferMeters * bufferMeters;
+                for (int i = 0; i < PrivateArea.m_allAreas.Count; i++)
+                {
+                    PrivateArea area = PrivateArea.m_allAreas[i];
+                    if (area == null)
+                    {
+                        continue;
+                    }
+
+                    ZNetView nview = area.GetComponent<ZNetView>();
+                    if (nview != null && nview.IsValid())
+                    {
+                        ZDO zdo = nview.GetZDO();
+                        if (zdo != null &&
+                            (zdo.GetBool(DeathrunZdoKeys.CoursePiece, false) ||
+                             zdo.GetBool(DeathrunZdoKeys.SiegeWard, false)))
+                        {
+                            continue;
+                        }
+                    }
+
+                    Vector3 areaPos = area.transform.position;
+                    float dx = worldPos.x - areaPos.x;
+                    float dz = worldPos.z - areaPos.z;
+                    if (((dx * dx) + (dz * dz)) < minDistSq)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Locates the highest-scoring unwarded real Valheim village/ruin location relative to
+        /// <paramref name="referencePos"/>, returning its location prefab name, horizontal distance
+        /// in meters, and world position.
+        /// </summary>
+        public static bool TryFindRealValheimVillage(
+            Vector3 referencePos,
+            out string villageName,
+            out float distanceMeters,
+            out Vector3 villagePos)
+        {
+            villageName = string.Empty;
+            distanceMeters = -1f;
+            villagePos = Vector3.zero;
+
+            CollectActiveWardPositions(WardPositionsScratch);
+            if (!TryFindRealVanillaVillageSiteInternal(
+                    referencePos,
+                    WardPositionsScratch,
+                    out GroundedPlacementSpec spec,
+                    out string foundName))
+            {
+                return false;
+            }
+
+            villageName = foundName;
+            villagePos = new Vector3(spec.Origin.X, spec.Origin.Y, spec.Origin.Z);
+            float dx = villagePos.x - referencePos.x;
+            float dz = villagePos.z - referencePos.z;
+            distanceMeters = Mathf.Sqrt((dx * dx) + (dz * dz));
+            return true;
+        }
+
         private static bool TryFindRealVanillaVillageSite(
             Vector3? referenceAnchorPos,
             List<Vector2> wards,
             out GroundedPlacementSpec spec)
         {
+            return TryFindRealVanillaVillageSiteInternal(referenceAnchorPos, wards, out spec, out _);
+        }
+
+        private static bool TryFindRealVanillaVillageSiteInternal(
+            Vector3? referenceAnchorPos,
+            List<Vector2> wards,
+            out GroundedPlacementSpec spec,
+            out string bestVillageName)
+        {
             spec = null;
+            bestVillageName = string.Empty;
             ZoneSystem zs = ZoneSystem.instance;
             if (zs == null)
             {
@@ -619,6 +713,7 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
+            bestVillageName = bestName;
             spec = new GroundedPlacementSpec
             {
                 Origin = new Vec3Data(bestPos.x, bestPos.y, bestPos.z),

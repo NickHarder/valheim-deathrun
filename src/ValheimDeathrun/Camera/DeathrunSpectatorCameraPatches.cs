@@ -373,15 +373,8 @@ namespace ValheimDeathrun.Camera
                 return true;
             }
 
-            if (Menu.IsVisible() ||
-                global::Console.IsVisible() ||
-                TextInput.IsVisible() ||
+            if (DeathrunHostMenuModal.IsVanillaUiBlockingInput() ||
                 (InventoryGui.instance != null && InventoryGui.IsVisible()))
-            {
-                return true;
-            }
-
-            if (Chat.instance != null && Chat.instance.HasFocus())
             {
                 return true;
             }

@@ -1365,9 +1365,9 @@ namespace ValheimDeathrun.Combat
                 return;
             }
 
-            if (global::Console.IsVisible() ||
-                TextInput.IsVisible() ||
-                (Chat.instance != null && Chat.instance.HasFocus()))
+            if (ValheimDeathrun.UI.DeathrunHostMenuModal.IsOpen ||
+                ValheimDeathrun.UI.DeathrunFinaleVoteModal.IsOpen ||
+                ValheimDeathrun.UI.DeathrunHostMenuModal.IsVanillaUiBlockingInput())
             {
                 return;
             }

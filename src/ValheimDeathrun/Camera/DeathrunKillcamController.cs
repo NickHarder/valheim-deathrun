@@ -216,17 +216,7 @@ namespace ValheimDeathrun.Camera
 
         private static bool IsTextInputActive()
         {
-            if (global::Console.IsVisible() || TextInput.IsVisible())
-            {
-                return true;
-            }
-
-            if (Chat.instance != null && Chat.instance.HasFocus())
-            {
-                return true;
-            }
-
-            return false;
+            return ValheimDeathrun.UI.DeathrunHostMenuModal.IsVanillaUiBlockingInput();
         }
 
         private static void PlayKillcamSting(Vector3 pos)

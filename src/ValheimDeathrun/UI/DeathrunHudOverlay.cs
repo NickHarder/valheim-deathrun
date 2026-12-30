@@ -147,6 +147,10 @@ namespace ValheimDeathrun.UI
         private static string _cachedScoreCourse = string.Empty;
         private static string _cachedScoreHeaderText = string.Empty;
 
+        private static DeathrunGameMode _cachedObjectiveMode = (DeathrunGameMode)(-1);
+        private static DeathrunRole _cachedObjectiveRole = (DeathrunRole)(-1);
+        private static string _cachedObjectiveCueText = string.Empty;
+
         private static GUIStyle _panelStyle;
         private static GUIStyle _topTitleStyle;
         private static GUIStyle _roleStyle;
@@ -175,6 +179,7 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _hotPotatoHolderStyle;
         private static GUIStyle _hotPotatoSafeStyle;
         private static GUIStyle _clutchSaveStyle;
+        private static GUIStyle _objectiveStripStyle;
 
         private static Texture2D _panelTex;
         private static Texture2D _bannerTex;
@@ -187,6 +192,7 @@ namespace ValheimDeathrun.UI
         private static Texture2D _hotPotatoSafeTex;
         private static Texture2D _fuseFillTex;
         private static Texture2D _clutchGoldTex;
+        private static Texture2D _objectiveStripTex;
 
         public static bool IsScoreboardVisible { get; set; }
 
@@ -371,6 +377,10 @@ namespace ValheimDeathrun.UI
                 {
                     int aliveCount = CountAliveAndLocalCheckpoint(out int localCheckpoint);
                     DrawTopStatusBar(aliveCount, localCheckpoint, vw);
+                    if (!showScoreboard)
+                    {
+                        DrawRoleObjectiveStrip(vw);
+                    }
                     DrawModeSpecificHud(localCheckpoint, vw);
                     DrawReticleHint(vw, vh);
                     DrawHotkeyStrip(vh);
@@ -486,6 +496,30 @@ namespace ValheimDeathrun.UI
             GUILayout.Label(_cachedTopTitleText, _topTitleStyle);
             GUILayout.Label(_cachedRoleBarText, _roleStyle);
             GUILayout.EndArea();
+        }
+
+        private static void DrawRoleObjectiveStrip(float vw)
+        {
+            DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
+            DeathrunRole role = DeathrunStateMachine.LocalRole;
+            if (mode != _cachedObjectiveMode ||
+                role != _cachedObjectiveRole ||
+                string.IsNullOrEmpty(_cachedObjectiveCueText))
+            {
+                _cachedObjectiveMode = mode;
+                _cachedObjectiveRole = role;
+                _cachedObjectiveCueText = DeathrunHudObjectiveHelper.FormatRoleObjectiveCue(mode, role);
+            }
+
+            if (string.IsNullOrEmpty(_cachedObjectiveCueText))
+            {
+                return;
+            }
+
+            float stripW = Mathf.Min(760f, vw - 40f);
+            float stripH = 24f;
+            Rect rect = new Rect((vw - stripW) * 0.5f, 74f, stripW, stripH);
+            GUI.Box(rect, _cachedObjectiveCueText, _objectiveStripStyle);
         }
 
         private static void DrawModeSpecificHud(int localCheckpoint, float vw)
@@ -860,10 +894,10 @@ namespace ValheimDeathrun.UI
                 }
             }
 
-            // Center-top pulsing fiery fuse bar below top status bar
+            // Center-top pulsing fiery fuse bar below top status bar & objective cue strip (zero overlap at 1080p/1440p)
             float bannerW = 616f;
             float bannerH = 44f;
-            Rect bannerRect = new Rect((vw - bannerW) * 0.5f, 76f, bannerW, bannerH);
+            Rect bannerRect = new Rect((vw - bannerW) * 0.5f, 102f, bannerW, bannerH);
 
             float pulse = localIsHolder
                 ? (0.78f + (0.22f * Mathf.Sin(Time.unscaledTime * (fuseRem <= 3.5f ? 14f : 6f))))
@@ -1126,7 +1160,10 @@ namespace ValheimDeathrun.UI
         {
             float w = 620f;
             float h = 44f;
-            Rect rect = new Rect((vw - w) * 0.5f, 82f, w, h);
+            float y = (DeathrunStateMachine.IsMatchActive && DeathrunStateMachine.CurrentMode == DeathrunGameMode.HotPotato)
+                ? 150f
+                : 104f;
+            Rect rect = new Rect((vw - w) * 0.5f, y, w, h);
             GUI.Box(rect, GUIContent.none, _bannerStyle);
             GUI.Label(rect, _transientBannerText, _bannerStyle);
         }
@@ -1379,6 +1416,10 @@ namespace ValheimDeathrun.UI
             _cachedScoreMode = (DeathrunGameMode)(-1);
             _cachedScoreCourse = string.Empty;
             _cachedScoreHeaderText = string.Empty;
+
+            _cachedObjectiveMode = (DeathrunGameMode)(-1);
+            _cachedObjectiveRole = (DeathrunRole)(-1);
+            _cachedObjectiveCueText = string.Empty;
         }
 
         private static string FormatModeName(DeathrunGameMode mode)
@@ -1447,6 +1488,7 @@ namespace ValheimDeathrun.UI
             _hotPotatoSafeTex = MakeSolidTexture(new Color(0.07f, 0.14f, 0.19f, 0.90f));
             _fuseFillTex = MakeSolidTexture(Color.white);
             _clutchGoldTex = MakeSolidTexture(new Color(0.62f, 0.40f, 0.06f, 0.94f));
+            _objectiveStripTex = MakeSolidTexture(new Color(0.06f, 0.09f, 0.14f, 0.86f));
 
             _panelStyle = new GUIStyle(GUI.skin.box) { normal = { background = _panelTex } };
             _topTitleStyle = new GUIStyle(GUI.skin.label)
@@ -1625,6 +1667,13 @@ namespace ValheimDeathrun.UI
                 fontSize = 18,
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = new Color(1.0f, 0.95f, 0.65f, 1f) }
+            };
+            _objectiveStripStyle = new GUIStyle(GUI.skin.box)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                normal = { background = _objectiveStripTex, textColor = new Color(0.76f, 0.95f, 1.0f, 1f) }
             };
         }
 

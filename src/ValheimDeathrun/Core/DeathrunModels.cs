@@ -3353,6 +3353,51 @@ namespace ValheimDeathrun.Core
         }
 
         /// <summary>
+        /// Formats a concise 1-line live venue readiness badge for the [F8] Host Menu modal showing
+        /// current player biome, elevation, 150m PrivateArea ward clearance, nearest real Valheim
+        /// village distance, and active placement mode. Pure C# with invariant formatting.
+        /// </summary>
+        public static string FormatLiveVenueReadinessLine(
+            string biomeName,
+            float elevationY,
+            bool wardClear,
+            string nearestVillageName,
+            float nearestVillageDistMeters,
+            string placementMode)
+        {
+            string biome = string.IsNullOrWhiteSpace(biomeName) ? "Unknown" : biomeName.Trim();
+            float safeY = (float.IsNaN(elevationY) || float.IsInfinity(elevationY)) ? 0f : elevationY;
+            string wardText = wardClear ? "Ward Clear" : "Ward Protected (<150m)";
+
+            string villageText;
+            if (!string.IsNullOrWhiteSpace(nearestVillageName) &&
+                !float.IsNaN(nearestVillageDistMeters) &&
+                !float.IsInfinity(nearestVillageDistMeters) &&
+                nearestVillageDistMeters >= 0f)
+            {
+                villageText = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Nearest Village: {0} ({1:0}m)",
+                    nearestVillageName.Trim(),
+                    nearestVillageDistMeters);
+            }
+            else
+            {
+                villageText = "Nearest Village: None";
+            }
+
+            string normalizedPlacement = NormalizePlacementMode(placementMode);
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "Live Venue: {0} (Y={1:0.0}m) | {2} | {3} | Mode: {4}",
+                biome,
+                safeY,
+                wardText,
+                villageText,
+                normalizedPlacement);
+        }
+
+        /// <summary>
         /// Builds the dynamic runtime sidecar for OpenWorldSiege (/dr here), anchoring a 4-wave
         /// DraugrSiege holdout right at the host player's live open-world position/base.
         /// </summary>
@@ -3914,6 +3959,53 @@ namespace ValheimDeathrun.Core
             }
 
             return value >= 1f ? 1f : value;
+        }
+    }
+
+    /// <summary>
+    /// Pure-C# 3-second newcomer mode/role objective cue formatter shared by DeathrunHudOverlay
+    /// and headless xUnit tests. Returns a crisp 1-line role + objective + primary hotkey cue
+    /// across all 5 Deathrun submodes and roles.
+    /// </summary>
+    public static class DeathrunHudObjectiveHelper
+    {
+        public static string FormatRoleObjectiveCue(DeathrunGameMode mode, DeathrunRole role)
+        {
+            if (role == DeathrunRole.Spectator)
+            {
+                return "SPECTATOR — Orbit rivals [LMB]/[;] or toggle Freecam [RMB] while the round plays out!";
+            }
+
+            switch (mode)
+            {
+                case DeathrunGameMode.LokisGauntlet:
+                    if (role == DeathrunRole.Loki)
+                    {
+                        return "LOKI — Trigger deadly viaduct traps [E] / [L] as Runners cross to claim all souls!";
+                    }
+
+                    return "RUNNER — Dash [L] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
+
+                case DeathrunGameMode.DraugrSiege:
+                    if (role == DeathrunRole.Undead)
+                    {
+                        return "UNDEAD — Breach Defender barricades & cycle Undead class [;] before respawning to overrun the Hearth!";
+                    }
+
+                    return "DEFENDER — Fortify barricades with Nails [L], refuel the Hearth Dome Ward [E], & survive all Draugr waves!";
+
+                case DeathrunGameMode.KnockbackDerby:
+                    return "KNOCKBACK DERBY — Drop MelonBombs [L] & clutch Basalt Pads [;] to blast rivals off the Sea-Coliseum!";
+
+                case DeathrunGameMode.RunicSpleef:
+                    return "RUNIC SPLEEF — Smash frozen tiles [L] beneath rivals & clutch Basalt [;]! Last Viking above the sea wins!";
+
+                case DeathrunGameMode.HotPotato:
+                    return "SURTLING HOT POTATO — Tag another Viking [L] or Smoke-Juke [;] before the Surtling Core detonates!";
+
+                default:
+                    return "RUNNER — Dash [L] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
+            }
         }
     }
 }

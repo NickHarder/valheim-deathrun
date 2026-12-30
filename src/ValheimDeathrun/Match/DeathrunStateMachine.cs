@@ -6098,9 +6098,7 @@ namespace ValheimDeathrun.Match
 
         private static bool IsTextInputFocused()
         {
-            return global::Console.IsVisible() ||
-                   TextInput.IsVisible() ||
-                   (Chat.instance != null && Chat.instance.HasFocus());
+            return DeathrunHostMenuModal.IsVanillaUiBlockingInput();
         }
 
         private static void NotifyLocalBannerAndToast(string message)

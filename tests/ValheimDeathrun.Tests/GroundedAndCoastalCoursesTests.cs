@@ -660,6 +660,135 @@ namespace ValheimDeathrun.Tests
             }
         }
 
+        [Fact]
+        public void FormatLiveVenueReadinessLine_FormatsBiomeElevationWardNearestVillageAndPlacementCleanly()
+        {
+            string wardClearWithVillage = DeathrunGroundedMath.FormatLiveVenueReadinessLine(
+                "Meadows",
+                42.6f,
+                wardClear: true,
+                nearestVillageName: "WoodVillage1",
+                nearestVillageDistMeters: 318.4f,
+                placementMode: "Grounded");
+
+            Assert.DoesNotContain("\n", wardClearWithVillage, StringComparison.Ordinal);
+            Assert.Contains("Meadows", wardClearWithVillage, StringComparison.Ordinal);
+            Assert.Contains("Y=42.6m", wardClearWithVillage, StringComparison.Ordinal);
+            Assert.Contains("Ward Clear", wardClearWithVillage, StringComparison.Ordinal);
+            Assert.Contains("WoodVillage1", wardClearWithVillage, StringComparison.Ordinal);
+            Assert.Contains("318m", wardClearWithVillage, StringComparison.Ordinal);
+            Assert.Contains("Grounded", wardClearWithVillage, StringComparison.Ordinal);
+
+            string wardProtectedNoVillage = DeathrunGroundedMath.FormatLiveVenueReadinessLine(
+                "BlackForest",
+                58.0f,
+                wardClear: false,
+                nearestVillageName: string.Empty,
+                nearestVillageDistMeters: -1f,
+                placementMode: "OpenWorld");
+
+            Assert.DoesNotContain("\n", wardProtectedNoVillage, StringComparison.Ordinal);
+            Assert.Contains("BlackForest", wardProtectedNoVillage, StringComparison.Ordinal);
+            Assert.Contains("Ward Protected (<150m)", wardProtectedNoVillage, StringComparison.Ordinal);
+            Assert.Contains("Nearest Village: None", wardProtectedNoVillage, StringComparison.Ordinal);
+            Assert.Contains("OpenWorld", wardProtectedNoVillage, StringComparison.Ordinal);
+
+            // Null/NaN/unknown fallback resilience
+            string fallbackLine = DeathrunGroundedMath.FormatLiveVenueReadinessLine(
+                string.Empty,
+                float.NaN,
+                wardClear: true,
+                nearestVillageName: "DraugrVillage",
+                nearestVillageDistMeters: float.PositiveInfinity,
+                placementMode: "invalid-mode");
+
+            Assert.Contains("Unknown", fallbackLine, StringComparison.Ordinal);
+            Assert.Contains("Y=0.0m", fallbackLine, StringComparison.Ordinal);
+            Assert.Contains("Nearest Village: None", fallbackLine, StringComparison.Ordinal);
+            Assert.Contains(DeathrunGroundedMath.PlacementModeGrounded, fallbackLine, StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData(DeathrunGameMode.LokisGauntlet, DeathrunRole.Runner, "RUNNER", "[L]")]
+        [InlineData(DeathrunGameMode.LokisGauntlet, DeathrunRole.Loki, "LOKI", "[E]")]
+        [InlineData(DeathrunGameMode.DraugrSiege, DeathrunRole.Survivor, "DEFENDER", "[E]")]
+        [InlineData(DeathrunGameMode.DraugrSiege, DeathrunRole.Undead, "UNDEAD", "[;]")]
+        [InlineData(DeathrunGameMode.KnockbackDerby, DeathrunRole.DerbySkater, "KNOCKBACK DERBY", "[L]")]
+        [InlineData(DeathrunGameMode.RunicSpleef, DeathrunRole.DerbySkater, "RUNIC SPLEEF", "[L]")]
+        [InlineData(DeathrunGameMode.HotPotato, DeathrunRole.DerbySkater, "SURTLING HOT POTATO", "[L]")]
+        [InlineData(DeathrunGameMode.LokisGauntlet, DeathrunRole.Spectator, "SPECTATOR", "[RMB]")]
+        public void FormatRoleObjectiveCue_ReturnsCrispOneLineNewcomerCueAcrossAllModesAndRoles(
+            DeathrunGameMode mode,
+            DeathrunRole role,
+            string expectedLeadToken,
+            string expectedKeyToken)
+        {
+            string cue = DeathrunHudObjectiveHelper.FormatRoleObjectiveCue(mode, role);
+
+            Assert.False(string.IsNullOrWhiteSpace(cue));
+            Assert.DoesNotContain("\n", cue, StringComparison.Ordinal);
+            Assert.DoesNotContain("\r", cue, StringComparison.Ordinal);
+            Assert.Contains(expectedLeadToken, cue, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(expectedKeyToken, cue, StringComparison.Ordinal);
+            Assert.True(cue.Length <= 140, $"Objective cue should stay crisp for 3s readability, got length {cue.Length}: '{cue}'");
+        }
+
+        [Fact]
+        public void CompiledMod_HasThrottledLiveVenueReadiness_RoleObjectiveStrip_FullInputSuppression_AndZeroQueue()
+        {
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            // 1. DeathrunGroundedLocator.TryFindRealValheimVillage & IsPositionClearOfPrivateAreaWards exist
+            TypeDefinition? locatorType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunGroundedLocator");
+            Assert.NotNull(locatorType);
+            Assert.Contains(locatorType!.Methods, m => m.Name == "TryFindRealValheimVillage" && m.IsPublic);
+            Assert.Contains(locatorType.Methods, m => m.Name == "IsPositionClearOfPrivateAreaWards" && m.IsPublic);
+
+            // 2. DeathrunHostMenuModal refreshes readiness with Time.unscaledTime + FormatLiveVenueReadinessLine + TryFindRealValheimVillage
+            TypeDefinition? hostModal = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHostMenuModal");
+            Assert.NotNull(hostModal);
+
+            MethodDefinition? refreshVenue = hostModal!.Methods.FirstOrDefault(m => m.Name == "RefreshLiveVenueReadinessIfDue");
+            Assert.NotNull(refreshVenue);
+            var refreshOps = refreshVenue!.Body.Instructions
+                .Where(i => i.Operand != null)
+                .Select(i => i.Operand.ToString() ?? string.Empty)
+                .ToList();
+            Assert.Contains(refreshOps, s => s.Contains("get_unscaledTime", StringComparison.Ordinal));
+            Assert.Contains(refreshOps, s => s.Contains("TryFindRealValheimVillage", StringComparison.Ordinal));
+            Assert.Contains(refreshOps, s => s.Contains("IsPositionClearOfPrivateAreaWards", StringComparison.Ordinal));
+            Assert.Contains(refreshOps, s => s.Contains("FormatLiveVenueReadinessLine", StringComparison.Ordinal));
+
+            // 3. DeathrunHostMenuModal.IsVanillaUiBlockingInput covers Console, Chat, TextInput, Minimap, and Menu
+            MethodDefinition? inputGuard = hostModal.Methods.FirstOrDefault(m => m.Name == "IsVanillaUiBlockingInput");
+            Assert.NotNull(inputGuard);
+            var guardOps = inputGuard!.Body.Instructions
+                .Where(i => i.Operand != null)
+                .Select(i => i.Operand.ToString() ?? string.Empty)
+                .ToList();
+            Assert.Contains(guardOps, s => s.Contains("Console::IsVisible", StringComparison.Ordinal));
+            Assert.Contains(guardOps, s => s.Contains("Chat::HasFocus", StringComparison.Ordinal));
+            Assert.Contains(guardOps, s => s.Contains("TextInput::IsVisible", StringComparison.Ordinal));
+            Assert.Contains(guardOps, s => s.Contains("Minimap::IsOpen", StringComparison.Ordinal));
+            Assert.Contains(guardOps, s => s.Contains("Menu::IsVisible", StringComparison.Ordinal));
+
+            // 4. DeathrunHudOverlay surfaces DeathrunHudObjectiveHelper.FormatRoleObjectiveCue
+            TypeDefinition? hudOverlay = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
+            Assert.NotNull(hudOverlay);
+            bool hudUsesObjectiveCue = hudOverlay!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Any(i => i.Operand is MethodReference mr && string.Equals(mr.Name, "FormatRoleObjectiveCue", StringComparison.Ordinal));
+            Assert.True(hudUsesObjectiveCue, "DeathrunHudOverlay must surface DeathrunHudObjectiveHelper.FormatRoleObjectiveCue.");
+
+            // 5. Zero Queue<T> anywhere in compiled assembly
+            foreach (TypeDefinition type in modAssembly.MainModule.Types)
+            {
+                AssertNoQueueRecursive(type);
+            }
+        }
+
         private static void AssertNoQueueRecursive(TypeDefinition type)
         {
             foreach (FieldDefinition f in type.Fields)

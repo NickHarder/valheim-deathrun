@@ -123,7 +123,7 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
-            if (DeathrunStateMachine.CurrentPhase != DeathrunPhase.FinaleSelect)
+            if (DeathrunStateMachine.CurrentPhase != DeathrunPhase.FinaleSelect || Menu.IsVisible())
             {
                 Close();
                 return;
@@ -229,7 +229,9 @@ namespace ValheimDeathrun.UI
 
         private static void HandleKeyboardShortcuts(bool includeAsksvinJoust)
         {
-            if (Event.current == null || Event.current.type != EventType.KeyDown)
+            if (DeathrunHostMenuModal.IsVanillaUiBlockingInput() ||
+                Event.current == null ||
+                Event.current.type != EventType.KeyDown)
             {
                 return;
             }
