@@ -138,72 +138,85 @@ namespace ValheimDeathrun.UI
             int optionCount = includeAsksvinJoust ? AllOptions.Length : AllOptions.Length - 1;
 
             HandleKeyboardShortcuts(includeAsksvinJoust);
+            if (!IsOpen)
+            {
+                return;
+            }
+
             EnsureStyles();
 
-            float width = Mathf.Min(720f, Screen.width - 40f);
-            float height = Mathf.Min(includeAsksvinJoust ? 640f : 540f, Screen.height - 32f);
-            Rect panelRect = new Rect(
-                (Screen.width - width) * 0.5f,
-                (Screen.height - height) * 0.5f,
-                width,
-                height);
-
-            GUI.Box(panelRect, GUIContent.none, _windowStyle);
-
-            GUILayout.BeginArea(new Rect(panelRect.x + 20f, panelRect.y + 16f, panelRect.width - 40f, panelRect.height - 32f));
-
-            GUILayout.Label("VALHALLA END-PORTAL — SELECT 1v1 FINALE DUEL", _titleStyle);
-            string keyRange = includeAsksvinJoust ? "[1]-[5]" : "[1]-[4]";
-            GUILayout.Label(
-                $"Choose Loki's fate within {RemainingSec:0.0}s (keys {keyRange} or click) — auto-picks random on timeout",
-                _timerStyle);
-
-            GUILayout.Space(10f);
-
-            _cardsScroll = GUILayout.BeginScrollView(_cardsScroll, GUILayout.ExpandHeight(true));
-            for (int i = 0; i < optionCount; i++)
+            Matrix4x4 prevMatrix = DeathrunHudOverlay.BeginGuiScale(out float vw, out float vh);
+            try
             {
-                FinaleOptionInfo opt = AllOptions[i];
-                GUILayout.BeginVertical(_cardBoxStyle);
-                GUILayout.BeginHorizontal();
+                float width = Mathf.Min(720f, vw - 40f);
+                float height = Mathf.Min(includeAsksvinJoust ? 640f : 540f, vh - 32f);
+                Rect panelRect = new Rect(
+                    (vw - width) * 0.5f,
+                    (vh - height) * 0.5f,
+                    width,
+                    height);
 
-                GUILayout.BeginVertical();
-                GUILayout.Label(opt.Title, _optionTitleStyle);
-                GUILayout.Label(opt.Tagline, _optionTagStyle);
-                GUILayout.Label(opt.Details, _optionDescStyle);
-                GUILayout.EndVertical();
+                GUI.Box(panelRect, GUIContent.none, _windowStyle);
 
-                GUILayout.Space(12f);
+                GUILayout.BeginArea(new Rect(panelRect.x + 20f, panelRect.y + 16f, panelRect.width - 40f, panelRect.height - 32f));
 
-                if (GUILayout.Button("CHOOSE", _selectButtonStyle, GUILayout.Width(118f), GUILayout.Height(58f)))
+                GUILayout.Label("VALHALLA END-PORTAL — SELECT 1v1 FINALE DUEL", _titleStyle);
+                string keyRange = includeAsksvinJoust ? "[1]-[5]" : "[1]-[4]";
+                GUILayout.Label(
+                    $"Choose Loki's fate within {RemainingSec:0.0}s (keys {keyRange} or click) — auto-picks random on timeout",
+                    _timerStyle);
+
+                GUILayout.Space(10f);
+
+                _cardsScroll = GUILayout.BeginScrollView(_cardsScroll, GUILayout.ExpandHeight(true));
+                for (int i = 0; i < optionCount; i++)
                 {
-                    SelectOption(opt.Mode);
+                    FinaleOptionInfo opt = AllOptions[i];
+                    GUILayout.BeginVertical(_cardBoxStyle);
+                    GUILayout.BeginHorizontal();
+
+                    GUILayout.BeginVertical();
+                    GUILayout.Label(opt.Title, _optionTitleStyle);
+                    GUILayout.Label(opt.Tagline, _optionTagStyle);
+                    GUILayout.Label(opt.Details, _optionDescStyle);
+                    GUILayout.EndVertical();
+
+                    GUILayout.Space(12f);
+
+                    if (GUILayout.Button("CHOOSE", _selectButtonStyle, GUILayout.Width(118f), GUILayout.Height(58f)))
+                    {
+                        SelectOption(opt.Mode);
+                    }
+
+                    GUILayout.EndHorizontal();
+                    GUILayout.EndVertical();
+                    GUILayout.Space(8f);
                 }
+                GUILayout.EndScrollView();
 
+                GUILayout.Space(6f);
+
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Randomize Now", GUILayout.Width(150f), GUILayout.Height(28f)))
+                {
+                    int pick = UnityEngine.Random.Range(0, optionCount);
+                    SelectOption(AllOptions[pick].Mode);
+                }
+                GUILayout.Space(12f);
+                if (GUILayout.Button("Close [Esc]", GUILayout.Width(120f), GUILayout.Height(28f)))
+                {
+                    Close();
+                }
+                GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
-                GUILayout.EndVertical();
-                GUILayout.Space(8f);
+
+                GUILayout.EndArea();
             }
-            GUILayout.EndScrollView();
-
-            GUILayout.Space(6f);
-
-            GUILayout.BeginHorizontal();
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Randomize Now", GUILayout.Width(150f), GUILayout.Height(28f)))
+            finally
             {
-                int pick = UnityEngine.Random.Range(0, optionCount);
-                SelectOption(AllOptions[pick].Mode);
+                DeathrunHudOverlay.EndGuiScale(prevMatrix);
             }
-            GUILayout.Space(12f);
-            if (GUILayout.Button("Close [Esc]", GUILayout.Width(120f), GUILayout.Height(28f)))
-            {
-                Close();
-            }
-            GUILayout.FlexibleSpace();
-            GUILayout.EndHorizontal();
-
-            GUILayout.EndArea();
         }
 
         private static void HandleKeyboardShortcuts(bool includeAsksvinJoust)

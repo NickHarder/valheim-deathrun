@@ -4,6 +4,21 @@ All notable changes to **ValheimDeathrun** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1]
+
+### Added
+- **Resolution-Adaptive UI Scaling (`[UI] UiScale`)**: Added `DeathrunConfig.UiScale` (`0.75–2.0`, default `1.0`) and `GUI.matrix` virtual-viewport scaling (`0.80x–2.25x`) across `DeathrunHudOverlay`, `DeathrunHostMenuModal`, and `DeathrunFinaleVoteModal` for crisp readability on `1440p`, `4K`, and Steam Deck displays.
+- **Mode Twist Onboarding Hints**:
+  - **Knockback Derby**: Displays `"[E] Ride Saddled Asksvin (2.8x Slam)"` on the mode HUD when `EnableAsksvinLavaRodeoMutator` is active.
+  - **Draugr Siege**: Displays `"Hearth Dome: [E] Refuel (-25 Nails) | [Shift+E] Shockwave"` on the mode HUD when `EnableSiegeShieldGeneratorDome` is active.
+- **Capture Nearby Course Dynamic Sign Cheat-Sheet**: Displays mode-specific required/optional sign tags (`gauntlet`, `siege`, `derby`) directly below the Capture row in `[F8]` Tab 1.
+
+### Fixed
+- **Sticky Post-Match Awards Card (P0)**: Guarded `DeathrunHudOverlay` match awards rendering with `inMatch` so the RoundEnd Superlative Awards card never persists on screen after `/dr stop` or returning to free-roam.
+- **Top-Right Minimap / Tactical Radar Clearance**: Shifted Gauntlet, Siege, Derby HUD cards and PB checkpoint split badges down to `y = 228f` (below Valheim's minimap and `DeathrunTacticalRadar`) so mode cards never overlap radar pins.
+- **Remote Client Course Capture Guard**: Disabled and guarded the **Capture** button in `DeathrunHostMenuModal` on non-host remote clients (`(Host / Server only)`) so clients cannot accidentally capture courses locally to the wrong machine.
+- **4-Way Version Parity (`1.1.1`)**: Updated test suite assertions and metadata parity across `.csproj`, `Plugin.cs`, `manifest.json`, and `thunderstore.toml`.
+
 ## [1.1.0]
 
 ### Added

@@ -11,18 +11,22 @@ using ValheimDeathrun.Match;
 namespace ValheimDeathrun.UI
 {
     /// <summary>
-    /// Near-zero-GC IMGUI HUD overlay for ValheimDeathrun v1.1.0:
+    /// Near-zero-GC IMGUI HUD overlay for ValheimDeathrun v1.1.1:
     /// - Cached static GUILayoutOption[] arrays &amp; dirty-checked HUD strings (DR-6)
+    /// - Resolution-adaptive 1440p/4K/Steam Deck GUI.matrix scaling via DeathrunConfig.UiScale
     /// - Speedrun timer, PB delta &amp; PB Ghost checkpoint split badge (#44FF88 / #FF6655)
     /// - Killcam subtle edge vignette &amp; center-bottom attribution banner ([Space] Skip)
     /// - Dual-mode Spectator Camera bar (Freecam [RMB] / Orbit [LMB or ;])
-    /// - Draugr Siege Nail Budget, Wave 1-4 &amp; Extraction countdown HUD
-    /// - Knockback Derby MelonBomb, Blast Range, Basalt Clutch &amp; Sudden Death HUD
+    /// - Draugr Siege Nail Budget, Wave 1-4, Hearth Dome &amp; Extraction countdown HUD
+    /// - Knockback Derby MelonBomb, Blast Range, Basalt Clutch, Asksvin Rodeo &amp; Sudden Death HUD
     /// - [F9] Scoreboard overlay &amp; RoundEnd Superlative Match Awards card
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
     public static class DeathrunHudOverlay
     {
+        private const float TopRightHudY = 228f;
+        private const string DerbyAsksvinHintText = "[E] Ride Saddled Asksvin (2.8x Slam)";
+        private const string SiegeDomeHintText = "Hearth Dome: [E] Refuel (-25 Nails) | [Shift+E] Shockwave";
         // Cached static GUILayoutOption[] to eliminate per-frame array allocations in OnGUI (DR-6)
         private static readonly GUILayoutOption[] OptWidth190 = { GUILayout.Width(190f) };
         private static readonly GUILayoutOption[] OptWidth180 = { GUILayout.Width(180f) };
@@ -132,6 +136,7 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _awardsTitleStyle;
         private static GUIStyle _awardsWinnerStyle;
         private static GUIStyle _awardsMetricStyle;
+        private static GUIStyle _twistHintStyle;
 
         private static Texture2D _panelTex;
         private static Texture2D _bannerTex;
@@ -191,6 +196,25 @@ namespace ValheimDeathrun.UI
             _reticleHighlighted = isHighlighted;
         }
 
+        internal static Matrix4x4 BeginGuiScale(out float vw, out float vh)
+        {
+            float uiScale = DeathrunConfig.UiScale != null
+                ? Mathf.Clamp(DeathrunConfig.UiScale.Value, 0.75f, 2.0f)
+                : 1.0f;
+            float scale = Mathf.Clamp((Screen.height / 1080f) * uiScale, 0.80f, 2.25f);
+            vw = Screen.width / scale;
+            vh = Screen.height / scale;
+
+            Matrix4x4 prev = GUI.matrix;
+            GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(scale, scale, 1f));
+            return prev;
+        }
+
+        internal static void EndGuiScale(Matrix4x4 prev)
+        {
+            GUI.matrix = prev;
+        }
+
         public static void OnGuiDraw()
         {
             if (GUIManager.IsHeadless() || !_initialized)
@@ -205,8 +229,8 @@ namespace ValheimDeathrun.UI
                                  !string.IsNullOrEmpty(DeathrunGhostController.ActiveSplitBadgeText);
             DeathrunMatchAwardsData awards = DeathrunStateMachine.LatestMatchAwards;
             bool showAwards = awards != null &&
+                              inMatch &&
                               (DeathrunStateMachine.CurrentPhase == DeathrunPhase.RoundEnd ||
-                               !inMatch ||
                                IsScoreboardVisible);
             bool showScoreboard = IsScoreboardVisible ||
                                   (inMatch && DeathrunStateMachine.CurrentPhase == DeathrunPhase.RoundEnd);
@@ -220,58 +244,66 @@ namespace ValheimDeathrun.UI
 
             EnsureStyles();
 
-            if (killcamActive)
+            Matrix4x4 prevMatrix = BeginGuiScale(out float vw, out float vh);
+            try
             {
-                DrawKillcamVignette();
-            }
-
-            if (inMatch)
-            {
-                int aliveCount = CountAliveAndLocalCheckpoint(out int localCheckpoint);
-                DrawTopStatusBar(aliveCount, localCheckpoint);
-                DrawModeSpecificHud(localCheckpoint);
-                DrawReticleHint();
-                DrawHotkeyStrip();
-            }
-
-            if (hasSplitBadge)
-            {
-                DrawPbSplitBadge();
-            }
-
-            if (killcamActive)
-            {
-                DrawKillcamBanner();
-            }
-            else if (specCamActive || (inMatch && DeathrunStateMachine.LocalRole == DeathrunRole.Spectator))
-            {
-                DrawSpectatorBanner(specCamActive);
-            }
-
-            if (showTransient)
-            {
-                DrawTransientBanner();
-            }
-
-            if (showScoreboard)
-            {
-                float scoreboardBottomY = DrawScoreboardOverlay(showAwards);
-                if (showAwards)
+                if (killcamActive)
                 {
-                    DrawMatchAwardsCard(awards, scoreboardBottomY + 10f);
+                    DrawKillcamVignette(vw, vh);
+                }
+
+                if (inMatch)
+                {
+                    int aliveCount = CountAliveAndLocalCheckpoint(out int localCheckpoint);
+                    DrawTopStatusBar(aliveCount, localCheckpoint, vw);
+                    DrawModeSpecificHud(localCheckpoint, vw);
+                    DrawReticleHint(vw, vh);
+                    DrawHotkeyStrip(vh);
+                }
+
+                if (hasSplitBadge)
+                {
+                    DrawPbSplitBadge(vw, inMatch);
+                }
+
+                if (killcamActive)
+                {
+                    DrawKillcamBanner(vw, vh);
+                }
+                else if (specCamActive || (inMatch && DeathrunStateMachine.LocalRole == DeathrunRole.Spectator))
+                {
+                    DrawSpectatorBanner(specCamActive, vw, vh);
+                }
+
+                if (showTransient)
+                {
+                    DrawTransientBanner(vw);
+                }
+
+                if (showScoreboard)
+                {
+                    float scoreboardBottomY = DrawScoreboardOverlay(showAwards, vw, vh);
+                    if (showAwards)
+                    {
+                        DrawMatchAwardsCard(awards, scoreboardBottomY + 10f, vw, vh);
+                    }
+                }
+                else if (showAwards)
+                {
+                    DrawMatchAwardsCard(awards, -1f, vw, vh);
                 }
             }
-            else if (showAwards)
+            finally
             {
-                DrawMatchAwardsCard(awards, -1f);
+                EndGuiScale(prevMatrix);
             }
         }
 
-        private static void DrawTopStatusBar(int aliveCount, int localCheckpoint)
+        private static void DrawTopStatusBar(int aliveCount, int localCheckpoint, float vw)
         {
             float barWidth = 580f;
             float barHeight = 56f;
-            Rect rect = new Rect((Screen.width - barWidth) * 0.5f, 14f, barWidth, barHeight);
+            Rect rect = new Rect((vw - barWidth) * 0.5f, 14f, barWidth, barHeight);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
             DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
@@ -332,27 +364,27 @@ namespace ValheimDeathrun.UI
             GUILayout.EndArea();
         }
 
-        private static void DrawModeSpecificHud(int localCheckpoint)
+        private static void DrawModeSpecificHud(int localCheckpoint, float vw)
         {
             switch (DeathrunStateMachine.CurrentMode)
             {
                 case DeathrunGameMode.LokisGauntlet:
-                    DrawGauntletHud(localCheckpoint);
+                    DrawGauntletHud(localCheckpoint, vw);
                     break;
                 case DeathrunGameMode.DraugrSiege:
-                    DrawSiegeHud();
+                    DrawSiegeHud(vw);
                     break;
                 case DeathrunGameMode.KnockbackDerby:
-                    DrawDerbyHud();
+                    DrawDerbyHud(vw);
                     break;
             }
         }
 
-        private static void DrawGauntletHud(int localCheckpoint)
+        private static void DrawGauntletHud(int localCheckpoint, float vw)
         {
             float boxW = 248f;
             float boxH = 88f;
-            Rect rect = new Rect(Screen.width - boxW - 18f, 16f, boxW, boxH);
+            Rect rect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
             float elapsed = Mathf.Max(0f, DeathrunStateMachine.RoundElapsedSec);
@@ -445,11 +477,12 @@ namespace ValheimDeathrun.UI
             GUILayout.EndArea();
         }
 
-        private static void DrawSiegeHud()
+        private static void DrawSiegeHud(float vw)
         {
-            float boxW = 280f;
-            float boxH = 96f;
-            Rect rect = new Rect(Screen.width - boxW - 18f, 16f, boxW, boxH);
+            bool showDomeHint = DeathrunBalanceConfig.Current.EnableSiegeShieldGeneratorDome;
+            float boxW = showDomeHint ? 356f : 280f;
+            float boxH = showDomeHint ? 114f : 96f;
+            Rect rect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
             DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
@@ -518,14 +551,19 @@ namespace ValheimDeathrun.UI
             GUILayout.Label(_cachedSiegeHeaderText, headerStyle);
             GUILayout.Label(_cachedSiegeLine1Text, role == DeathrunRole.Undead ? _pbBehindStyle : _pbAheadStyle);
             GUILayout.Label(_cachedSiegeLine2Text, _roleStyle);
+            if (showDomeHint)
+            {
+                GUILayout.Label(SiegeDomeHintText, _twistHintStyle);
+            }
             GUILayout.EndArea();
         }
 
-        private static void DrawDerbyHud()
+        private static void DrawDerbyHud(float vw)
         {
-            float boxW = 276f;
-            float boxH = 96f;
-            Rect rect = new Rect(Screen.width - boxW - 18f, 16f, boxW, boxH);
+            bool showAsksvinHint = DeathrunBalanceConfig.Current.EnableAsksvinLavaRodeoMutator;
+            float boxW = showAsksvinHint ? 290f : 276f;
+            float boxH = showAsksvinHint ? 114f : 96f;
+            Rect rect = new Rect(vw - boxW - 18f, TopRightHudY, boxW, boxH);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
             DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
@@ -567,21 +605,26 @@ namespace ValheimDeathrun.UI
             GUILayout.Label(_cachedDerbyHeaderText, suddenDeath ? _pbBehindStyle : _topTitleStyle);
             GUILayout.Label(_cachedDerbyLine1Text, _pbAheadStyle);
             GUILayout.Label(_cachedDerbyLine2Text, _roleStyle);
+            if (showAsksvinHint)
+            {
+                GUILayout.Label(DerbyAsksvinHintText, _twistHintStyle);
+            }
             GUILayout.EndArea();
         }
 
-        private static void DrawPbSplitBadge()
+        private static void DrawPbSplitBadge(float vw, bool inMatch)
         {
             float boxW = 248f;
             float boxH = 34f;
-            Rect rect = new Rect(Screen.width - boxW - 18f, 110f, boxW, boxH);
+            float y = inMatch ? TopRightHudY + 94f : TopRightHudY;
+            Rect rect = new Rect(vw - boxW - 18f, y, boxW, boxH);
             GUIStyle style = DeathrunGhostController.ActiveSplitIsAhead
                 ? _splitBadgeAheadStyle
                 : _splitBadgeBehindStyle;
             GUI.Box(rect, DeathrunGhostController.ActiveSplitBadgeText, style);
         }
 
-        private static void DrawKillcamVignette()
+        private static void DrawKillcamVignette(float vw, float vh)
         {
             float alpha = Mathf.Clamp01(DeathrunKillcamController.VignetteAlpha);
             if (alpha <= 0.005f || _vignetteTex == null)
@@ -592,22 +635,22 @@ namespace ValheimDeathrun.UI
             Color prev = GUI.color;
             GUI.color = new Color(0f, 0f, 0f, alpha);
 
-            float hBand = Mathf.Clamp(Screen.height * 0.14f, 48f, 140f);
-            float vBand = Mathf.Clamp(Screen.width * 0.08f, 40f, 120f);
+            float hBand = Mathf.Clamp(vh * 0.14f, 48f, 140f);
+            float vBand = Mathf.Clamp(vw * 0.08f, 40f, 120f);
 
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, hBand), _vignetteTex);
-            GUI.DrawTexture(new Rect(0f, Screen.height - hBand, Screen.width, hBand), _vignetteTex);
-            GUI.DrawTexture(new Rect(0f, hBand, vBand, Mathf.Max(0f, Screen.height - (hBand * 2f))), _vignetteTex);
-            GUI.DrawTexture(new Rect(Screen.width - vBand, hBand, vBand, Mathf.Max(0f, Screen.height - (hBand * 2f))), _vignetteTex);
+            GUI.DrawTexture(new Rect(0f, 0f, vw, hBand), _vignetteTex);
+            GUI.DrawTexture(new Rect(0f, vh - hBand, vw, hBand), _vignetteTex);
+            GUI.DrawTexture(new Rect(0f, hBand, vBand, Mathf.Max(0f, vh - (hBand * 2f))), _vignetteTex);
+            GUI.DrawTexture(new Rect(vw - vBand, hBand, vBand, Mathf.Max(0f, vh - (hBand * 2f))), _vignetteTex);
 
             GUI.color = prev;
         }
 
-        private static void DrawKillcamBanner()
+        private static void DrawKillcamBanner(float vw, float vh)
         {
-            float w = Mathf.Min(560f, Screen.width - 40f);
+            float w = Mathf.Min(560f, vw - 40f);
             float h = 84f;
-            Rect rect = new Rect((Screen.width - w) * 0.5f, Screen.height - h - 42f, w, h);
+            Rect rect = new Rect((vw - w) * 0.5f, vh - h - 42f, w, h);
             GUI.Box(rect, GUIContent.none, _killcamBoxTex != null ? _panelStyle : GUI.skin.box);
             if (_killcamBoxTex != null)
             {
@@ -629,7 +672,7 @@ namespace ValheimDeathrun.UI
             GUILayout.EndArea();
         }
 
-        private static void DrawReticleHint()
+        private static void DrawReticleHint(float vw, float vh)
         {
             if (string.IsNullOrEmpty(_reticleHintText))
             {
@@ -638,11 +681,11 @@ namespace ValheimDeathrun.UI
 
             float w = 340f;
             float h = 28f;
-            Rect rect = new Rect((Screen.width - w) * 0.5f, (Screen.height * 0.5f) + 26f, w, h);
+            Rect rect = new Rect((vw - w) * 0.5f, (vh * 0.5f) + 26f, w, h);
             GUI.Label(rect, _reticleHintText, _reticleHighlighted ? _reticleHotStyle : _reticleStyle);
         }
 
-        private static void DrawSpectatorBanner(bool specCamActive)
+        private static void DrawSpectatorBanner(bool specCamActive, float vw, float vh)
         {
             string target = specCamActive
                 ? (string.IsNullOrEmpty(DeathrunSpectatorCameraPatches.CurrentTargetLabel)
@@ -679,12 +722,12 @@ namespace ValheimDeathrun.UI
 
             float w = 580f;
             float h = 38f;
-            Rect rect = new Rect((Screen.width - w) * 0.5f, Screen.height - 82f, w, h);
+            Rect rect = new Rect((vw - w) * 0.5f, vh - 82f, w, h);
             GUI.Box(rect, GUIContent.none, _panelStyle);
             GUI.Label(rect, _cachedSpecBannerText, _spectatorStyle);
         }
 
-        private static void DrawHotkeyStrip()
+        private static void DrawHotkeyStrip(float vh)
         {
             KeyCode menu = DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value : KeyCode.F8;
             KeyCode score = DeathrunConfig.ScoreboardKey != null ? DeathrunConfig.ScoreboardKey.Value : KeyCode.F9;
@@ -704,31 +747,31 @@ namespace ValheimDeathrun.UI
                 _cachedHotkeyStripText = $"[{menu}] Menu   [{score}] Scoreboard   [{action}] Action   [{secondary}] Secondary";
             }
 
-            Rect rect = new Rect(16f, Screen.height - 30f, 520f, 24f);
+            Rect rect = new Rect(16f, vh - 30f, 520f, 24f);
             GUI.Label(rect, _cachedHotkeyStripText, _hotkeyStripStyle);
         }
 
-        private static void DrawTransientBanner()
+        private static void DrawTransientBanner(float vw)
         {
             float w = 620f;
             float h = 44f;
-            Rect rect = new Rect((Screen.width - w) * 0.5f, 82f, w, h);
+            Rect rect = new Rect((vw - w) * 0.5f, 82f, w, h);
             GUI.Box(rect, GUIContent.none, _bannerStyle);
             GUI.Label(rect, _transientBannerText, _bannerStyle);
         }
 
-        private static float DrawScoreboardOverlay(bool reserveRoomForAwards)
+        private static float DrawScoreboardOverlay(bool reserveRoomForAwards, float vw, float vh)
         {
-            float w = Mathf.Min(700f, Screen.width - 40f);
+            float w = Mathf.Min(700f, vw - 40f);
             float maxH = reserveRoomForAwards
-                ? Mathf.Min(330f, Screen.height - 260f)
-                : Mathf.Min(420f, Screen.height - 120f);
+                ? Mathf.Min(330f, vh - 260f)
+                : Mathf.Min(420f, vh - 120f);
             float h = Mathf.Max(180f, maxH);
             float topY = reserveRoomForAwards
-                ? Mathf.Max(90f, (Screen.height - h - 180f) * 0.5f)
-                : (Screen.height - h) * 0.5f;
+                ? Mathf.Max(90f, (vh - h - 180f) * 0.5f)
+                : (vh - h) * 0.5f;
 
-            Rect rect = new Rect((Screen.width - w) * 0.5f, topY, w, h);
+            Rect rect = new Rect((vw - w) * 0.5f, topY, w, h);
             GUI.Box(rect, GUIContent.none, _panelStyle);
 
             DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
@@ -789,7 +832,7 @@ namespace ValheimDeathrun.UI
             return rect.yMax;
         }
 
-        private static void DrawMatchAwardsCard(DeathrunMatchAwardsData awards, float anchorTopY)
+        private static void DrawMatchAwardsCard(DeathrunMatchAwardsData awards, float anchorTopY, float vw, float vh)
         {
             if (awards == null)
             {
@@ -797,13 +840,13 @@ namespace ValheimDeathrun.UI
             }
 
             int rowCount = awards.Awards != null ? Math.Min(awards.Awards.Count, 6) : 0;
-            float w = Mathf.Min(700f, Screen.width - 40f);
+            float w = Mathf.Min(700f, vw - 40f);
             float h = 68f + (rowCount * 24f);
             float y = anchorTopY > 0f
-                ? Mathf.Min(anchorTopY, Screen.height - h - 36f)
-                : Screen.height - h - 96f;
+                ? Mathf.Min(anchorTopY, vh - h - 36f)
+                : vh - h - 96f;
 
-            Rect rect = new Rect((Screen.width - w) * 0.5f, Mathf.Max(80f, y), w, h);
+            Rect rect = new Rect((vw - w) * 0.5f, Mathf.Max(80f, y), w, h);
             if (_awardsBoxTex != null)
             {
                 GUI.DrawTexture(rect, _awardsBoxTex);
@@ -1148,6 +1191,13 @@ namespace ValheimDeathrun.UI
             {
                 fontSize = 12,
                 normal = { textColor = new Color(0.65f, 0.95f, 0.72f, 1f) }
+            };
+            _twistHintStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 11,
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new Color(1.0f, 0.88f, 0.48f, 1f) }
             };
         }
 

@@ -11,7 +11,7 @@ using ValheimDeathrun.Match;
 namespace ValheimDeathrun.UI
 {
     /// <summary>
-    /// [F8] 3-tab ValheimDeathrun v1.1.0 Host Control &amp; Live Balance Studio modal.
+    /// [F8] 3-tab ValheimDeathrun v1.1.1 Host Control &amp; Live Balance Studio modal.
     /// Tab 1: Match Setup (Mode, Dynamic Course Picker for built-in &amp; custom courses,
     ///        Capture Nearby Course zero-JSON builder row, Checkpoint Lives, AI Bots, Start/Practice/Stop + Mutex banner).
     /// Tab 2: Live Balance Studio (Profiles + categorized steppers + Valheim 1.0 Twists &amp; Polish toggles with live DR_BalanceSync).
@@ -195,44 +195,52 @@ namespace ValheimDeathrun.UI
 
             EnsureStyles();
 
-            float width = Mathf.Min(880f, Screen.width - 36f);
-            float height = Mathf.Min(660f, Screen.height - 36f);
-            Rect rect = new Rect(
-                (Screen.width - width) * 0.5f,
-                (Screen.height - height) * 0.5f,
-                width,
-                height);
-
-            GUI.Box(rect, GUIContent.none, _windowStyle);
-
-            GUILayout.BeginArea(new Rect(rect.x + 18f, rect.y + 14f, rect.width - 36f, rect.height - 28f));
-
-            DrawHeaderBar();
-            DrawMutexBanner();
-            DrawTabStrip();
-
-            GUILayout.Space(8f);
-
-            switch (_activeTab)
+            Matrix4x4 prevMatrix = DeathrunHudOverlay.BeginGuiScale(out float vw, out float vh);
+            try
             {
-                case 0:
-                    DrawMatchSetupTab();
-                    break;
-                case 1:
-                    DrawBalanceStudioTab();
-                    break;
-                default:
-                    DrawLeaderboardsAndControlsTab();
-                    break;
-            }
+                float width = Mathf.Min(880f, vw - 36f);
+                float height = Mathf.Min(660f, vh - 36f);
+                Rect rect = new Rect(
+                    (vw - width) * 0.5f,
+                    (vh - height) * 0.5f,
+                    width,
+                    height);
 
-            if (!string.IsNullOrEmpty(_statusFeedback))
+                GUI.Box(rect, GUIContent.none, _windowStyle);
+
+                GUILayout.BeginArea(new Rect(rect.x + 18f, rect.y + 14f, rect.width - 36f, rect.height - 28f));
+
+                DrawHeaderBar();
+                DrawMutexBanner();
+                DrawTabStrip();
+
+                GUILayout.Space(8f);
+
+                switch (_activeTab)
+                {
+                    case 0:
+                        DrawMatchSetupTab();
+                        break;
+                    case 1:
+                        DrawBalanceStudioTab();
+                        break;
+                    default:
+                        DrawLeaderboardsAndControlsTab();
+                        break;
+                }
+
+                if (!string.IsNullOrEmpty(_statusFeedback))
+                {
+                    GUILayout.Space(6f);
+                    GUILayout.Label("Status: " + _statusFeedback, _mutedLabelStyle);
+                }
+
+                GUILayout.EndArea();
+            }
+            finally
             {
-                GUILayout.Space(6f);
-                GUILayout.Label("Status: " + _statusFeedback, _mutedLabelStyle);
+                DeathrunHudOverlay.EndGuiScale(prevMatrix);
             }
-
-            GUILayout.EndArea();
         }
 
         private static void DrawHeaderBar()
@@ -325,8 +333,20 @@ namespace ValheimDeathrun.UI
             GUILayout.Space(8f);
 
             // Capture Nearby Course (Zero-JSON Sign Tagging)
+            bool isServerOrSolo = ZNet.instance == null || ZNet.instance.IsServer();
+            string captureToken = CaptureModeTokens[Mathf.Clamp(_captureModeIndex, 0, CaptureModeTokens.Length - 1)];
+
             GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.BeginHorizontal();
             GUILayout.Label("Capture Nearby Course (Zero-JSON Sign Tagging)", _subHeaderStyle);
+            if (!isServerOrSolo)
+            {
+                GUILayout.Space(8f);
+                GUILayout.Label("(Host / Server only)", _mutexWarnStyle);
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
             GUILayout.BeginHorizontal();
             GUILayout.Label("Name:", GUILayout.Width(48f));
             _captureCourseName = GUILayout.TextField(_captureCourseName ?? string.Empty, 32, GUILayout.Width(185f));
@@ -338,14 +358,17 @@ namespace ValheimDeathrun.UI
                 if (GUILayout.Button(CaptureModeTokens[i], st, GUILayout.Width(74f), GUILayout.Height(24f)))
                 {
                     _captureModeIndex = i;
+                    captureToken = CaptureModeTokens[i];
                 }
             }
 
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Capture", _primaryBtnStyle, GUILayout.Width(105f), GUILayout.Height(26f)))
+            GUI.enabled = isServerOrSolo;
+            string captureBtnText = isServerOrSolo ? "Capture" : "Capture (Host / Server only)";
+            float captureBtnWidth = isServerOrSolo ? 105f : 205f;
+            if (GUILayout.Button(captureBtnText, _primaryBtnStyle, GUILayout.Width(captureBtnWidth), GUILayout.Height(26f)) && isServerOrSolo)
             {
-                string token = CaptureModeTokens[Mathf.Clamp(_captureModeIndex, 0, CaptureModeTokens.Length - 1)];
-                _statusFeedback = DeathrunStateMachine.ExecuteCaptureFromUi(_captureCourseName, token);
+                _statusFeedback = DeathrunStateMachine.ExecuteCaptureFromUi(_captureCourseName, captureToken);
                 RefreshAvailableCourses();
                 if (!string.IsNullOrWhiteSpace(_captureCourseName))
                 {
@@ -360,10 +383,23 @@ namespace ValheimDeathrun.UI
                     }
                 }
             }
+            GUI.enabled = true;
             GUILayout.EndHorizontal();
-            GUILayout.Label(
-                "Place wooden signs (#runner, #loki, #portal, #extract, #lever:<id>:<Archetype>, #trap:<id>, #grapple, #cp:<n>, #wp:<n>, #siegespawn, #ice:<hx>:<hz>) and click Capture.",
-                _mutedLabelStyle);
+
+            string captureCheatSheet;
+            if (string.Equals(captureToken, "siege", StringComparison.OrdinalIgnoreCase))
+            {
+                captureCheatSheet = "Required signs: #runner, #extract, >=1 #siegespawn (optional: #spectator, #wp:<n>)";
+            }
+            else if (string.Equals(captureToken, "derby", StringComparison.OrdinalIgnoreCase))
+            {
+                captureCheatSheet = "Optional signs: #spectator (363-tile Derby grid spawns deterministically)";
+            }
+            else
+            {
+                captureCheatSheet = "Required signs: #runner, #loki, #portal, #lever:<id>:<Type> + #trap:<id> | Types: DrawbridgeDrop, TrollSpringTrap, DvergrBallistaVolley, RollingCrushers, ThorObliteratorStrike, AshlandsFlameJet";
+            }
+            GUILayout.Label(captureCheatSheet, _mutedLabelStyle);
             GUILayout.EndVertical();
 
             GUILayout.Space(8f);

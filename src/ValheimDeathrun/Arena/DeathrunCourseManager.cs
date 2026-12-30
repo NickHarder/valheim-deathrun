@@ -371,6 +371,21 @@ namespace ValheimDeathrun.Arena
             return LoadEmbeddedCourse(courseName, out blueprint, out sidecar);
         }
 
+        public static bool IsCourseCompatibleWithMode(string courseName, DeathrunGameMode mode)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            if (!LoadCourse(courseName.Trim(), out _, out CourseSidecarData sidecar))
+            {
+                return false;
+            }
+
+            return sidecar != null && sidecar.Mode == mode;
+        }
+
         public static bool LoadEmbeddedCourse(
             string courseName,
             out ParsedBlueprint blueprint,
@@ -647,6 +662,31 @@ namespace ValheimDeathrun.Arena
 
                     runnerPos = finaleCenter + new Vector3(0f, 1.5f, -10f);
                     lokiPos = finaleCenter + new Vector3(0f, 1.5f, 10f);
+                    break;
+                }
+
+                case DeathrunFinaleMode.AsksvinSkyJoust:
+                {
+                    // Open, un-walled 6m x 36m floating sky jousting causeway — zero perimeter walls
+                    for (int x = -2; x <= 2; x += 2)
+                    {
+                        for (int z = -16; z <= 16; z += 2)
+                        {
+                            SpawnCoursePieceServer(
+                                "grausten_floor_2x2",
+                                finaleCenter + new Vector3(x, 0f, z),
+                                Quaternion.identity,
+                                instanceId,
+                                out ZDOID zdoId);
+                            if (!zdoId.IsNone())
+                            {
+                                ActiveCourseZdoIds.Add(zdoId);
+                            }
+                        }
+                    }
+
+                    runnerPos = finaleCenter + new Vector3(0f, 1.5f, -14f);
+                    lokiPos = finaleCenter + new Vector3(0f, 1.5f, 14f);
                     break;
                 }
 

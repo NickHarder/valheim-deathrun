@@ -702,7 +702,7 @@ namespace ValheimDeathrun.Tests
                 string.Join("\n", violations));
         }
 
-        // 10. Version parity across ValheimDeathrun.csproj, Plugin.cs, packaging/manifest.json, packaging/thunderstore.toml (1.1.0)
+        // 10. Version parity across ValheimDeathrun.csproj, Plugin.cs, packaging/manifest.json, packaging/thunderstore.toml (1.1.1)
         [Fact]
         public void VersionMetadata_FourWayParity_AndPackagingInvariants()
         {
@@ -761,10 +761,10 @@ namespace ValheimDeathrun.Tests
             Assert.True(tomlMatch.Success, "Missing versionNumber in packaging/thunderstore.toml");
             string tomlVer = tomlMatch.Groups[1].Value.Trim();
 
-            Assert.Equal("1.1.0", csprojVer);
-            Assert.Equal("1.1.0", pluginVer);
-            Assert.Equal("1.1.0", manifestVer);
-            Assert.Equal("1.1.0", tomlVer);
+            Assert.Equal("1.1.1", csprojVer);
+            Assert.Equal("1.1.1", pluginVer);
+            Assert.Equal("1.1.1", manifestVer);
+            Assert.Equal("1.1.1", tomlVer);
 
             // Verify 256x256 PNG IHDR on packaging/icon.png
             byte[] png = File.ReadAllBytes(iconPath);

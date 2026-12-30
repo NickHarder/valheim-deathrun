@@ -62,6 +62,15 @@ namespace ValheimDeathrun.Combat
                 return string.Empty;
             }
 
+            if (player == Player.m_localPlayer)
+            {
+                string localHostId = DeathrunRpcBus.GetLocalHostPeerId();
+                if (!string.IsNullOrEmpty(localHostId))
+                {
+                    return localHostId;
+                }
+            }
+
             ZDOID charId = player.GetZDOID();
             string playerName = player.GetPlayerName() ?? string.Empty;
 

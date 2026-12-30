@@ -231,6 +231,7 @@ namespace ValheimDeathrun
             [HarmonyPostfix]
             private static void ZNet_Start_Postfix(ZNet __instance)
             {
+                DeathrunStateMachine.Initialize();
                 DeathrunRpcBus.RegisterRpcs();
 
                 if (__instance != null && __instance.IsServer())

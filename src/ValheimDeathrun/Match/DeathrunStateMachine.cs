@@ -87,6 +87,9 @@ namespace ValheimDeathrun.Match
         private static bool _publishedRoundSummaryForCurrentRound;
         private static DeathrunRole _roundWinningRole = DeathrunRole.None;
         private static string _roundWinnerSummary = string.Empty;
+        private static DeathrunBalanceData _prePartyHubBalanceSnapshot;
+        private static bool _partyHubLegFreeRun;
+        private static bool _partyHubLegDoubleSpeed;
 
         // Client-side tracking
         private static DeathrunPhase _lastAppliedClientPhase = DeathrunPhase.Idle;
@@ -191,53 +194,160 @@ namespace ValheimDeathrun.Match
 
             DeathrunGameMode mode = ParseGameMode(subModeStr, DeathrunGameMode.LokisGauntlet);
 
-            // Apply optional twist preset before round launch
-            DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+            // Snapshot pre-leg balance once so temporary PartyHub twists never leak across legs
+            if (_prePartyHubBalanceSnapshot == null)
+            {
+                _prePartyHubBalanceSnapshot = (DeathrunBalanceConfig.Current ?? new DeathrunBalanceData()).Clone();
+            }
+
+            DeathrunBalanceData twistedBal = _prePartyHubBalanceSnapshot.Clone();
             bool applyFreeRun = false;
+            bool applyDoubleSpeed = false;
+
             if (!string.IsNullOrWhiteSpace(twistPreset))
             {
                 string normTwist = twistPreset.Trim().ToLowerInvariant();
-                if (normTwist.Contains("freerun"))
+                if (normTwist.Contains("hardcore"))
+                {
+                    if (DeathrunProfileManager.TryGetBuiltInPreset(
+                            DeathrunProfileManager.PresetHardcoreClassic,
+                            out DeathrunBalanceData hardcorePreset))
+                    {
+                        twistedBal = hardcorePreset;
+                    }
+                }
+                else if (normTwist.Contains("chaos"))
+                {
+                    if (DeathrunProfileManager.TryGetBuiltInPreset(
+                            DeathrunProfileManager.PresetChaosParty,
+                            out DeathrunBalanceData chaosPreset))
+                    {
+                        twistedBal = chaosPreset;
+                    }
+
+                    twistedBal.EnableAsksvinLavaRodeoMutator = (mode == DeathrunGameMode.KnockbackDerby);
+                }
+
+                if (normTwist.Contains("doublespeed") || normTwist.Contains("double_speed"))
+                {
+                    applyDoubleSpeed = true;
+                    twistedBal.LokiCatwalkSpeedMultiplier = Mathf.Min(3.0f, twistedBal.LokiCatwalkSpeedMultiplier * 1.35f);
+                    twistedBal.RunnerAirControl = Mathf.Min(2.0f, twistedBal.RunnerAirControl * 1.45f);
+                    twistedBal.RunnerStaminaCostMultiplier = Mathf.Max(0.05f, twistedBal.RunnerStaminaCostMultiplier * 0.5f);
+                    twistedBal.TrapCooldownScale = Mathf.Max(0.25f, twistedBal.TrapCooldownScale * 0.6f);
+                    twistedBal.DerbyBombFuseSec = Mathf.Max(0.8f, twistedBal.DerbyBombFuseSec * 0.7f);
+                    twistedBal.DerbyKnockbackMultiplier = Mathf.Min(8.0f, twistedBal.DerbyKnockbackMultiplier * 1.25f);
+                }
+
+                if (normTwist.Contains("freerun") || normTwist.Contains("free_run"))
                 {
                     applyFreeRun = true;
                 }
-                else if (normTwist.Contains("rodeo") || normTwist.Contains("asksvin"))
+
+                if (normTwist.Contains("rodeo") || normTwist.Contains("asksvin"))
                 {
-                    bal.EnableAsksvinLavaRodeoMutator = true;
+                    twistedBal.EnableAsksvinLavaRodeoMutator = true;
                 }
-                else if (normTwist.Contains("mist") || normTwist.Contains("demister") || normTwist.Contains("fog"))
+
+                if (normTwist.Contains("mist") || normTwist.Contains("demister") || normTwist.Contains("fog"))
                 {
-                    bal.EnableMistlandsDemisterGauntlet = true;
+                    twistedBal.EnableMistlandsDemisterGauntlet = true;
                 }
             }
+
+            DeathrunBalanceConfig.SetCurrent(twistedBal, raiseEvent: false);
 
             _partyHubLegActive = true;
             _partyHubCurrentRound = 1;
             _partyHubTargetRounds = rounds;
+            _partyHubLegFreeRun = applyFreeRun;
+            _partyHubLegDoubleSpeed = applyDoubleSpeed;
 
             bool started = StartMatchServer(mode, arenaStr, bots, practiceSoloLoki: false, out _);
             if (!started)
             {
                 _partyHubLegActive = false;
+                _partyHubLegFreeRun = false;
+                _partyHubLegDoubleSpeed = false;
+                RestorePrePartyHubBalanceIfNeeded();
                 return false;
             }
 
-            if (applyFreeRun && mode == DeathrunGameMode.LokisGauntlet)
-            {
-                IsFreeRunActive = true;
-                TrapController.SetFreeRunActive(true);
-                BroadcastCurrentMatchState();
-            }
-
+            ApplyActivePartyHubLegModifiersServer(mode);
             return true;
         }
 
         public static void StopLegFromPartyHub(string reason)
         {
+            string winnerSummary = !string.IsNullOrWhiteSpace(_roundWinnerSummary)
+                ? _roundWinnerSummary
+                : (LatestMatchAwards != null ? LatestMatchAwards.WinnerSummary : string.Empty);
+
             _partyHubLegActive = false;
             _partyHubCurrentRound = 1;
             _partyHubTargetRounds = 1;
-            StopMatchServer(string.IsNullOrWhiteSpace(reason) ? "Stopped by PartyHub" : reason);
+            _partyHubLegFreeRun = false;
+            _partyHubLegDoubleSpeed = false;
+
+            string stopReason = string.IsNullOrWhiteSpace(reason) ? "Stopped by PartyHub" : reason;
+            StopMatchServer(stopReason);
+            RestorePrePartyHubBalanceIfNeeded();
+
+            if (!string.IsNullOrWhiteSpace(winnerSummary))
+            {
+                NotifyLocalBannerAndToast($"Leg Complete: {winnerSummary} — Rotating to next PartyHub game!");
+            }
+            else
+            {
+                NotifyLocalBannerAndToast($"Deathrun Leg Ended ({stopReason}) — Rotating!");
+            }
+        }
+
+        private static void ApplyActivePartyHubLegModifiersServer(DeathrunGameMode mode)
+        {
+            bool changed = false;
+            if (_partyHubLegFreeRun && mode == DeathrunGameMode.LokisGauntlet)
+            {
+                IsFreeRunActive = true;
+                TrapController.SetFreeRunActive(true);
+                changed = true;
+            }
+
+            if (_partyHubLegDoubleSpeed && mode == DeathrunGameMode.KnockbackDerby)
+            {
+                foreach (PlayerRecord rec in ServerPlayers.Values)
+                {
+                    if (rec.Role == DeathrunRole.DerbySkater)
+                    {
+                        rec.SkateSpeedStacks = Math.Max(rec.SkateSpeedStacks, 3);
+                    }
+                }
+
+                changed = true;
+            }
+
+            if (changed)
+            {
+                BroadcastCurrentMatchState();
+                BroadcastCurrentScoreboard();
+            }
+        }
+
+        private static void RestorePrePartyHubBalanceIfNeeded()
+        {
+            if (_prePartyHubBalanceSnapshot == null)
+            {
+                return;
+            }
+
+            DeathrunBalanceData restored = _prePartyHubBalanceSnapshot.Clone();
+            _prePartyHubBalanceSnapshot = null;
+            DeathrunBalanceConfig.SetCurrent(restored, raiseEvent: false);
+
+            if (ZNet.instance == null || ZNet.instance.IsServer())
+            {
+                DeathrunRpcBus.BroadcastBalanceJson(DeathrunBalanceConfig.SerializeToJson(DeathrunBalanceConfig.Current));
+            }
         }
 
         // --------------------------------------------------------------------
@@ -322,9 +432,12 @@ namespace ValheimDeathrun.Match
                 DeathrunRpcBus.OnForceDismountClient -= HandleForceDismountClient;
                 DeathrunRpcBus.OnMatchAwardsClient -= HandleMatchAwardsClient;
 
-                PartyHubBridge.Unregister();
                 _initialized = false;
             }
+
+            RestorePrePartyHubBalanceIfNeeded();
+            _partyHubLegFreeRun = false;
+            _partyHubLegDoubleSpeed = false;
 
             if (ZNet.instance != null && ZNet.instance.IsServer())
             {
@@ -510,6 +623,10 @@ namespace ValheimDeathrun.Match
             {
                 EnterPhaseServer(DeathrunPhase.Fortify, bal.SiegeFortifyDurationSec);
                 DeathrunCourseManager.SetArenaEnvironment("Clear");
+                string fortifyToast = bal.EnableSiegeShieldGeneratorDome
+                    ? "FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([E] Refuel / [Shift+E] Overcharge)!"
+                    : "FORTIFY THE MEADHALL! Place barricades before the Draugr horde arrives!";
+                NotifyLocalBannerAndToast(fortifyToast);
             }
             else
             {
@@ -557,6 +674,7 @@ namespace ValheimDeathrun.Match
             _clientLoadedCourseKey = string.Empty;
             _clientDerbyGridSpawned = false;
             _partyHubLegActive = false;
+            LatestMatchAwards = null;
             PendingUndeadRespawns.Clear();
             ServerDemisterLeaders.Clear();
             ClientDemisterLeaders.Clear();
@@ -871,7 +989,10 @@ namespace ValheimDeathrun.Match
             {
                 RoundElapsedSec = 0f;
                 EnterPhaseServer(DeathrunPhase.DerbyActive, bal.DerbyDurationSec);
-                NotifyLocalBannerAndToast("SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!");
+                string derbyStartToast = bal.EnableAsksvinLavaRodeoMutator
+                    ? "ASKSVIN LAVA RODEO! MOUNT ASKSVINS [E], DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!"
+                    : "SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!";
+                NotifyLocalBannerAndToast(derbyStartToast);
                 return;
             }
 
@@ -951,12 +1072,18 @@ namespace ValheimDeathrun.Match
                 {
                     _partyHubCurrentRound++;
                     string nextCourse = PickNextCourse(CurrentMode, ActiveCourseName);
-                    StartMatchServer(CurrentMode, nextCourse, _configuredBotCount, _practiceSoloLoki, out _);
+                    if (StartMatchServer(CurrentMode, nextCourse, _configuredBotCount, _practiceSoloLoki, out _))
+                    {
+                        ApplyActivePartyHubLegModifiersServer(CurrentMode);
+                    }
                 }
                 else
                 {
                     _partyHubLegActive = false;
+                    _partyHubLegFreeRun = false;
+                    _partyHubLegDoubleSpeed = false;
                     StopMatchServer("PartyHub leg completed");
+                    RestorePrePartyHubBalanceIfNeeded();
                 }
 
                 return;
@@ -1511,6 +1638,26 @@ namespace ValheimDeathrun.Match
                     Vector3 spawnPos = ResolveSpawnPositionForRole(LocalRole);
                     DeathrunMovementAndGadgets.ForceDetachAllGrapples(localPlayer);
                     localPlayer.TeleportTo(spawnPos, Quaternion.identity, false);
+
+                    if (CurrentPhase == DeathrunPhase.Fortify &&
+                        CurrentMode == DeathrunGameMode.DraugrSiege &&
+                        (ZNet.instance == null || !ZNet.instance.IsServer()))
+                    {
+                        string fortifyToast = bal.EnableSiegeShieldGeneratorDome
+                            ? "FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([E] Refuel / [Shift+E] Overcharge)!"
+                            : "FORTIFY THE MEADHALL! Place barricades before the Draugr horde arrives!";
+                        NotifyLocalBannerAndToast(fortifyToast);
+                    }
+                }
+                else if (CurrentPhase == DeathrunPhase.DerbyActive)
+                {
+                    if (ZNet.instance == null || !ZNet.instance.IsServer())
+                    {
+                        string derbyStartToast = bal.EnableAsksvinLavaRodeoMutator
+                            ? "ASKSVIN LAVA RODEO! MOUNT ASKSVINS [E], DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!"
+                            : "SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!";
+                        NotifyLocalBannerAndToast(derbyStartToast);
+                    }
                 }
                 else if (CurrentPhase == DeathrunPhase.Running)
                 {
@@ -1825,6 +1972,11 @@ namespace ValheimDeathrun.Match
             }
 
             RefreshLocalCoursePb();
+
+            if (!IsMatchActive)
+            {
+                LatestMatchAwards = null;
+            }
 
             if (!IsMatchActive && !GUIManager.IsHeadless())
             {
@@ -4003,7 +4155,14 @@ namespace ValheimDeathrun.Match
         {
             if (!string.IsNullOrWhiteSpace(requested))
             {
-                return requested.Trim();
+                string trimmed = requested.Trim();
+                if (DeathrunCourseManager.IsCourseCompatibleWithMode(trimmed, mode))
+                {
+                    return trimmed;
+                }
+
+                Jotunn.Logger.LogWarning(
+                    $"[ValheimDeathrun.StateMachine] Course '{trimmed}' is not compatible with mode '{mode}'. Falling back to mode default.");
             }
 
             switch (mode)
@@ -4013,9 +4172,16 @@ namespace ValheimDeathrun.Match
                 case DeathrunGameMode.KnockbackDerby:
                     return "GlacierDerbyGrid";
                 default:
-                    return DeathrunConfig.DefaultCourseName != null && !string.IsNullOrWhiteSpace(DeathrunConfig.DefaultCourseName.Value)
+                    string configuredDefault = DeathrunConfig.DefaultCourseName != null
                         ? DeathrunConfig.DefaultCourseName.Value
-                        : "BifrostRun";
+                        : string.Empty;
+                    if (!string.IsNullOrWhiteSpace(configuredDefault) &&
+                        DeathrunCourseManager.IsCourseCompatibleWithMode(configuredDefault.Trim(), mode))
+                    {
+                        return configuredDefault.Trim();
+                    }
+
+                    return "BifrostRun";
             }
         }
 

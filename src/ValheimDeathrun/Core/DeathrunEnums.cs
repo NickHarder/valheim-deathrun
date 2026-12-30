@@ -97,7 +97,7 @@ namespace ValheimDeathrun.Core
     {
         public const string PluginGuid = "com.nharder.valheimdeathrun";
         public const string PluginName = "ValheimDeathrun";
-        public const string PluginVersion = "1.1.0";
+        public const string PluginVersion = "1.1.1";
 
         public const string CrossModMutexKey = "ValheimPartyMods.ActiveGamemode";
         public const string CrossModMutexToken = "Deathrun";

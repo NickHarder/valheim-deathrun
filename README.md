@@ -1,4 +1,4 @@
-# ValheimDeathrun (`v1.1.0`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
+# ValheimDeathrun (`v1.1.1`) — Loki's Gauntlet, Draugr Barricade Siege & Ice-Skate Knockback Derby
 
 **ValheimDeathrun** brings three classic Garry's Mod party gamemodes into **Valheim 1.0** using native Valheim 1.0 physics, building, grappling, ice-skating, Asksvin mounts, Shield Generators, and siege machinery:
 
@@ -19,6 +19,12 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 | **Knockback Derby** (`KnockbackDerby`) | `GlacierDerbyGrid` + custom captured courses | `90s` rounds on 3 stacked `11 x 11` `Ice` (1-hit) & `Ashstone` (2-hit) zero-ZDO grids over molten lava (`46-byte` bitmask sync). Permanent `m_iceShoes` skating, `[L]` `BombSiege` cardinal cross-blast MelonBombs + chain detonation + `ExtraBomb` / `BlastRange` / `SkateSpeed` pickups, knockback sledges, `SpearChitin` harpoons, optional **Asksvin Lava Rodeo**, `[;]` emergency `BombLava` `FloatingTerrain` tile, and `20s` Sudden Death crumble. |
 
 ---
+
+## What's New in `v1.1.1` (Polish Release)
+
+- **`1440p` / `4K` / Steam Deck UI Scaling**: Added `[UI] UiScale` (`0.75–2.0`, default `1.0`) with resolution-adaptive `GUI.matrix` scaling across the HUD overlay, `[F8]` Host & Live Balance Studio modal, and Valhalla Finale Vote modal.
+- **Minimap / Tactical Radar Clearance & Sticky Awards Fix**: Shifted mode HUD cards and PB split badges below Valheim's top-right minimap / `DeathrunTacticalRadar`, and fixed RoundEnd Superlative Match Awards so they never persist after a match ends.
+- **Onboarding & Course Builder Polish**: Added live HUD prompts for **Asksvin Lava Rodeo** (`[E] Ride Saddled Asksvin (2.8x Slam)`) and **Siege Hearth Dome** (`[E] Refuel (-25 Nails) | [Shift+E] Shockwave`), guarded **Capture Nearby Course** to Host/Server only, and added a dynamic mode-specific required-signs cheat-sheet.
 
 ## What's New in `v1.1.0`
 
@@ -53,7 +59,7 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 
 ## 4-Mod Suite Coexistence Contract (Zero Collisions)
 
-`ValheimDeathrun v1.1.0` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
+`ValheimDeathrun v1.1.1` installs cleanly alongside `ValheimPropHunt`, `ValheimTTT`, `ValheimFlood`, and `ValheimPartyHub`:
 
 - **BepInEx GUID**: `com.nharder.valheimdeathrun` (depends on `BepInExPack_Valheim 5.4.2360` & `Jötunn 2.30.3`).
 - **4 Conflict-Free Default Hotkeys** (rebindable via BepInEx config):
@@ -84,7 +90,7 @@ Built for Steam PC friend groups (`1–16` players, listen-server and headless d
 ## Installation
 
 1. Install **`denikson-BepInExPack_Valheim` (`5.4.2360`)** and **`ValheimModding-Jotunn` (`2.30.3`)** in r2modman, Gale, or your Valheim dedicated server.
-2. Import `ValheimDeathrun-1.1.0.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
+2. Import `ValheimDeathrun-1.1.1.zip` or copy `plugins/ValheimDeathrun/ValheimDeathrun.dll` into `BepInEx/plugins/ValheimDeathrun/`.
 3. For dedicated servers, launch via `./start_server_bepinex.sh` with `-crossplay` disabled.
 
 ---

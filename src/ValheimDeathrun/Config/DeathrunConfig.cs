@@ -5,7 +5,7 @@ using ValheimDeathrun.Core;
 namespace ValheimDeathrun.Config
 {
     /// <summary>
-    /// BepInEx configuration bindings for ValheimDeathrun v1.0.0.
+    /// BepInEx configuration bindings for ValheimDeathrun v1.1.1.
     /// Enforces the 4-mod coexistence hotkey contract (F8, F9, L, Semicolon) and SE sky sector (4096, 5600, -4096).
     /// </summary>
     public static class DeathrunConfig
@@ -15,6 +15,9 @@ namespace ValheimDeathrun.Config
         public static ConfigEntry<KeyCode> ScoreboardKey { get; private set; }
         public static ConfigEntry<KeyCode> ActionKey { get; private set; }
         public static ConfigEntry<KeyCode> SecondaryKey { get; private set; }
+
+        // UI Scaling
+        public static ConfigEntry<float> UiScale { get; private set; }
 
         // SE Sky Sector Origin
         public static ConfigEntry<float> CourseCenterX { get; private set; }
@@ -60,6 +63,14 @@ namespace ValheimDeathrun.Config
                 "SecondaryKey",
                 KeyCode.Semicolon,
                 "Secondary context key: Spectator target cycle, Siege Undead class cycle, or Derby clutch BombLava basalt pad.");
+
+            UiScale = config.Bind(
+                "UI",
+                "UiScale",
+                1.0f,
+                new ConfigDescription(
+                    "Multiplier for 1440p/4K HUD and modal scaling (0.75 - 2.0, default: 1.0).",
+                    new AcceptableValueRange<float>(0.75f, 2.0f)));
 
             CourseCenterX = config.Bind(
                 "SkyArena",

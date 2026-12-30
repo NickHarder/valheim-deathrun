@@ -730,7 +730,7 @@ namespace ValheimDeathrun.Tests
                 Assert.NotNull(providers);
                 Assert.True(providers!.TryGetValue("Deathrun", out IDictionary<string, object>? reg));
                 Assert.Equal("Deathrun", reg!["ModId"]);
-                Assert.Equal("1.1.0", reg["Version"]);
+                Assert.Equal("1.1.1", reg["Version"]);
                 Assert.Equal("F8", reg["MenuKey"]);
 
                 // Normalize Steam_<id64>
@@ -778,7 +778,7 @@ namespace ValheimDeathrun.Tests
         [Fact]
         public void CompiledModAssembly_EnforcesV110StaticInvariantsViaMonoCecil()
         {
-            Assert.Equal("1.1.0", DeathrunConstants.PluginVersion);
+            Assert.Equal("1.1.1", DeathrunConstants.PluginVersion);
 
             var (modPath, _) = HookCheckTests.LocateArtifacts();
             using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });

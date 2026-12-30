@@ -86,7 +86,64 @@ namespace ValheimDeathrun.Combat
                 }
             }
 
+            DeathrunBalanceData cfg = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+            float fuel = _generator != null ? _generator.GetFuel() : 0f;
+            int maxFuel = _generator != null && _generator.m_maxFuel > 0 ? _generator.m_maxFuel : 10;
+            int nailCost = Mathf.Max(1, cfg.SiegeShieldRefuelNailCost);
+
             bool isOvercharge = alt || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            if (isOvercharge)
+            {
+                if (fuel < 4f)
+                {
+                    player.Message(
+                        MessageHud.MessageType.Center,
+                        "Dome Ward needs at least 4 fuel to Overcharge!",
+                        0,
+                        null,
+                        false);
+                    return false;
+                }
+
+                player.Message(
+                    MessageHud.MessageType.Center,
+                    "Overcharging Dome Ward shockwave...",
+                    0,
+                    null,
+                    false);
+            }
+            else
+            {
+                if (fuel >= maxFuel - 0.05f)
+                {
+                    player.Message(
+                        MessageHud.MessageType.Center,
+                        $"Dome Ward is already at full fuel ({maxFuel}/{maxFuel})!",
+                        0,
+                        null,
+                        false);
+                    return false;
+                }
+
+                if (DeathrunStateMachine.LocalNailsRemaining < nailCost)
+                {
+                    player.Message(
+                        MessageHud.MessageType.Center,
+                        $"Not enough Siege Nails ({nailCost} required)!",
+                        0,
+                        null,
+                        false);
+                    return false;
+                }
+
+                player.Message(
+                    MessageHud.MessageType.Center,
+                    $"Refueling Dome Ward (-{nailCost} Nails)...",
+                    0,
+                    null,
+                    false);
+            }
+
             int opCode = isOvercharge
                 ? DeathrunRpcBus.BarricadeOpShieldOvercharge
                 : DeathrunRpcBus.BarricadeOpShieldRefuel;

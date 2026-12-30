@@ -163,12 +163,53 @@ namespace ValheimDeathrun.Match
 
         public static string GetLocalHostPeerId()
         {
-            if (Player.m_localPlayer != null)
+            try
             {
-                long playerId = Player.m_localPlayer.GetPlayerID();
+                Splatform.IDistributionPlatform platform = Splatform.PlatformManager.DistributionPlatform;
+                if (platform != null && platform.LocalUser != null && platform.LocalUser.PlatformUserID.IsValid)
+                {
+                    string raw = platform.LocalUser.PlatformUserID.ToString();
+                    string norm = DeathrunPeerIdHelper.NormalizePeerId(raw);
+                    if (!string.IsNullOrEmpty(norm))
+                    {
+                        return norm;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Fallback below when platform manager is unavailable.
+            }
+
+            Player localPlayer = Player.m_localPlayer;
+            if (localPlayer != null && ZNet.instance != null && ZNet.instance.m_players != null)
+            {
+                ZDOID charId = localPlayer.GetZDOID();
+                string playerName = localPlayer.GetPlayerName() ?? string.Empty;
+                List<ZNet.PlayerInfo> players = ZNet.instance.m_players;
+                for (int i = 0; i < players.Count; i++)
+                {
+                    ZNet.PlayerInfo info = players[i];
+                    bool idMatch = !charId.IsNone() && info.m_characterID == charId;
+                    bool nameMatch = !string.IsNullOrEmpty(playerName) &&
+                                     string.Equals(info.m_name, playerName, StringComparison.OrdinalIgnoreCase);
+                    if ((idMatch || nameMatch) && info.m_userInfo.m_id.IsValid)
+                    {
+                        string norm = DeathrunPeerIdHelper.NormalizePeerId(info.m_userInfo.m_id.ToString());
+                        if (!string.IsNullOrEmpty(norm))
+                        {
+                            return norm;
+                        }
+                    }
+                }
+            }
+
+            if (localPlayer != null)
+            {
+                long playerId = localPlayer.GetPlayerID();
                 if (playerId != 0L)
                 {
-                    return "local_" + playerId;
+                    return playerId.ToString();
                 }
             }
 
