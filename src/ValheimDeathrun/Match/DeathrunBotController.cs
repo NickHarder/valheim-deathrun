@@ -3295,7 +3295,7 @@ namespace ValheimDeathrun.Match
             out int row,
             out int col)
         {
-            float spacing = DerbyGridSimulation.DefaultTileSpacing;
+            float spacing = DeathrunCourseManager.GetActiveDerbyTileSpacing();
             float tierSpacing = DerbyGridSimulation.DefaultTierSpacingY;
             float relY = worldPos.y - _courseOrigin.y;
             int fromBottom = Mathf.Clamp(Mathf.RoundToInt(relY / tierSpacing), 0, grid.Tiers - 1);

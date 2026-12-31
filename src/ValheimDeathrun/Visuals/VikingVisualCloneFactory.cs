@@ -1328,21 +1328,82 @@ namespace ValheimDeathrun.Visuals
             root.transform.SetPositionAndRotation(worldPos, Quaternion.Euler(0f, yawDeg, 0f));
 
             Color cloakColor = RoleFallbackColors[roleId % RoleFallbackColors.Length];
-            Material tunicMat = CreateSolidMaterial(cloakColor);
-            Material ironMat = CreateSolidMaterial(new Color(0.55f, 0.58f, 0.62f, 1f));
-            Material woodMat = CreateSolidMaterial(new Color(0.46f, 0.30f, 0.16f, 1f));
-            Material skinMat = CreateSolidMaterial(new Color(0.84f, 0.68f, 0.55f, 1f));
 
-            CreateVisualPrimitive(PrimitiveType.Capsule, "Torso", root.transform, new Vector3(0f, 0.95f, 0f), new Vector3(0.55f, 0.55f, 0.45f), tunicMat);
-            CreateVisualPrimitive(PrimitiveType.Sphere, "Head", root.transform, new Vector3(0f, 1.68f, 0f), new Vector3(0.38f, 0.38f, 0.38f), skinMat);
-            CreateVisualPrimitive(PrimitiveType.Sphere, "Helm", root.transform, new Vector3(0f, 1.80f, 0f), new Vector3(0.42f, 0.24f, 0.42f), ironMat);
-            CreateVisualPrimitive(PrimitiveType.Cylinder, "Shield", root.transform, new Vector3(-0.36f, 1.05f, 0.15f), new Vector3(0.58f, 0.06f, 0.58f), woodMat)
-                .transform.localRotation = Quaternion.Euler(90f, 0f, 25f);
+            // Primary fallback: real zero-ZDO stripped Valheim silhouette prefab
+            TryInstantiateStrippedFallbackPrefab(
+                new[] { "armor_stand", "guard_stone", "piece_groundtorch_wood" },
+                root.transform,
+                Vector3.zero,
+                Vector3.one);
 
+            // Preserve WeaponArmPivot so FallbackArmPivot swing animation remains functional
             var pivotObj = new GameObject("WeaponArmPivot");
             pivotObj.transform.SetParent(root.transform, false);
             pivotObj.transform.localPosition = new Vector3(0.34f, 1.22f, 0.08f);
-            CreateVisualPrimitive(PrimitiveType.Cube, "WeaponStave", pivotObj.transform, new Vector3(0f, 0f, 0.38f), new Vector3(0.08f, 0.95f, 0.08f), woodMat);
+
+            GameObject armProp = TryInstantiateStrippedFallbackPrefab(
+                new[] { "piece_walltorch", "SurtlingCore" },
+                pivotObj.transform,
+                new Vector3(0f, 0f, 0.28f),
+                Vector3.one * 0.65f);
+            if (armProp == null)
+            {
+                LineRenderer stave = pivotObj.AddComponent<LineRenderer>();
+                stave.useWorldSpace = false;
+                stave.positionCount = 2;
+                stave.SetPosition(0, Vector3.zero);
+                stave.SetPosition(1, new Vector3(0f, 0.65f, 0.30f));
+                stave.startWidth = 0.07f;
+                stave.endWidth = 0.05f;
+                stave.startColor = cloakColor;
+                stave.endColor = new Color(1f, 0.92f, 0.72f, 0.95f);
+                stave.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                stave.receiveShadows = false;
+                Material staveMat = CreateSolidMaterial(cloakColor);
+                if (staveMat != null)
+                {
+                    stave.sharedMaterial = staveMat;
+                }
+            }
+
+            // Role-tinted beacon Light + ParticleSystem fallback (non-primitive)
+            var auraObj = new GameObject("RoleSpiritAura");
+            auraObj.transform.SetParent(root.transform, false);
+            auraObj.transform.localPosition = new Vector3(0f, 1.25f, 0f);
+
+            Light beaconLight = auraObj.AddComponent<Light>();
+            beaconLight.type = LightType.Point;
+            beaconLight.color = cloakColor;
+            beaconLight.range = 4.2f;
+            beaconLight.intensity = 1.8f;
+
+            ParticleSystem ps = auraObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = 0.85f;
+            main.startSpeed = 0.45f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.16f);
+            main.startColor = new Color(cloakColor.r, cloakColor.g, cloakColor.b, 0.90f);
+            main.maxParticles = 32;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(14f);
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.28f;
+
+            ParticleSystemRenderer psr = auraObj.GetComponent<ParticleSystemRenderer>();
+            Material auraMat = CreateSolidMaterial(cloakColor);
+            if (psr != null && auraMat != null)
+            {
+                psr.sharedMaterial = auraMat;
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
+            }
 
             var proxy = new VikingVisualProxy
             {
@@ -1360,44 +1421,163 @@ namespace ValheimDeathrun.Visuals
             return proxy;
         }
 
-        private static GameObject CreateVisualPrimitive(
-            PrimitiveType type,
-            string name,
+        private static GameObject TryInstantiateStrippedFallbackPrefab(
+            string[] candidateNames,
             Transform parent,
             Vector3 localPos,
-            Vector3 localScale,
-            Material mat)
+            Vector3 localScale)
         {
-            GameObject go = GameObject.CreatePrimitive(type);
-            go.name = name;
-            Collider col = go.GetComponent<Collider>();
-            if (col != null)
+            if (candidateNames == null || candidateNames.Length == 0)
             {
-                UnityEngine.Object.Destroy(col);
+                return null;
             }
 
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localScale = localScale;
-
-            Renderer r = go.GetComponent<Renderer>();
-            if (r != null && mat != null)
+            GameObject prefab = null;
+            for (int i = 0; i < candidateNames.Length; i++)
             {
-                r.sharedMaterial = mat;
+                string candidate = candidateNames[i];
+                if (string.IsNullOrEmpty(candidate))
+                {
+                    continue;
+                }
+
+                if (ZNetScene.instance != null)
+                {
+                    prefab = ZNetScene.instance.GetPrefab(candidate);
+                }
+
+                if (prefab == null && ObjectDB.instance != null)
+                {
+                    prefab = ObjectDB.instance.GetItemPrefab(candidate);
+                }
+
+                if (prefab != null)
+                {
+                    break;
+                }
             }
 
-            return go;
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            GameObject staging = EnsureStagingHolder();
+            if (staging == null)
+            {
+                return null;
+            }
+
+            GameObject clone = null;
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                clone = UnityEngine.Object.Instantiate(prefab, Vector3.zero, Quaternion.identity, staging.transform);
+                if (clone != null)
+                {
+                    StripFallbackPrefabComponents(clone);
+                    clone.transform.SetParent(parent, false);
+                    clone.transform.localPosition = localPos;
+                    clone.transform.localRotation = Quaternion.identity;
+                    clone.transform.localScale = localScale;
+                    clone.SetActive(true);
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
+            }
+
+            return clone;
+        }
+
+        private static void StripFallbackPrefabComponents(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            StripFallbackComponentType<RandomMaterialValues>(root);
+            StripFallbackComponentType<MaterialVariation>(root);
+            StripFallbackComponentType<EffectArea>(root);
+            StripFallbackComponentType<CinderSpawner>(root);
+
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
+                {
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
+                }
+            }
+
+            StripFallbackComponentType<SmokeSpawner>(root);
+            StripFallbackComponentType<ParticleMist>(root);
+            StripFallbackComponentType<StationExtension>(root);
+            StripFallbackComponentType<RuneStone>(root);
+            StripFallbackComponentType<PrivateArea>(root);
+            StripFallbackComponentType<TeleportWorld>(root);
+            StripFallbackComponentType<Container>(root);
+            StripFallbackComponentType<ArmorStand>(root);
+            StripFallbackComponentType<ItemStand>(root);
+            StripFallbackComponentType<ItemDrop>(root);
+            StripFallbackComponentType<Switch>(root);
+            StripFallbackComponentType<Demister>(root);
+            StripFallbackComponentType<WispSpawner>(root);
+            StripFallbackComponentType<TimedDestruction>(root);
+            StripFallbackComponentType<StaticPhysics>(root);
+            StripFallbackComponentType<Floating>(root);
+            StripFallbackComponentType<ZSyncAnimation>(root);
+            StripFallbackComponentType<ZSFX>(root);
+            StripFallbackComponentType<WearNTear>(root);
+            StripFallbackComponentType<Piece>(root);
+            StripFallbackComponentType<ZSyncTransform>(root);
+            StripFallbackComponentType<ZNetView>(root);
+            StripFallbackComponentType<Joint>(root);
+            StripFallbackComponentType<Collider>(root);
+            StripFallbackComponentType<Rigidbody>(root);
+
+            Animator[] animators = root.GetComponentsInChildren<Animator>(true);
+            for (int i = 0; i < animators.Length; i++)
+            {
+                if (animators[i] != null)
+                {
+                    animators[i].fireEvents = false;
+                    animators[i].applyRootMotion = false;
+                }
+            }
+        }
+
+        private static void StripFallbackComponentType<T>(GameObject root) where T : Component
+        {
+            T[] found = root.GetComponentsInChildren<T>(true);
+            for (int i = 0; i < found.Length; i++)
+            {
+                if (found[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(found[i]);
+                }
+            }
         }
 
         private static Material CreateSolidMaterial(Color color)
         {
-            Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Hidden/Internal-Colored");
+            Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard") ?? Shader.Find("Hidden/Internal-Colored");
             if (shader == null)
             {
                 return null;
             }
 
             var mat = new Material(shader);
+            mat.hideFlags = HideFlags.HideAndDontSave;
             mat.color = color;
             FallbackMaterials.Add(mat);
             return mat;

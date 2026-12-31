@@ -208,11 +208,9 @@ namespace ValheimDeathrun.Combat
         private static GameObject _muninPuppet;
         private static GameObject _valkyriePuppet;
         private static GameObject _extractionBeamRoot;
-        private static Transform _extractionOuterCylinder;
-        private static Transform _extractionInnerCore;
+        private static LineRenderer _extractionOuterBeamLine;
+        private static LineRenderer _extractionInnerBeamLine;
         private static Transform _extractionRuneRing;
-        private static Renderer _extractionOuterRenderer;
-        private static Renderer _extractionInnerRenderer;
         private static ParticleSystem _extractionMotes;
         private static Light _extractionLight;
         private static float _valkyrieElapsedSec;
@@ -1097,36 +1095,31 @@ namespace ValheimDeathrun.Combat
             Vector3 axis = beamTop - extractionWorldPos;
             float beamHeight = Mathf.Clamp(axis.magnitude, 6f, 48f);
             Vector3 axisDir = axis.sqrMagnitude > 0.001f ? axis.normalized : Vector3.up;
-            Quaternion beamRot = Quaternion.FromToRotation(Vector3.up, axisDir);
-            Vector3 beamMid = extractionWorldPos + (axisDir * (beamHeight * 0.5f));
+            Vector3 clampedTop = extractionWorldPos + (axisDir * beamHeight);
 
             float outerDiam = 1.6f + (Mathf.Sin(_valkyrieElapsedSec * 3.6f) * 0.18f);
             float coreDiam = 0.45f + (Mathf.Sin(_valkyrieElapsedSec * 6.2f) * 0.03f);
+            float outerAlpha = 0.24f + (Mathf.Sin(_valkyrieElapsedSec * 4.4f) * 0.06f);
+            float coreAlpha = 0.62f + (Mathf.Sin(_valkyrieElapsedSec * 7.2f) * 0.10f);
 
-            if (_extractionOuterCylinder != null)
+            if (_extractionOuterBeamLine != null)
             {
-                _extractionOuterCylinder.position = beamMid;
-                _extractionOuterCylinder.rotation = beamRot;
-                _extractionOuterCylinder.localScale = new Vector3(outerDiam, beamHeight * 0.5f, outerDiam);
+                _extractionOuterBeamLine.SetPosition(0, extractionWorldPos);
+                _extractionOuterBeamLine.SetPosition(1, clampedTop);
+                _extractionOuterBeamLine.startWidth = outerDiam;
+                _extractionOuterBeamLine.endWidth = outerDiam * 0.72f;
+                _extractionOuterBeamLine.startColor = new Color(0.32f, 0.90f, 1.0f, outerAlpha);
+                _extractionOuterBeamLine.endColor = new Color(0.45f, 0.95f, 1.0f, outerAlpha * 0.35f);
             }
 
-            if (_extractionInnerCore != null)
+            if (_extractionInnerBeamLine != null)
             {
-                _extractionInnerCore.position = beamMid;
-                _extractionInnerCore.rotation = beamRot;
-                _extractionInnerCore.localScale = new Vector3(coreDiam, beamHeight * 0.5f, coreDiam);
-            }
-
-            if (_extractionOuterRenderer != null && _extractionOuterRenderer.sharedMaterial != null)
-            {
-                float outerAlpha = 0.22f + (Mathf.Sin(_valkyrieElapsedSec * 4.4f) * 0.06f);
-                _extractionOuterRenderer.sharedMaterial.color = new Color(0.32f, 0.90f, 1.0f, outerAlpha);
-            }
-
-            if (_extractionInnerRenderer != null && _extractionInnerRenderer.sharedMaterial != null)
-            {
-                float coreAlpha = 0.58f + (Mathf.Sin(_valkyrieElapsedSec * 7.2f) * 0.10f);
-                _extractionInnerRenderer.sharedMaterial.color = new Color(1.0f, 0.95f, 0.72f, coreAlpha);
+                _extractionInnerBeamLine.SetPosition(0, extractionWorldPos);
+                _extractionInnerBeamLine.SetPosition(1, clampedTop);
+                _extractionInnerBeamLine.startWidth = coreDiam;
+                _extractionInnerBeamLine.endWidth = coreDiam * 0.65f;
+                _extractionInnerBeamLine.startColor = new Color(1.0f, 0.95f, 0.72f, coreAlpha);
+                _extractionInnerBeamLine.endColor = new Color(1.0f, 0.90f, 0.48f, coreAlpha * 0.45f);
             }
 
             if (_extractionRuneRing != null)
@@ -1159,52 +1152,66 @@ namespace ValheimDeathrun.Combat
             _extractionBeamRoot.hideFlags = HideFlags.HideAndDontSave;
             _extractionBeamRoot.transform.position = extractionWorldPos;
 
-            Material outerMat = CreateTranslucentBeamMaterial(new Color(0.32f, 0.90f, 1.0f, 0.24f));
-            Material coreMat = CreateTranslucentBeamMaterial(new Color(1.0f, 0.95f, 0.72f, 0.62f));
+            Material outerMat = CreateTranslucentBeamMaterial(Color.white);
+            Material coreMat = CreateTranslucentBeamMaterial(Color.white);
             Material ringMat = CreateTranslucentBeamMaterial(new Color(1.0f, 0.88f, 0.42f, 0.85f));
             Material moteMat = CreateTranslucentBeamMaterial(new Color(1.0f, 0.92f, 0.55f, 0.95f));
 
-            // 1. Outer translucent golden-cyan cylinder (pulses 1.6m ± 0.18m)
-            GameObject outerObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            outerObj.name = "OuterPillarBeam";
+            // 0. Real zero-ZDO stripped Valheim beacon base + mythic Forsaken activation VFX
+            TrySpawnStrippedExtractionProp(
+                new[] { "guard_stone", "piece_groundtorch_blue" },
+                _extractionBeamRoot.transform,
+                Vector3.zero,
+                Vector3.one * 0.95f);
+            TrySpawnStrippedExtractionProp(
+                new[] { "fx_GP_Activation", "vfx_LevelUp" },
+                _extractionBeamRoot.transform,
+                new Vector3(0f, 0.2f, 0f),
+                Vector3.one * 1.15f);
+
+            // 1. Outer translucent golden-cyan vertical LineRenderer energy beam (pulses 1.6m +/- 0.18m)
+            var outerObj = new GameObject("OuterPillarBeam");
             outerObj.hideFlags = HideFlags.HideAndDontSave;
-            Collider outerCol = outerObj.GetComponent<Collider>();
-            if (outerCol != null)
-            {
-                UnityEngine.Object.Destroy(outerCol);
-            }
-
             outerObj.transform.SetParent(_extractionBeamRoot.transform, false);
-            _extractionOuterRenderer = outerObj.GetComponent<Renderer>();
-            if (_extractionOuterRenderer != null && outerMat != null)
+            LineRenderer outerLine = outerObj.AddComponent<LineRenderer>();
+            outerLine.useWorldSpace = true;
+            outerLine.positionCount = 2;
+            outerLine.SetPosition(0, extractionWorldPos);
+            outerLine.SetPosition(1, extractionWorldPos + (Vector3.up * 24f));
+            outerLine.startWidth = 1.6f;
+            outerLine.endWidth = 1.15f;
+            outerLine.startColor = new Color(0.32f, 0.90f, 1.0f, 0.24f);
+            outerLine.endColor = new Color(0.45f, 0.95f, 1.0f, 0.08f);
+            outerLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            outerLine.receiveShadows = false;
+            if (outerMat != null)
             {
-                _extractionOuterRenderer.sharedMaterial = outerMat;
-                _extractionOuterRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                _extractionOuterRenderer.receiveShadows = false;
+                outerLine.sharedMaterial = outerMat;
             }
 
-            _extractionOuterCylinder = outerObj.transform;
+            _extractionOuterBeamLine = outerLine;
 
-            // 2. Inner bright white-gold core (0.45m)
-            GameObject coreObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            coreObj.name = "InnerGoldCore";
+            // 2. Inner bright white-gold vertical LineRenderer energy core (0.45m)
+            var coreObj = new GameObject("InnerGoldCore");
             coreObj.hideFlags = HideFlags.HideAndDontSave;
-            Collider coreCol = coreObj.GetComponent<Collider>();
-            if (coreCol != null)
-            {
-                UnityEngine.Object.Destroy(coreCol);
-            }
-
             coreObj.transform.SetParent(_extractionBeamRoot.transform, false);
-            _extractionInnerRenderer = coreObj.GetComponent<Renderer>();
-            if (_extractionInnerRenderer != null && coreMat != null)
+            LineRenderer innerLine = coreObj.AddComponent<LineRenderer>();
+            innerLine.useWorldSpace = true;
+            innerLine.positionCount = 2;
+            innerLine.SetPosition(0, extractionWorldPos);
+            innerLine.SetPosition(1, extractionWorldPos + (Vector3.up * 24f));
+            innerLine.startWidth = 0.45f;
+            innerLine.endWidth = 0.29f;
+            innerLine.startColor = new Color(1.0f, 0.95f, 0.72f, 0.62f);
+            innerLine.endColor = new Color(1.0f, 0.90f, 0.48f, 0.28f);
+            innerLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            innerLine.receiveShadows = false;
+            if (coreMat != null)
             {
-                _extractionInnerRenderer.sharedMaterial = coreMat;
-                _extractionInnerRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                _extractionInnerRenderer.receiveShadows = false;
+                innerLine.sharedMaterial = coreMat;
             }
 
-            _extractionInnerCore = coreObj.transform;
+            _extractionInnerBeamLine = innerLine;
 
             // 3. Rising gold-mote ParticleSystem
             var motesObj = new GameObject("RisingGoldMotes");
@@ -1334,11 +1341,9 @@ namespace ValheimDeathrun.Combat
                 _extractionBeamRoot = null;
             }
 
-            _extractionOuterCylinder = null;
-            _extractionInnerCore = null;
+            _extractionOuterBeamLine = null;
+            _extractionInnerBeamLine = null;
             _extractionRuneRing = null;
-            _extractionOuterRenderer = null;
-            _extractionInnerRenderer = null;
             _extractionMotes = null;
             _extractionLight = null;
 
@@ -1351,6 +1356,127 @@ namespace ValheimDeathrun.Combat
             }
 
             ExtractionBeamMaterials.Clear();
+        }
+
+        private static GameObject TrySpawnStrippedExtractionProp(
+            string[] candidateNames,
+            Transform parent,
+            Vector3 localPos,
+            Vector3 localScale)
+        {
+            if (GUIManager.IsHeadless() || candidateNames == null || ZNetScene.instance == null)
+            {
+                return null;
+            }
+
+            GameObject prefab = null;
+            for (int i = 0; i < candidateNames.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(candidateNames[i]))
+                {
+                    prefab = ZNetScene.instance.GetPrefab(candidateNames[i]);
+                    if (prefab != null)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            Transform staging = EnsureStagingHolder();
+            GameObject clone = null;
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                clone = UnityEngine.Object.Instantiate(prefab, Vector3.zero, Quaternion.identity, staging);
+                if (clone != null)
+                {
+                    StripDecorativeBeamComponents(clone);
+                    DisableAllAnimatorEvents(clone);
+                    clone.transform.SetParent(parent, false);
+                    clone.transform.localPosition = localPos;
+                    clone.transform.localRotation = Quaternion.identity;
+                    clone.transform.localScale = localScale;
+                    clone.SetActive(true);
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
+            }
+
+            return clone;
+        }
+
+        private static void StripDecorativeBeamComponents(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            StripComponentsImmediate<RandomMaterialValues>(root);
+            StripComponentsImmediate<MaterialVariation>(root);
+            StripComponentsImmediate<EffectArea>(root);
+            StripComponentsImmediate<CinderSpawner>(root);
+
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
+                {
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
+                }
+            }
+
+            StripComponentsImmediate<SmokeSpawner>(root);
+            StripComponentsImmediate<ParticleMist>(root);
+            StripComponentsImmediate<StationExtension>(root);
+            StripComponentsImmediate<RuneStone>(root);
+            StripComponentsImmediate<PrivateArea>(root);
+            StripComponentsImmediate<TeleportWorld>(root);
+            StripComponentsImmediate<Container>(root);
+            StripComponentsImmediate<ArmorStand>(root);
+            StripComponentsImmediate<ItemStand>(root);
+            StripComponentsImmediate<ItemDrop>(root);
+            StripComponentsImmediate<Switch>(root);
+            StripComponentsImmediate<Demister>(root);
+            StripComponentsImmediate<WispSpawner>(root);
+            StripComponentsImmediate<TimedDestruction>(root);
+            StripComponentsImmediate<StaticPhysics>(root);
+            StripComponentsImmediate<Floating>(root);
+            StripComponentsImmediate<ZSyncAnimation>(root);
+            StripComponentsImmediate<ZSFX>(root);
+            StripComponentsImmediate<WearNTear>(root);
+            StripComponentsImmediate<Piece>(root);
+            StripComponentsImmediate<ZSyncTransform>(root);
+            StripComponentsImmediate<ZNetView>(root);
+            StripComponentsImmediate<Joint>(root);
+            StripComponentsImmediate<Collider>(root);
+            StripComponentsImmediate<Rigidbody>(root);
+        }
+
+        private static void StripComponentsImmediate<T>(GameObject root) where T : Component
+        {
+            T[] found = root.GetComponentsInChildren<T>(true);
+            for (int i = 0; i < found.Length; i++)
+            {
+                if (found[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(found[i]);
+                }
+            }
         }
 
         private static void StripSingletonAndNetworkComponents(GameObject root)

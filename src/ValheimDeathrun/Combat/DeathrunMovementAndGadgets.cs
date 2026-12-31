@@ -1449,59 +1449,123 @@ namespace ValheimDeathrun.Combat
                 return;
             }
 
-            RandomMaterialValues[] randMatVals = root.GetComponentsInChildren<RandomMaterialValues>(true);
-            for (int i = 0; i < randMatVals.Length; i++)
+            StripComponentsImmediate<RandomMaterialValues>(root);
+            StripComponentsImmediate<MaterialVariation>(root);
+            StripComponentsImmediate<EffectArea>(root);
+            StripComponentsImmediate<CinderSpawner>(root);
+
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
             {
-                if (randMatVals[i] != null) UnityEngine.Object.DestroyImmediate(randMatVals[i]);
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
+                {
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
+                }
             }
 
-            EffectArea[] effectAreas = root.GetComponentsInChildren<EffectArea>(true);
-            for (int i = 0; i < effectAreas.Length; i++)
+            StripComponentsImmediate<SmokeSpawner>(root);
+            StripComponentsImmediate<ParticleMist>(root);
+            StripComponentsImmediate<StationExtension>(root);
+            StripComponentsImmediate<RuneStone>(root);
+            StripComponentsImmediate<PrivateArea>(root);
+            StripComponentsImmediate<TeleportWorld>(root);
+            StripComponentsImmediate<Container>(root);
+            StripComponentsImmediate<ArmorStand>(root);
+            StripComponentsImmediate<ItemStand>(root);
+            StripComponentsImmediate<ItemDrop>(root);
+            StripComponentsImmediate<Switch>(root);
+            StripComponentsImmediate<Demister>(root);
+            StripComponentsImmediate<WispSpawner>(root);
+            StripComponentsImmediate<TimedDestruction>(root);
+            StripComponentsImmediate<StaticPhysics>(root);
+            StripComponentsImmediate<Floating>(root);
+            StripComponentsImmediate<ZSyncAnimation>(root);
+            StripComponentsImmediate<ZSFX>(root);
+            StripComponentsImmediate<WearNTear>(root);
+            StripComponentsImmediate<Piece>(root);
+            StripComponentsImmediate<ZSyncTransform>(root);
+            StripComponentsImmediate<ZNetView>(root);
+            StripComponentsImmediate<Joint>(root);
+            StripComponentsImmediate<Collider>(root);
+            StripComponentsImmediate<Rigidbody>(root);
+        }
+
+        private static void StripComponentsImmediate<T>(GameObject root) where T : Component
+        {
+            T[] found = root.GetComponentsInChildren<T>(true);
+            for (int i = 0; i < found.Length; i++)
             {
-                if (effectAreas[i] != null) UnityEngine.Object.DestroyImmediate(effectAreas[i]);
+                if (found[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(found[i]);
+                }
+            }
+        }
+
+        private static GameObject TryInstantiateStrippedOrbPrefab(
+            Transform parent,
+            float surtlingScale,
+            float altScale,
+            out string resolvedName)
+        {
+            resolvedName = null;
+            GameObject prefab = ObjectDB.instance != null ? ObjectDB.instance.GetItemPrefab("SurtlingCore") : null;
+            if (prefab != null)
+            {
+                resolvedName = "SurtlingCore";
+            }
+            else if (ZNetScene.instance != null)
+            {
+                string[] candidates = { "SurtlingCore", "LuredWisp", "piece_groundtorch_blue", "vfx_LevelUp" };
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    prefab = ZNetScene.instance.GetPrefab(candidates[i]);
+                    if (prefab != null)
+                    {
+                        resolvedName = candidates[i];
+                        break;
+                    }
+                }
             }
 
-            ItemDrop[] drops = root.GetComponentsInChildren<ItemDrop>(true);
-            for (int i = 0; i < drops.Length; i++)
+            if (prefab == null)
             {
-                if (drops[i] != null) UnityEngine.Object.DestroyImmediate(drops[i]);
+                return null;
             }
 
-            ZSyncAnimation[] animSyncs = root.GetComponentsInChildren<ZSyncAnimation>(true);
-            for (int i = 0; i < animSyncs.Length; i++)
+            Transform staging = EnsureVfxStagingHolder();
+            GameObject clone = null;
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
             {
-                if (animSyncs[i] != null) UnityEngine.Object.DestroyImmediate(animSyncs[i]);
+                clone = UnityEngine.Object.Instantiate(prefab, Vector3.zero, Quaternion.identity, staging);
+                if (clone != null)
+                {
+                    StripNetworkAndPhysicsImmediate(clone);
+                    DisableChildAnimatorEvents(clone);
+                    clone.transform.SetParent(parent, false);
+                    clone.transform.localPosition = Vector3.zero;
+                    clone.transform.localRotation = Quaternion.identity;
+                    float scale = string.Equals(resolvedName, "SurtlingCore", StringComparison.OrdinalIgnoreCase)
+                        ? surtlingScale
+                        : altScale;
+                    clone.transform.localScale = Vector3.one * scale;
+                    clone.SetActive(true);
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
             }
 
-            ZSyncTransform[] syncs = root.GetComponentsInChildren<ZSyncTransform>(true);
-            for (int i = 0; i < syncs.Length; i++)
-            {
-                if (syncs[i] != null) UnityEngine.Object.DestroyImmediate(syncs[i]);
-            }
-
-            ZNetView[] nviews = root.GetComponentsInChildren<ZNetView>(true);
-            for (int i = 0; i < nviews.Length; i++)
-            {
-                if (nviews[i] != null) UnityEngine.Object.DestroyImmediate(nviews[i]);
-            }
-
-            Floating[] floaters = root.GetComponentsInChildren<Floating>(true);
-            for (int i = 0; i < floaters.Length; i++)
-            {
-                if (floaters[i] != null) UnityEngine.Object.DestroyImmediate(floaters[i]);
-            }
-
-            Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
-            for (int i = 0; i < colliders.Length; i++)
-            {
-                if (colliders[i] != null) UnityEngine.Object.DestroyImmediate(colliders[i]);
-            }
-
-            Rigidbody[] bodies = root.GetComponentsInChildren<Rigidbody>(true);
-            for (int i = 0; i < bodies.Length; i++)
-            {
-                if (bodies[i] != null) UnityEngine.Object.DestroyImmediate(bodies[i]);
-            }
+            return clone;
         }
 
         private static void DisableChildAnimatorEvents(GameObject root)
@@ -1560,52 +1624,44 @@ namespace ValheimDeathrun.Combat
             _hotPotatoCoreRoot.hideFlags = HideFlags.HideAndDontSave;
             _hotPotatoCoreRoot.transform.position = worldPos;
 
-            GameObject visualChild = null;
-            GameObject surtlingPrefab = ZNetScene.instance != null ? ZNetScene.instance.GetPrefab("SurtlingCore") : null;
-            if (surtlingPrefab != null)
-            {
-                Transform staging = EnsureVfxStagingHolder();
-                bool prevForceDisable = ZNetView.m_forceDisableInit;
-                ZNetView.m_forceDisableInit = true;
-                try
-                {
-                    visualChild = UnityEngine.Object.Instantiate(surtlingPrefab, Vector3.zero, Quaternion.identity, staging);
-                    if (visualChild != null)
-                    {
-                        StripNetworkAndPhysicsImmediate(visualChild);
-                        DisableChildAnimatorEvents(visualChild);
-                        visualChild.transform.SetParent(_hotPotatoCoreRoot.transform, false);
-                        visualChild.transform.localPosition = Vector3.zero;
-                        visualChild.transform.localScale = Vector3.one * 1.8f;
-                        visualChild.SetActive(true);
-                    }
-                }
-                finally
-                {
-                    ZNetView.m_forceDisableInit = prevForceDisable;
-                }
-            }
+            string resolvedCoreName;
+            GameObject visualChild = TryInstantiateStrippedOrbPrefab(
+                _hotPotatoCoreRoot.transform,
+                surtlingScale: 1.8f,
+                altScale: 0.72f,
+                out resolvedCoreName);
 
             if (visualChild == null)
             {
-                visualChild = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                visualChild.name = "HotPotatoCoreOrb";
+                visualChild = new GameObject("HotPotatoCoreOrb");
                 visualChild.hideFlags = HideFlags.HideAndDontSave;
-                Collider col = visualChild.GetComponent<Collider>();
-                if (col != null)
-                {
-                    UnityEngine.Object.Destroy(col);
-                }
-
                 visualChild.transform.SetParent(_hotPotatoCoreRoot.transform, false);
                 visualChild.transform.localPosition = Vector3.zero;
-                visualChild.transform.localScale = Vector3.one * 0.42f;
+                visualChild.transform.localScale = Vector3.one;
 
-                Renderer r = visualChild.GetComponent<Renderer>();
-                Material orbMat = CreateOwnedArcadeMaterial(new Color(1.0f, 0.36f, 0.06f, 1f), emissive: true);
-                if (r != null && orbMat != null)
+                // Fiery energy halo ring fallback (non-primitive)
+                LineRenderer halo = visualChild.AddComponent<LineRenderer>();
+                halo.useWorldSpace = false;
+                halo.loop = true;
+                const int ringSegments = 16;
+                halo.positionCount = ringSegments;
+                halo.startWidth = 0.08f;
+                halo.endWidth = 0.08f;
+                halo.startColor = new Color(1.0f, 0.80f, 0.20f, 0.95f);
+                halo.endColor = new Color(1.0f, 0.26f, 0.04f, 0.95f);
+                halo.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                halo.receiveShadows = false;
+                float step = (Mathf.PI * 2f) / ringSegments;
+                for (int i = 0; i < ringSegments; i++)
                 {
-                    r.sharedMaterial = orbMat;
+                    float angle = i * step;
+                    halo.SetPosition(i, new Vector3(Mathf.Cos(angle) * 0.26f, Mathf.Sin(angle) * 0.26f, 0f));
+                }
+
+                Material haloMat = CreateOwnedArcadeMaterial(new Color(1.0f, 0.45f, 0.08f, 1f), emissive: false);
+                if (haloMat != null)
+                {
+                    halo.sharedMaterial = haloMat;
                 }
             }
 
@@ -1912,19 +1968,35 @@ namespace ValheimDeathrun.Combat
                 _duration = Mathf.Max(0.05f, durationSec);
                 _elapsed = 0f;
 
-                // Glowing fireball orb
-                GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                orb.name = "FireballPassOrb";
+                // Glowing fireball orb (zero-ZDO stripped Valheim core + ParticleSystem + Light)
+                var orb = new GameObject("FireballPassOrb");
                 orb.hideFlags = HideFlags.HideAndDontSave;
-                Collider col = orb.GetComponent<Collider>();
-                if (col != null)
-                {
-                    UnityEngine.Object.Destroy(col);
-                }
-
                 orb.transform.SetParent(transform, false);
-                orb.transform.localScale = Vector3.one * 0.36f;
                 _orbTransform = orb.transform;
+
+                string passCoreName;
+                TryInstantiateStrippedOrbPrefab(orb.transform, surtlingScale: 1.4f, altScale: 0.55f, out passCoreName);
+
+                ParticleSystem corePs = orb.AddComponent<ParticleSystem>();
+                ParticleSystem.MainModule psMain = corePs.main;
+                psMain.loop = true;
+                psMain.startLifetime = 0.22f;
+                psMain.startSpeed = 0.6f;
+                psMain.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
+                psMain.startColor = new ParticleSystem.MinMaxGradient(
+                    new Color(1.0f, 0.90f, 0.32f, 1f),
+                    new Color(1.0f, 0.32f, 0.06f, 0.95f));
+                psMain.maxParticles = 32;
+                psMain.simulationSpace = ParticleSystemSimulationSpace.World;
+
+                ParticleSystem.EmissionModule psEmission = corePs.emission;
+                psEmission.enabled = true;
+                psEmission.rateOverTime = new ParticleSystem.MinMaxCurve(45f);
+
+                ParticleSystem.ShapeModule psShape = corePs.shape;
+                psShape.enabled = true;
+                psShape.shapeType = ParticleSystemShapeType.Sphere;
+                psShape.radius = 0.14f;
 
                 Shader orbShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
                 if (orbShader != null)
@@ -1932,12 +2004,12 @@ namespace ValheimDeathrun.Combat
                     _orbMat = new Material(orbShader);
                     _orbMat.hideFlags = HideFlags.HideAndDontSave;
                     _orbMat.color = new Color(1.0f, 0.72f, 0.16f, 1f);
-                    Renderer r = orb.GetComponent<Renderer>();
-                    if (r != null)
+                    ParticleSystemRenderer psr = orb.GetComponent<ParticleSystemRenderer>();
+                    if (psr != null)
                     {
-                        r.sharedMaterial = _orbMat;
-                        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                        r.receiveShadows = false;
+                        psr.sharedMaterial = _orbMat;
+                        psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        psr.receiveShadows = false;
                     }
                 }
 

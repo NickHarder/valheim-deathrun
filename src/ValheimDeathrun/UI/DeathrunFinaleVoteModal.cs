@@ -9,12 +9,28 @@ namespace ValheimDeathrun.UI
 {
     /// <summary>
     /// Valhalla End-Portal 1v1 Finale Selector modal for Loki's Gauntlet.
+    /// Styled in Weathered Valheim Dark Oak (#21160E / #18100A) + Hammered Gold (#C89B3C / #FFD97D) + Parchment (#F2E4C6).
     /// Presents all 4 core duel arenas plus the 5th Valheim 1.0 Asksvin Sky Joust arena
     /// when <see cref="DeathrunBalanceData.EnableAsksvinSkyJoustFinale"/> is enabled.
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
     public static class DeathrunFinaleVoteModal
     {
+        // Weathered Valheim Dark Oak + Hammered Gold + Parchment palette
+        private static readonly Color ColDeepOakFrame = new Color(0.094f, 0.063f, 0.039f, 0.98f);      // #18100A
+        private static readonly Color ColDarkOakPanel = new Color(0.129f, 0.086f, 0.055f, 0.96f);      // #21160E
+        private static readonly Color ColCardOak = new Color(0.106f, 0.071f, 0.045f, 0.95f);           // #1B120B
+        private static readonly Color ColButtonOak = new Color(0.169f, 0.114f, 0.075f, 0.96f);         // #2B1D13
+        private static readonly Color ColButtonOakHover = new Color(0.220f, 0.145f, 0.094f, 0.98f);    // #382518
+        private static readonly Color ColGoldBtnFill = new Color(0.490f, 0.345f, 0.118f, 0.98f);       // #7D581E
+        private static readonly Color ColGoldBtnHover = new Color(0.608f, 0.435f, 0.153f, 1.00f);      // #9B6F27
+        private static readonly Color ColHammeredGold = new Color(0.784f, 0.608f, 0.235f, 1.00f);      // #C89B3C
+        private static readonly Color ColHammeredGoldDim = new Color(0.560f, 0.425f, 0.175f, 0.78f);
+        private static readonly Color ColBrightGold = new Color(1.000f, 0.851f, 0.490f, 1.00f);        // #FFD97D
+        private static readonly Color ColParchment = new Color(0.949f, 0.894f, 0.776f, 1.00f);         // #F2E4C6
+        private static readonly Color ColMutedParchment = new Color(0.788f, 0.722f, 0.604f, 0.96f);    // #C9B89A
+        private static readonly Color ColDropShadow = new Color(0.035f, 0.020f, 0.010f, 0.92f);
+
         private struct FinaleOptionInfo
         {
             public DeathrunFinaleMode Mode;
@@ -67,16 +83,22 @@ namespace ValheimDeathrun.UI
         private static Vector2 _cardsScroll;
         private static GUIStyle _windowStyle;
         private static GUIStyle _titleStyle;
+        private static GUIStyle _titleShadowStyle;
         private static GUIStyle _timerStyle;
         private static GUIStyle _cardBoxStyle;
         private static GUIStyle _optionTitleStyle;
         private static GUIStyle _optionTagStyle;
         private static GUIStyle _optionDescStyle;
         private static GUIStyle _selectButtonStyle;
+        private static GUIStyle _oakButtonStyle;
+        private static Texture2D _frameTex;
+        private static Texture2D _goldTrimTex;
         private static Texture2D _bgTex;
         private static Texture2D _cardTex;
         private static Texture2D _btnTex;
         private static Texture2D _btnHoverTex;
+        private static Texture2D _oakBtnTex;
+        private static Texture2D _oakBtnHoverTex;
 
         public static bool IsOpen { get; private set; }
         public static float RemainingSec { get; private set; }
@@ -157,17 +179,40 @@ namespace ValheimDeathrun.UI
                     width,
                     height);
 
+                // Weathered Dark Oak outer frame (#18100A) + Hammered Gold border (#C89B3C) + Main Oak panel (#21160E)
+                if (_frameTex != null)
+                {
+                    GUI.DrawTexture(new Rect(panelRect.x - 4f, panelRect.y - 4f, panelRect.width + 8f, panelRect.height + 8f), _frameTex);
+                }
+                if (_goldTrimTex != null)
+                {
+                    GUI.DrawTexture(new Rect(panelRect.x - 2f, panelRect.y - 2f, panelRect.width + 4f, panelRect.height + 4f), _goldTrimTex);
+                }
                 GUI.Box(panelRect, GUIContent.none, _windowStyle);
 
                 GUILayout.BeginArea(new Rect(panelRect.x + 20f, panelRect.y + 16f, panelRect.width - 40f, panelRect.height - 32f));
 
-                GUILayout.Label("VALHALLA END-PORTAL — SELECT 1v1 FINALE DUEL", _titleStyle);
+                const string headerTitle = "VALHALLA END-PORTAL — SELECT 1v1 FINALE DUEL";
+                Rect titleRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 30f, GUILayout.ExpandWidth(true), GUILayout.Height(30f));
+                GUI.Label(new Rect(titleRect.x + 1.5f, titleRect.y + 1.5f, titleRect.width, titleRect.height), headerTitle, _titleShadowStyle);
+                GUI.Label(titleRect, headerTitle, _titleStyle);
+
                 string keyRange = includeAsksvinJoust ? "[1]-[5]" : "[1]-[4]";
                 GUILayout.Label(
                     $"Choose Loki's fate within {RemainingSec:0.0}s (keys {keyRange} or click) — auto-picks random on timeout",
                     _timerStyle);
 
-                GUILayout.Space(10f);
+                GUILayout.Space(4f);
+                Rect dividerRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 2f, GUILayout.ExpandWidth(true), GUILayout.Height(2f));
+                if (_goldTrimTex != null)
+                {
+                    Color prev = GUI.color;
+                    GUI.color = new Color(1f, 1f, 1f, 0.55f);
+                    GUI.DrawTexture(new Rect(dividerRect.x, dividerRect.y, dividerRect.width, 1f), _goldTrimTex);
+                    GUI.color = prev;
+                }
+
+                GUILayout.Space(8f);
 
                 _cardsScroll = GUILayout.BeginScrollView(_cardsScroll, GUILayout.ExpandHeight(true));
                 for (int i = 0; i < optionCount; i++)
@@ -206,13 +251,13 @@ namespace ValheimDeathrun.UI
 
                 GUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("Randomize Now", GUILayout.Width(150f), GUILayout.Height(28f)))
+                if (GUILayout.Button("Randomize Now", _oakButtonStyle, GUILayout.Width(150f), GUILayout.Height(28f)))
                 {
                     int pick = UnityEngine.Random.Range(0, optionCount);
                     SelectOption(AllOptions[pick].Mode);
                 }
                 GUILayout.Space(12f);
-                if (GUILayout.Button("Close [Esc]", GUILayout.Width(120f), GUILayout.Height(28f)))
+                if (GUILayout.Button("Close [Esc]", _oakButtonStyle, GUILayout.Width(120f), GUILayout.Height(28f)))
                 {
                     Close();
                 }
@@ -305,10 +350,14 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
-            _bgTex = MakeSolidTexture(new Color(0.07f, 0.08f, 0.11f, 0.94f));
-            _cardTex = MakeSolidTexture(new Color(0.13f, 0.15f, 0.20f, 0.92f));
-            _btnTex = MakeSolidTexture(new Color(0.68f, 0.45f, 0.12f, 0.95f));
-            _btnHoverTex = MakeSolidTexture(new Color(0.84f, 0.58f, 0.18f, 1.0f));
+            _frameTex = MakeSolidTexture(ColDeepOakFrame);
+            _goldTrimTex = MakeSolidTexture(ColHammeredGold);
+            _bgTex = MakeSolidTexture(ColDarkOakPanel);
+            _cardTex = MakeBorderedTexture(ColCardOak, new Color(ColHammeredGold.r, ColHammeredGold.g, ColHammeredGold.b, 0.48f));
+            _btnTex = MakeBorderedTexture(ColGoldBtnFill, ColBrightGold);
+            _btnHoverTex = MakeBorderedTexture(ColGoldBtnHover, ColBrightGold);
+            _oakBtnTex = MakeBorderedTexture(ColButtonOak, ColHammeredGoldDim);
+            _oakBtnHoverTex = MakeBorderedTexture(ColButtonOakHover, ColHammeredGold);
 
             _windowStyle = new GUIStyle(GUI.skin.box)
             {
@@ -320,19 +369,25 @@ namespace ValheimDeathrun.UI
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 20,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(1.0f, 0.86f, 0.42f, 1f) }
+                normal = { textColor = ColBrightGold }
+            };
+
+            _titleShadowStyle = new GUIStyle(_titleStyle)
+            {
+                normal = { textColor = ColDropShadow }
             };
 
             _timerStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 13,
-                normal = { textColor = new Color(0.92f, 0.90f, 0.82f, 0.96f) }
+                normal = { textColor = ColMutedParchment }
             };
 
             _cardBoxStyle = new GUIStyle(GUI.skin.box)
             {
                 normal = { background = _cardTex },
+                border = new RectOffset(2, 2, 2, 2),
                 padding = new RectOffset(12, 12, 8, 8)
             };
 
@@ -340,30 +395,41 @@ namespace ValheimDeathrun.UI
             {
                 fontSize = 15,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(1.0f, 0.92f, 0.60f, 1f) }
+                normal = { textColor = ColBrightGold }
             };
 
             _optionTagStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.54f, 0.88f, 1.0f, 1f) }
+                normal = { textColor = ColHammeredGold }
             };
 
             _optionDescStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 12,
                 wordWrap = true,
-                normal = { textColor = new Color(0.88f, 0.88f, 0.86f, 0.95f) }
+                normal = { textColor = ColParchment }
             };
 
             _selectButtonStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = 14,
                 fontStyle = FontStyle.Bold,
-                normal = { background = _btnTex, textColor = Color.white },
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _btnTex, textColor = ColParchment },
                 hover = { background = _btnHoverTex, textColor = Color.white },
                 active = { background = _btnHoverTex, textColor = Color.white }
+            };
+
+            _oakButtonStyle = new GUIStyle(GUI.skin.button)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _oakBtnTex, textColor = ColParchment },
+                hover = { background = _oakBtnHoverTex, textColor = ColBrightGold },
+                active = { background = _oakBtnHoverTex, textColor = ColBrightGold }
             };
         }
 
@@ -372,6 +438,27 @@ namespace ValheimDeathrun.UI
             var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
             tex.hideFlags = HideFlags.HideAndDontSave;
             tex.SetPixel(0, 0, color);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D MakeBorderedTexture(Color fillColor, Color borderColor)
+        {
+            const int size = 8;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            tex.filterMode = FilterMode.Point;
+            tex.wrapMode = TextureWrapMode.Clamp;
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    bool isBorder = x == 0 || y == 0 || x == size - 1 || y == size - 1;
+                    tex.SetPixel(x, y, isBorder ? borderColor : fillColor);
+                }
+            }
+
             tex.Apply();
             return tex;
         }

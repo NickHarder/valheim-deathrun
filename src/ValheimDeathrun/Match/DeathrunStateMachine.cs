@@ -1878,7 +1878,7 @@ namespace ValheimDeathrun.Match
                 }
 
                 lookDir = lookDir.sqrMagnitude > 0.001f ? lookDir.normalized : Vector3.forward;
-                Vector3 targetWorld = localPlayer.transform.position + (lookDir * DerbyGridSimulation.DefaultTileSpacing);
+                Vector3 targetWorld = localPlayer.transform.position + (lookDir * DeathrunCourseManager.GetActiveDerbyTileSpacing());
                 MapWorldPosToDerbyCell(targetWorld, out int tier, out int row, out int col);
                 int cellIndex = DeathrunRoundPolicy.PackDerbyCellIndex(tier, row, col);
                 LocalSpleefChiselCooldown = RunicSpleefSimulation.DefaultChiselCooldownSec;
@@ -5755,7 +5755,7 @@ namespace ValheimDeathrun.Match
         private static void MapWorldPosToDerbyCell(Vector3 worldPos, out int tier, out int row, out int col)
         {
             Vector3 origin = DeathrunCourseManager.CourseOrigin;
-            float spacing = DerbyGridSimulation.DefaultTileSpacing;
+            float spacing = DeathrunCourseManager.GetActiveDerbyTileSpacing();
             float tierSpacing = DerbyGridSimulation.DefaultTierSpacingY;
             int tiers = DerbyGridSimulation.DefaultTiers;
             int rows = DerbyGridSimulation.DefaultRows;

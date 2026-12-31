@@ -11,7 +11,8 @@ using ValheimDeathrun.Match;
 namespace ValheimDeathrun.UI
 {
     /// <summary>
-    /// [F8] 3-tab ValheimDeathrun v1.1.1 Host Control &amp; Live Balance Studio modal.
+    /// [F8] 3-tab ValheimDeathrun Host Control &amp; Live Balance Studio modal.
+    /// Styled in Weathered Valheim Dark Oak (#21160E / #18100A) + Hammered Gold (#C89B3C / #FFD97D) + Parchment (#F2E4C6).
     /// Tab 1: Match Setup (Mode, Dynamic Course Picker for built-in &amp; custom courses,
     ///        Capture Nearby Course zero-JSON builder row, Checkpoint Lives, AI Bots, Start/Practice/Stop + Mutex banner).
     /// Tab 2: Live Balance Studio (Profiles + categorized steppers + Valheim 1.0 Twists &amp; Polish toggles with live DR_BalanceSync).
@@ -20,6 +21,27 @@ namespace ValheimDeathrun.UI
     /// </summary>
     public static class DeathrunHostMenuModal
     {
+        // Weathered Valheim Dark Oak + Hammered Gold + Parchment palette
+        private static readonly Color ColDeepOakFrame = new Color(0.094f, 0.063f, 0.039f, 0.98f);      // #18100A
+        private static readonly Color ColDarkOakPanel = new Color(0.129f, 0.086f, 0.055f, 0.96f);      // #21160E
+        private static readonly Color ColSectionOak = new Color(0.102f, 0.068f, 0.043f, 0.95f);        // #1A110B
+        private static readonly Color ColButtonOak = new Color(0.169f, 0.114f, 0.075f, 0.96f);         // #2B1D13
+        private static readonly Color ColButtonOakHover = new Color(0.220f, 0.145f, 0.094f, 0.98f);    // #382518
+        private static readonly Color ColGoldActiveFill = new Color(0.361f, 0.243f, 0.086f, 0.98f);    // #5C3E16
+        private static readonly Color ColPrimaryGoldFill = new Color(0.490f, 0.345f, 0.118f, 0.98f);   // #7D581E
+        private static readonly Color ColPrimaryGoldHover = new Color(0.608f, 0.435f, 0.153f, 1.00f);  // #9B6F27
+        private static readonly Color ColDangerOakFill = new Color(0.392f, 0.118f, 0.090f, 0.98f);     // #641E17
+        private static readonly Color ColDangerOakHover = new Color(0.510f, 0.157f, 0.118f, 1.00f);    // #82281E
+        private static readonly Color ColFieldOak = new Color(0.078f, 0.051f, 0.031f, 0.98f);          // #140D08
+        private static readonly Color ColHammeredGold = new Color(0.784f, 0.608f, 0.235f, 1.00f);      // #C89B3C
+        private static readonly Color ColHammeredGoldDim = new Color(0.560f, 0.425f, 0.175f, 0.78f);
+        private static readonly Color ColBrightGold = new Color(1.000f, 0.851f, 0.490f, 1.00f);        // #FFD97D
+        private static readonly Color ColParchment = new Color(0.949f, 0.894f, 0.776f, 1.00f);         // #F2E4C6
+        private static readonly Color ColMutedParchment = new Color(0.788f, 0.722f, 0.604f, 0.95f);    // #C9B89A
+        private static readonly Color ColDropShadow = new Color(0.035f, 0.020f, 0.010f, 0.92f);
+        private static readonly Color ColStatusOk = new Color(0.660f, 0.880f, 0.560f, 1.00f);
+        private static readonly Color ColStatusWarn = new Color(1.000f, 0.490f, 0.360f, 1.00f);
+
         private static readonly string[] BuiltInGauntletCourses =
         {
             "BifrostRun",
@@ -101,21 +123,33 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _windowStyle;
         private static GUIStyle _sectionStyle;
         private static GUIStyle _headerStyle;
+        private static GUIStyle _headerShadowStyle;
         private static GUIStyle _subHeaderStyle;
+        private static GUIStyle _bodyLabelStyle;
+        private static GUIStyle _oakButtonStyle;
         private static GUIStyle _tabButtonStyle;
         private static GUIStyle _tabActiveStyle;
         private static GUIStyle _primaryBtnStyle;
         private static GUIStyle _dangerBtnStyle;
+        private static GUIStyle _toggleStyle;
+        private static GUIStyle _textFieldStyle;
         private static GUIStyle _mutedLabelStyle;
         private static GUIStyle _valueLabelStyle;
         private static GUIStyle _mutexOkStyle;
         private static GUIStyle _mutexWarnStyle;
+
+        private static Texture2D _frameTex;
+        private static Texture2D _goldTrimTex;
         private static Texture2D _windowTex;
         private static Texture2D _sectionTex;
         private static Texture2D _tabTex;
+        private static Texture2D _tabHoverTex;
         private static Texture2D _tabActiveTex;
         private static Texture2D _primaryTex;
+        private static Texture2D _primaryHoverTex;
         private static Texture2D _dangerTex;
+        private static Texture2D _dangerHoverTex;
+        private static Texture2D _fieldTex;
 
         public static bool IsOpen { get; private set; }
 
@@ -256,11 +290,21 @@ namespace ValheimDeathrun.UI
                     width,
                     height);
 
+                // Weathered Dark Oak outer frame (#18100A) + Hammered Gold border (#C89B3C) + Main Oak panel (#21160E)
+                if (_frameTex != null)
+                {
+                    GUI.DrawTexture(new Rect(rect.x - 4f, rect.y - 4f, rect.width + 8f, rect.height + 8f), _frameTex);
+                }
+                if (_goldTrimTex != null)
+                {
+                    GUI.DrawTexture(new Rect(rect.x - 2f, rect.y - 2f, rect.width + 4f, rect.height + 4f), _goldTrimTex);
+                }
                 GUI.Box(rect, GUIContent.none, _windowStyle);
 
                 GUILayout.BeginArea(new Rect(rect.x + 18f, rect.y + 14f, rect.width - 36f, rect.height - 28f));
 
                 DrawHeaderBar();
+                DrawGoldDivider(rect.width - 36f);
                 DrawMutexBanner();
                 DrawTabStrip();
 
@@ -296,13 +340,30 @@ namespace ValheimDeathrun.UI
         private static void DrawHeaderBar()
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"VALHEIM DEATHRUN v{DeathrunConstants.PluginVersion} — HOST & LIVE BALANCE STUDIO", _headerStyle);
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Close [F8/Esc]", GUILayout.Width(115f), GUILayout.Height(26f)))
+            string title = $"VALHEIM DEATHRUN v{DeathrunConstants.PluginVersion} — HOST & LIVE BALANCE STUDIO";
+            Rect titleRect = GUILayoutUtility.GetRect(560f, 28f, GUILayout.ExpandWidth(true), GUILayout.Height(28f));
+            GUI.Label(new Rect(titleRect.x + 1.5f, titleRect.y + 1.5f, titleRect.width, titleRect.height), title, _headerShadowStyle);
+            GUI.Label(titleRect, title, _headerStyle);
+
+            if (GUILayout.Button("Close [F8/Esc]", _oakButtonStyle, GUILayout.Width(122f), GUILayout.Height(26f)))
             {
                 Close();
             }
             GUILayout.EndHorizontal();
+        }
+
+        private static void DrawGoldDivider(float width)
+        {
+            GUILayout.Space(3f);
+            Rect lineRect = GUILayoutUtility.GetRect(width, 2f, GUILayout.ExpandWidth(true), GUILayout.Height(2f));
+            if (_goldTrimTex != null)
+            {
+                Color prev = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.55f);
+                GUI.DrawTexture(new Rect(lineRect.x, lineRect.y, lineRect.width, 1f), _goldTrimTex);
+                GUI.color = prev;
+            }
+            GUILayout.Space(4f);
         }
 
         private static void DrawMutexBanner()
@@ -377,7 +438,7 @@ namespace ValheimDeathrun.UI
             GUILayout.BeginHorizontal();
             GUILayout.Label("Course / Arena Blueprint — Coastal Viaducts, Sea-Coliseums & Grounded Siege", _subHeaderStyle);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Refresh List", GUILayout.Width(105f), GUILayout.Height(22f)))
+            if (GUILayout.Button("Refresh List", _oakButtonStyle, GUILayout.Width(105f), GUILayout.Height(22f)))
             {
                 RefreshAvailableCourses();
                 _statusFeedback = $"Discovered {DiscoveredCourses.Count} available course(s).";
@@ -453,10 +514,10 @@ namespace ValheimDeathrun.UI
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Name:", GUILayout.Width(48f));
-            _captureCourseName = GUILayout.TextField(_captureCourseName ?? string.Empty, 32, GUILayout.Width(185f));
+            GUILayout.Label("Name:", _bodyLabelStyle, GUILayout.Width(48f));
+            _captureCourseName = GUILayout.TextField(_captureCourseName ?? string.Empty, 32, _textFieldStyle, GUILayout.Width(185f));
             GUILayout.Space(8f);
-            GUILayout.Label("Mode:", GUILayout.Width(44f));
+            GUILayout.Label("Mode:", _bodyLabelStyle, GUILayout.Width(44f));
             for (int i = 0; i < CaptureModeTokens.Length; i++)
             {
                 GUIStyle st = _captureModeIndex == i ? _tabActiveStyle : _tabButtonStyle;
@@ -556,15 +617,15 @@ namespace ValheimDeathrun.UI
             GUILayout.Space(6f);
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Practice: Solo Runner vs AI Loki", GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Solo Runner vs AI Loki", _oakButtonStyle, GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "runner", _selectedMode == DeathrunGameMode.LokisGauntlet ? _selectedCourse : "BifrostRun" });
             }
-            if (GUILayout.Button("Practice: Solo Loki vs AI Runners", GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Solo Loki vs AI Runners", _oakButtonStyle, GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "loki", _selectedMode == DeathrunGameMode.LokisGauntlet ? _selectedCourse : "BifrostRun" });
             }
-            if (GUILayout.Button("Practice: Draugr Siege", GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Draugr Siege", _oakButtonStyle, GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "siege" });
             }
@@ -573,15 +634,15 @@ namespace ValheimDeathrun.UI
             GUILayout.Space(4f);
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Practice: Knockback Derby", GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Knockback Derby", _oakButtonStyle, GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "derby" });
             }
-            if (GUILayout.Button("Practice: Runic Spleef", GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Runic Spleef", _oakButtonStyle, GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "spleef" });
             }
-            if (GUILayout.Button("Practice: Hot Potato", GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Hot Potato", _oakButtonStyle, GUILayout.Height(28f)))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "hotpotato" });
             }
@@ -593,7 +654,7 @@ namespace ValheimDeathrun.UI
                 string freeRunLabel = DeathrunStateMachine.IsFreeRunActive
                     ? "Free-Run: ENABLED (Click to Disable)"
                     : "Declare Loki Free-Run (Disables Traps)";
-                if (GUILayout.Button(freeRunLabel, GUILayout.Height(28f)))
+                if (GUILayout.Button(freeRunLabel, DeathrunStateMachine.IsFreeRunActive ? _tabActiveStyle : _oakButtonStyle, GUILayout.Height(28f)))
                 {
                     RunHostOrRemoteCommand(new[] { "freerun" });
                 }
@@ -622,12 +683,12 @@ namespace ValheimDeathrun.UI
             for (int i = 0; i < DeathrunProfileManager.BuiltInPresetNames.Length; i++)
             {
                 string preset = DeathrunProfileManager.BuiltInPresetNames[i];
-                if (GUILayout.Button(preset, GUILayout.Height(24f)))
+                if (GUILayout.Button(preset, _oakButtonStyle, GUILayout.Height(24f)))
                 {
                     RunHostOrRemoteCommand(new[] { "profile", "load", preset });
                 }
             }
-            if (GUILayout.Button("Reset Defaults", GUILayout.Height(24f)))
+            if (GUILayout.Button("Reset Defaults", _dangerBtnStyle, GUILayout.Height(24f)))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "reset" });
             }
@@ -635,17 +696,17 @@ namespace ValheimDeathrun.UI
 
             GUILayout.Space(4f);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Custom Profile:", GUILayout.Width(105f));
-            _profileNameInput = GUILayout.TextField(_profileNameInput ?? string.Empty, 32, GUILayout.Width(180f));
-            if (GUILayout.Button("Save Profile", GUILayout.Width(110f)))
+            GUILayout.Label("Custom Profile:", _bodyLabelStyle, GUILayout.Width(105f));
+            _profileNameInput = GUILayout.TextField(_profileNameInput ?? string.Empty, 32, _textFieldStyle, GUILayout.Width(180f));
+            if (GUILayout.Button("Save Profile", _primaryBtnStyle, GUILayout.Width(110f)))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "save", _profileNameInput });
             }
-            if (GUILayout.Button("Load Profile", GUILayout.Width(110f)))
+            if (GUILayout.Button("Load Profile", _oakButtonStyle, GUILayout.Width(110f)))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "load", _profileNameInput });
             }
-            if (GUILayout.Button("List Profiles", GUILayout.Width(110f)))
+            if (GUILayout.Button("List Profiles", _oakButtonStyle, GUILayout.Width(110f)))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "list" });
             }
@@ -678,7 +739,7 @@ namespace ValheimDeathrun.UI
             DrawIntStepperRow("Siege Einherjar Defender Guards", bal.SiegeEinherjarCount, 0, 2, 1, isHost, v => ApplyBalanceChange(b => b.SiegeEinherjarCount = v));
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Wave 4 Forsaken Herald Boss Prefab", GUILayout.ExpandWidth(true));
+            GUILayout.Label("Wave 4 Forsaken Herald Boss Prefab", _bodyLabelStyle, GUILayout.ExpandWidth(true));
             GUI.enabled = isHost;
             bool isEikthyr = !string.Equals(bal.SiegeWave4HeraldPrefab, "Abomination", StringComparison.OrdinalIgnoreCase);
             if (GUILayout.Button("Eikthyr", isEikthyr ? _tabActiveStyle : _tabButtonStyle, GUILayout.Width(100f)))
@@ -788,8 +849,8 @@ namespace ValheimDeathrun.UI
                 {
                     PersonalBestEntry e = pbs[i];
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label($"#{i + 1}", GUILayout.Width(36f));
-                    GUILayout.Label(e.DisplayName, GUILayout.Width(240f));
+                    GUILayout.Label($"#{i + 1}", _subHeaderStyle, GUILayout.Width(36f));
+                    GUILayout.Label(e.DisplayName, _bodyLabelStyle, GUILayout.Width(240f));
                     GUILayout.Label(FormatSplitTime(e.BestTimeSec), _valueLabelStyle, GUILayout.Width(110f));
                     GUILayout.Label(e.RecordedUtc, _mutedLabelStyle);
                     GUILayout.EndHorizontal();
@@ -846,7 +907,7 @@ namespace ValheimDeathrun.UI
         {
             GUILayout.BeginHorizontal();
             GUI.enabled = enabled;
-            bool next = GUILayout.Toggle(value, " " + label, GUILayout.ExpandWidth(true));
+            bool next = GUILayout.Toggle(value, " " + label, _toggleStyle, GUILayout.ExpandWidth(true));
             GUI.enabled = true;
             if (enabled && next != value)
             {
@@ -889,16 +950,16 @@ namespace ValheimDeathrun.UI
             Action<int> onChanged)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.ExpandWidth(true));
+            GUILayout.Label(label, _bodyLabelStyle, GUILayout.ExpandWidth(true));
             GUI.enabled = enabled && value > min;
-            if (GUILayout.Button("[-]", GUILayout.Width(38f)))
+            if (GUILayout.Button("[-]", _oakButtonStyle, GUILayout.Width(38f)))
             {
                 onChanged(Mathf.Clamp(value - step, min, max));
             }
             GUI.enabled = true;
             GUILayout.Label(value.ToString(CultureInfo.InvariantCulture), _valueLabelStyle, GUILayout.Width(68f));
             GUI.enabled = enabled && value < max;
-            if (GUILayout.Button("[+]", GUILayout.Width(38f)))
+            if (GUILayout.Button("[+]", _oakButtonStyle, GUILayout.Width(38f)))
             {
                 onChanged(Mathf.Clamp(value + step, min, max));
             }
@@ -916,9 +977,9 @@ namespace ValheimDeathrun.UI
             Action<float> onChanged)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.ExpandWidth(true));
+            GUILayout.Label(label, _bodyLabelStyle, GUILayout.ExpandWidth(true));
             GUI.enabled = enabled && value > min + 0.0001f;
-            if (GUILayout.Button("[-]", GUILayout.Width(38f)))
+            if (GUILayout.Button("[-]", _oakButtonStyle, GUILayout.Width(38f)))
             {
                 float next = Mathf.Round((value - step) * 1000f) / 1000f;
                 onChanged(Mathf.Clamp(next, min, max));
@@ -926,7 +987,7 @@ namespace ValheimDeathrun.UI
             GUI.enabled = true;
             GUILayout.Label(value.ToString("0.##", CultureInfo.InvariantCulture), _valueLabelStyle, GUILayout.Width(68f));
             GUI.enabled = enabled && value < max - 0.0001f;
-            if (GUILayout.Button("[+]", GUILayout.Width(38f)))
+            if (GUILayout.Button("[+]", _oakButtonStyle, GUILayout.Width(38f)))
             {
                 float next = Mathf.Round((value + step) * 1000f) / 1000f;
                 onChanged(Mathf.Clamp(next, min, max));
@@ -1159,71 +1220,128 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
-            _windowTex = MakeSolidTexture(new Color(0.06f, 0.07f, 0.10f, 0.95f));
-            _sectionTex = MakeSolidTexture(new Color(0.11f, 0.13f, 0.18f, 0.90f));
-            _tabTex = MakeSolidTexture(new Color(0.16f, 0.18f, 0.24f, 0.95f));
-            _tabActiveTex = MakeSolidTexture(new Color(0.64f, 0.43f, 0.12f, 0.98f));
-            _primaryTex = MakeSolidTexture(new Color(0.16f, 0.56f, 0.30f, 0.96f));
-            _dangerTex = MakeSolidTexture(new Color(0.68f, 0.18f, 0.16f, 0.96f));
+            _frameTex = MakeSolidTexture(ColDeepOakFrame);
+            _goldTrimTex = MakeSolidTexture(ColHammeredGold);
+            _windowTex = MakeSolidTexture(ColDarkOakPanel);
+            _sectionTex = MakeBorderedTexture(ColSectionOak, new Color(ColHammeredGold.r, ColHammeredGold.g, ColHammeredGold.b, 0.42f));
+            _tabTex = MakeBorderedTexture(ColButtonOak, ColHammeredGoldDim);
+            _tabHoverTex = MakeBorderedTexture(ColButtonOakHover, ColHammeredGold);
+            _tabActiveTex = MakeBorderedTexture(ColGoldActiveFill, ColBrightGold);
+            _primaryTex = MakeBorderedTexture(ColPrimaryGoldFill, ColBrightGold);
+            _primaryHoverTex = MakeBorderedTexture(ColPrimaryGoldHover, ColBrightGold);
+            _dangerTex = MakeBorderedTexture(ColDangerOakFill, new Color(0.86f, 0.42f, 0.30f, 0.90f));
+            _dangerHoverTex = MakeBorderedTexture(ColDangerOakHover, new Color(1.00f, 0.56f, 0.42f, 1.00f));
+            _fieldTex = MakeBorderedTexture(ColFieldOak, ColHammeredGoldDim);
 
             _windowStyle = new GUIStyle(GUI.skin.box) { normal = { background = _windowTex } };
             _sectionStyle = new GUIStyle(GUI.skin.box)
             {
                 normal = { background = _sectionTex },
+                border = new RectOffset(2, 2, 2, 2),
                 padding = new RectOffset(10, 10, 8, 8)
             };
 
             _headerStyle = new GUIStyle(GUI.skin.label)
             {
+                alignment = TextAnchor.MiddleLeft,
                 fontSize = 18,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(1.0f, 0.86f, 0.42f, 1f) }
+                normal = { textColor = ColBrightGold }
+            };
+
+            _headerShadowStyle = new GUIStyle(_headerStyle)
+            {
+                normal = { textColor = ColDropShadow }
             };
 
             _subHeaderStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 13,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.96f, 0.82f, 0.45f, 1f) }
+                normal = { textColor = ColHammeredGold }
+            };
+
+            _bodyLabelStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 12,
+                normal = { textColor = ColParchment }
+            };
+
+            _oakButtonStyle = new GUIStyle(GUI.skin.button)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _tabTex, textColor = ColParchment },
+                hover = { background = _tabHoverTex, textColor = ColBrightGold },
+                active = { background = _tabActiveTex, textColor = ColBrightGold }
             };
 
             _tabButtonStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = 13,
                 fontStyle = FontStyle.Bold,
-                normal = { background = _tabTex, textColor = Color.white },
-                hover = { background = _tabActiveTex, textColor = Color.white }
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _tabTex, textColor = ColParchment },
+                hover = { background = _tabHoverTex, textColor = ColBrightGold },
+                active = { background = _tabActiveTex, textColor = ColBrightGold }
             };
 
             _tabActiveStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = 13,
                 fontStyle = FontStyle.Bold,
-                normal = { background = _tabActiveTex, textColor = Color.white },
-                hover = { background = _tabActiveTex, textColor = Color.white }
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _tabActiveTex, textColor = ColBrightGold },
+                hover = { background = _tabActiveTex, textColor = ColBrightGold },
+                active = { background = _tabActiveTex, textColor = ColBrightGold }
             };
 
             _primaryBtnStyle = new GUIStyle(GUI.skin.button)
             {
-                fontSize = 14,
+                fontSize = 13,
                 fontStyle = FontStyle.Bold,
-                normal = { background = _primaryTex, textColor = Color.white },
-                hover = { background = _primaryTex, textColor = Color.white }
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _primaryTex, textColor = ColParchment },
+                hover = { background = _primaryHoverTex, textColor = Color.white },
+                active = { background = _primaryHoverTex, textColor = Color.white }
             };
 
             _dangerBtnStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = 13,
                 fontStyle = FontStyle.Bold,
-                normal = { background = _dangerTex, textColor = Color.white },
-                hover = { background = _dangerTex, textColor = Color.white }
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _dangerTex, textColor = ColParchment },
+                hover = { background = _dangerHoverTex, textColor = Color.white },
+                active = { background = _dangerHoverTex, textColor = Color.white }
+            };
+
+            _toggleStyle = new GUIStyle(GUI.skin.toggle)
+            {
+                fontSize = 12,
+                normal = { textColor = ColParchment },
+                onNormal = { textColor = ColBrightGold },
+                hover = { textColor = ColBrightGold },
+                onHover = { textColor = ColBrightGold }
+            };
+
+            _textFieldStyle = new GUIStyle(GUI.skin.textField)
+            {
+                fontSize = 12,
+                border = new RectOffset(2, 2, 2, 2),
+                padding = new RectOffset(6, 6, 4, 4),
+                normal = { background = _fieldTex, textColor = ColParchment },
+                hover = { background = _fieldTex, textColor = ColParchment },
+                active = { background = _fieldTex, textColor = ColBrightGold },
+                focused = { background = _fieldTex, textColor = ColBrightGold }
             };
 
             _mutedLabelStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 12,
                 wordWrap = true,
-                normal = { textColor = new Color(0.84f, 0.85f, 0.88f, 0.95f) }
+                normal = { textColor = ColMutedParchment }
             };
 
             _valueLabelStyle = new GUIStyle(GUI.skin.label)
@@ -1231,21 +1349,21 @@ namespace ValheimDeathrun.UI
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 13,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.55f, 0.94f, 1.0f, 1f) }
+                normal = { textColor = ColBrightGold }
             };
 
             _mutexOkStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(0.52f, 0.95f, 0.58f, 1f) }
+                normal = { textColor = ColStatusOk }
             };
 
             _mutexWarnStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = new Color(1.0f, 0.45f, 0.35f, 1f) }
+                normal = { textColor = ColStatusWarn }
             };
         }
 
@@ -1254,6 +1372,27 @@ namespace ValheimDeathrun.UI
             var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
             tex.hideFlags = HideFlags.HideAndDontSave;
             tex.SetPixel(0, 0, color);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D MakeBorderedTexture(Color fillColor, Color borderColor)
+        {
+            const int size = 8;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            tex.filterMode = FilterMode.Point;
+            tex.wrapMode = TextureWrapMode.Clamp;
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    bool isBorder = x == 0 || y == 0 || x == size - 1 || y == size - 1;
+                    tex.SetPixel(x, y, isBorder ? borderColor : fillColor);
+                }
+            }
+
             tex.Apply();
             return tex;
         }

@@ -53,9 +53,11 @@ namespace ValheimDeathrun.Arena
         public float CurrentHandleAngleDeg => _currentAngleDeg;
 
         private Transform _armPivot;
-        private Renderer _glowRenderer;
-        private Renderer _plinthRenderer;
-        private readonly List<Material> _ownedMaterials = new List<Material>(4);
+        private Light _stateLight;
+        private ParticleSystem _stateMotes;
+        private LineRenderer _fallbackHandleLine;
+        private readonly List<Material> _tintedMaterials = new List<Material>(8);
+        private readonly List<Material> _ownedMaterials = new List<Material>(8);
 
         private float _currentAngleDeg = ReadyHandleAngleDeg;
         private float _targetAngleDeg = ReadyHandleAngleDeg;
@@ -102,6 +104,7 @@ namespace ValheimDeathrun.Arena
 
         private void OnDestroy()
         {
+            _tintedMaterials.Clear();
             for (int i = 0; i < _ownedMaterials.Count; i++)
             {
                 if (_ownedMaterials[i] != null)
@@ -190,79 +193,191 @@ namespace ValheimDeathrun.Arena
 
             _geometryBuilt = true;
 
-            Material plinthMat = CreateOwnedMaterial(new Color(0.20f, 0.22f, 0.25f, 1f));
-            Material shaftMat = CreateOwnedMaterial(new Color(0.36f, 0.24f, 0.14f, 1f));
-            Material pommelMat = CreateOwnedMaterial(new Color(0.22f, 0.95f, 0.45f, 1f));
+            // Ensure a clean collider stays on the unscaled root for Hoverable / Interactable raycasts
+            if (GetComponent<Collider>() == null)
+            {
+                BoxCollider rootCol = gameObject.AddComponent<BoxCollider>();
+                rootCol.center = new Vector3(0f, 0.65f, 0f);
+                rootCol.size = new Vector3(0.60f, 1.35f, 0.60f);
+            }
 
-            // Base stone/iron plinth (collider stays on unscaled root)
-            GameObject plinth = CreateVisualChild(
-                PrimitiveType.Cube,
-                "LeverPlinth",
+            // Base Valheim plinth (zero-ZDO stripped)
+            string plinthPrefabName;
+            GameObject plinth = TrapController.TryInstantiateStrippedVisual(
+                new[] { "stone_pillar", "wood_beam", "piece_groundtorch_wood" },
                 transform,
-                new Vector3(0f, 0.34f, 0f),
-                new Vector3(0.46f, 0.68f, 0.46f),
-                plinthMat);
-            _plinthRenderer = plinth != null ? plinth.GetComponent<Renderer>() : null;
+                Vector3.zero,
+                Quaternion.identity,
+                Vector3.one,
+                out plinthPrefabName);
+            if (plinth != null)
+            {
+                plinth.name = "LeverPlinth";
+                if (string.Equals(plinthPrefabName, "stone_pillar", StringComparison.OrdinalIgnoreCase))
+                {
+                    plinth.transform.localScale = new Vector3(0.42f, 0.34f, 0.42f);
+                }
+                else if (string.Equals(plinthPrefabName, "wood_beam", StringComparison.OrdinalIgnoreCase))
+                {
+                    plinth.transform.localPosition = new Vector3(0f, 0.32f, 0f);
+                    plinth.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    plinth.transform.localScale = new Vector3(0.36f, 0.36f, 0.36f);
+                }
+                else
+                {
+                    plinth.transform.localScale = new Vector3(0.55f, 0.42f, 0.55f);
+                }
+            }
 
-            // Unscaled pivot at top of plinth so X-rotation never shears the shaft
+            // Unscaled pivot at top of plinth so X-rotation never shears the handle
             var pivotObj = new GameObject("LeverHandlePivot");
             pivotObj.transform.SetParent(transform, false);
             pivotObj.transform.localPosition = new Vector3(0f, 0.64f, 0f);
             pivotObj.transform.localRotation = Quaternion.Euler(_currentAngleDeg, 0f, 0f);
             _armPivot = pivotObj.transform;
 
-            // Lever shaft
-            CreateVisualChild(
-                PrimitiveType.Cylinder,
-                "LeverHandleShaft",
+            // Real stripped Valheim lever / torch arm mounted to the pivoting handle transform
+            string handlePrefabName;
+            GameObject handle = TrapController.TryInstantiateStrippedVisual(
+                new[] { "dvergrprops_lever", "piece_walltorch", "piece_groundtorch_wood", "wood_beam" },
                 _armPivot,
-                new Vector3(0f, 0.38f, 0f),
-                new Vector3(0.09f, 0.38f, 0.09f),
-                shaftMat);
+                Vector3.zero,
+                Quaternion.identity,
+                Vector3.one,
+                out handlePrefabName);
+            if (handle != null)
+            {
+                handle.name = "LeverHandleShaft";
+                if (string.Equals(handlePrefabName, "dvergrprops_lever", StringComparison.OrdinalIgnoreCase))
+                {
+                    handle.transform.localScale = Vector3.one * 0.78f;
+                }
+                else if (string.Equals(handlePrefabName, "piece_walltorch", StringComparison.OrdinalIgnoreCase))
+                {
+                    handle.transform.localPosition = new Vector3(0f, 0.12f, 0f);
+                    handle.transform.localScale = Vector3.one * 0.82f;
+                }
+                else if (string.Equals(handlePrefabName, "piece_groundtorch_wood", StringComparison.OrdinalIgnoreCase))
+                {
+                    handle.transform.localScale = Vector3.one * 0.52f;
+                }
+                else
+                {
+                    handle.transform.localPosition = new Vector3(0f, 0.38f, 0f);
+                    handle.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    handle.transform.localScale = new Vector3(0.40f, 0.32f, 0.32f);
+                }
+            }
+            else
+            {
+                // Non-primitive LineRenderer fallback handle so the pivot swing remains readable
+                var lineObj = new GameObject("LeverHandleShaftFallback");
+                lineObj.transform.SetParent(_armPivot, false);
+                LineRenderer lr = lineObj.AddComponent<LineRenderer>();
+                lr.useWorldSpace = false;
+                lr.positionCount = 2;
+                lr.SetPosition(0, Vector3.zero);
+                lr.SetPosition(1, new Vector3(0f, 0.78f, 0f));
+                lr.startWidth = 0.09f;
+                lr.endWidth = 0.13f;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                lr.receiveShadows = false;
+                Material lineMat = CreateOwnedMaterial(new Color(0.22f, 0.95f, 0.45f, 1f));
+                if (lineMat != null)
+                {
+                    lr.sharedMaterial = lineMat;
+                }
 
-            // Glowing rune crystal pommel
-            GameObject pommel = CreateVisualChild(
-                PrimitiveType.Sphere,
-                "LeverRunePommel",
-                _armPivot,
-                new Vector3(0f, 0.80f, 0f),
-                new Vector3(0.25f, 0.25f, 0.25f),
-                pommelMat);
-            _glowRenderer = pommel != null ? pommel.GetComponent<Renderer>() : null;
+                _fallbackHandleLine = lr;
+            }
+
+            // Glowing rune crown at tip of pivoting arm (stripped Valheim core + Light + ParticleSystem)
+            var pommelRoot = new GameObject("LeverRunePommel");
+            pommelRoot.transform.SetParent(_armPivot, false);
+            pommelRoot.transform.localPosition = new Vector3(0f, 0.80f, 0f);
+
+            string pommelPrefabName;
+            GameObject pommelVisual = TrapController.TryInstantiateStrippedVisual(
+                new[] { "SurtlingCore", "piece_groundtorch_blue", "piece_groundtorch_green" },
+                pommelRoot.transform,
+                Vector3.zero,
+                Quaternion.identity,
+                Vector3.one,
+                out pommelPrefabName);
+            if (pommelVisual != null)
+            {
+                pommelVisual.transform.localScale = string.Equals(pommelPrefabName, "SurtlingCore", StringComparison.OrdinalIgnoreCase)
+                    ? (Vector3.one * 0.95f)
+                    : (Vector3.one * 0.28f);
+                CollectOwnedTintMaterials(pommelVisual);
+            }
+
+            Light stateLight = pommelRoot.AddComponent<Light>();
+            stateLight.type = LightType.Point;
+            stateLight.color = new Color(0.22f, 0.95f, 0.45f);
+            stateLight.range = 3.8f;
+            stateLight.intensity = 2.0f;
+            _stateLight = stateLight;
+
+            ParticleSystem motes = pommelRoot.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = motes.main;
+            main.loop = true;
+            main.startLifetime = 0.75f;
+            main.startSpeed = 0.55f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.11f);
+            main.startColor = new Color(0.22f, 0.95f, 0.45f, 0.95f);
+            main.maxParticles = 32;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+
+            ParticleSystem.EmissionModule emission = motes.emission;
+            emission.enabled = true;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(12f);
+
+            ParticleSystem.ShapeModule shape = motes.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.14f;
+
+            ParticleSystemRenderer psr = pommelRoot.GetComponent<ParticleSystemRenderer>();
+            Material moteMat = CreateOwnedMaterial(new Color(0.22f, 0.95f, 0.45f, 0.95f));
+            if (psr != null && moteMat != null)
+            {
+                psr.sharedMaterial = moteMat;
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
+                _tintedMaterials.Add(moteMat);
+            }
+
+            _stateMotes = motes;
         }
 
-        private GameObject CreateVisualChild(
-            PrimitiveType type,
-            string childName,
-            Transform parent,
-            Vector3 localPos,
-            Vector3 localScale,
-            Material mat)
+        private void CollectOwnedTintMaterials(GameObject visualRoot)
         {
-            GameObject child = GameObject.CreatePrimitive(type);
-            child.name = childName;
-            Collider col = child.GetComponent<Collider>();
-            if (col != null)
+            if (visualRoot == null)
             {
-                UnityEngine.Object.Destroy(col);
+                return;
             }
 
-            child.transform.SetParent(parent, false);
-            child.transform.localPosition = localPos;
-            child.transform.localScale = localScale;
-
-            Renderer rend = child.GetComponent<Renderer>();
-            if (rend != null && mat != null)
+            Renderer[] renderers = visualRoot.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
             {
-                rend.sharedMaterial = mat;
-            }
+                Renderer rend = renderers[i];
+                if (rend == null || rend.sharedMaterial == null)
+                {
+                    continue;
+                }
 
-            return child;
+                var copy = new Material(rend.sharedMaterial);
+                copy.hideFlags = HideFlags.HideAndDontSave;
+                rend.sharedMaterial = copy;
+                _ownedMaterials.Add(copy);
+                _tintedMaterials.Add(copy);
+            }
         }
 
         private Material CreateOwnedMaterial(Color color)
         {
-            Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Hidden/Internal-Colored");
+            Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard") ?? Shader.Find("Hidden/Internal-Colored");
             if (shader == null)
             {
                 return null;
@@ -283,35 +398,69 @@ namespace ValheimDeathrun.Arena
             }
 
             Color stateColor;
+            float lightIntensity;
             if (IsSpent)
             {
                 stateColor = new Color(0.35f, 0.35f, 0.35f);
+                lightIntensity = 0.45f;
             }
             else if (IsTelegraphing)
             {
                 stateColor = new Color(1.0f, 0.85f, 0.15f);
+                lightIntensity = 2.8f;
             }
             else if (IsActive)
             {
                 stateColor = new Color(1.0f, 0.25f, 0.18f);
+                lightIntensity = 3.2f;
             }
             else if (CooldownRemaining > 0.05f)
             {
                 stateColor = new Color(0.95f, 0.52f, 0.15f);
+                lightIntensity = 1.4f;
             }
             else
             {
                 stateColor = new Color(0.22f, 0.95f, 0.45f);
+                lightIntensity = 2.1f;
             }
 
-            if (_glowRenderer != null && _glowRenderer.sharedMaterial != null)
+            if (_stateLight != null)
             {
-                _glowRenderer.sharedMaterial.color = stateColor;
+                _stateLight.color = stateColor;
+                _stateLight.intensity = lightIntensity;
             }
 
-            if (_plinthRenderer != null && _plinthRenderer.sharedMaterial != null)
+            if (_stateMotes != null)
             {
-                _plinthRenderer.sharedMaterial.color = Color.Lerp(new Color(0.18f, 0.20f, 0.23f), stateColor, 0.18f);
+                ParticleSystem.MainModule main = _stateMotes.main;
+                main.startColor = new Color(stateColor.r, stateColor.g, stateColor.b, IsSpent ? 0.35f : 0.95f);
+            }
+
+            if (_fallbackHandleLine != null)
+            {
+                _fallbackHandleLine.startColor = Color.Lerp(new Color(0.36f, 0.24f, 0.14f, 1f), stateColor, 0.25f);
+                _fallbackHandleLine.endColor = stateColor;
+            }
+
+            for (int i = 0; i < _tintedMaterials.Count; i++)
+            {
+                Material mat = _tintedMaterials[i];
+                if (mat == null)
+                {
+                    continue;
+                }
+
+                if (mat.HasProperty("_Color"))
+                {
+                    mat.color = stateColor;
+                }
+
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.EnableKeyword("_EMISSION");
+                    mat.SetColor("_EmissionColor", stateColor * (IsSpent ? 0.2f : 1.3f));
+                }
             }
         }
     }
@@ -2214,6 +2363,215 @@ namespace ValheimDeathrun.Arena
             return playerId != 0L ? "local_" + playerId : "local_host";
         }
 
+        private static GameObject _visualStagingHolder;
+
+        private sealed class TelegraphMaterialCleanup : MonoBehaviour
+        {
+            private readonly List<Material> _materials = new List<Material>(4);
+
+            public void Track(Material mat)
+            {
+                if (mat != null)
+                {
+                    _materials.Add(mat);
+                }
+            }
+
+            private void OnDestroy()
+            {
+                for (int i = 0; i < _materials.Count; i++)
+                {
+                    if (_materials[i] != null)
+                    {
+                        UnityEngine.Object.Destroy(_materials[i]);
+                    }
+                }
+
+                _materials.Clear();
+            }
+        }
+
+        private static Transform EnsureVisualStagingHolder()
+        {
+            if (_visualStagingHolder == null)
+            {
+                _visualStagingHolder = new GameObject("Deathrun_TrapVisualStaging");
+                _visualStagingHolder.hideFlags = HideFlags.HideAndDontSave;
+                _visualStagingHolder.SetActive(false);
+                UnityEngine.Object.DontDestroyOnLoad(_visualStagingHolder);
+            }
+            else if (_visualStagingHolder.activeSelf)
+            {
+                _visualStagingHolder.SetActive(false);
+            }
+
+            return _visualStagingHolder.transform;
+        }
+
+        internal static GameObject TryInstantiateStrippedVisual(
+            string[] candidateNames,
+            Transform parent,
+            Vector3 localPos,
+            Quaternion localRot,
+            Vector3 localScale,
+            out string resolvedName)
+        {
+            resolvedName = null;
+            if (GUIManager.IsHeadless() || candidateNames == null || candidateNames.Length == 0)
+            {
+                return null;
+            }
+
+            GameObject prefab = null;
+            for (int i = 0; i < candidateNames.Length; i++)
+            {
+                string candidate = candidateNames[i];
+                if (string.IsNullOrEmpty(candidate))
+                {
+                    continue;
+                }
+
+                if (ZNetScene.instance != null)
+                {
+                    prefab = ZNetScene.instance.GetPrefab(candidate);
+                }
+
+                if (prefab == null && ObjectDB.instance != null)
+                {
+                    prefab = ObjectDB.instance.GetItemPrefab(candidate);
+                }
+
+                if (prefab != null)
+                {
+                    resolvedName = candidate;
+                    break;
+                }
+            }
+
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            Transform staging = EnsureVisualStagingHolder();
+            GameObject clone = null;
+            bool prevForceDisable = ZNetView.m_forceDisableInit;
+            ZNetView.m_forceDisableInit = true;
+            try
+            {
+                clone = UnityEngine.Object.Instantiate(prefab, Vector3.zero, Quaternion.identity, staging);
+                if (clone != null)
+                {
+                    StripZeroZdoVisualPrefabImmediate(clone);
+                    clone.transform.SetParent(parent, false);
+                    clone.transform.localPosition = localPos;
+                    clone.transform.localRotation = localRot;
+                    clone.transform.localScale = localScale;
+                    clone.SetActive(true);
+                }
+            }
+            finally
+            {
+                ZNetView.m_forceDisableInit = prevForceDisable;
+            }
+
+            return clone;
+        }
+
+        private static void StripZeroZdoVisualPrefabImmediate(GameObject root)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            StripComponentsImmediate<RandomMaterialValues>(root);
+            StripComponentsImmediate<MaterialVariation>(root);
+            StripComponentsImmediate<EffectArea>(root);
+            StripComponentsImmediate<CinderSpawner>(root);
+
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
+                {
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
+                }
+            }
+
+            StripComponentsImmediate<SmokeSpawner>(root);
+            StripComponentsImmediate<ParticleMist>(root);
+            StripComponentsImmediate<StationExtension>(root);
+            StripComponentsImmediate<RuneStone>(root);
+            StripComponentsImmediate<PrivateArea>(root);
+            StripComponentsImmediate<TeleportWorld>(root);
+            StripComponentsImmediate<Container>(root);
+            StripComponentsImmediate<ArmorStand>(root);
+            StripComponentsImmediate<ItemStand>(root);
+            StripComponentsImmediate<ItemDrop>(root);
+            StripComponentsImmediate<Switch>(root);
+            StripComponentsImmediate<Demister>(root);
+            StripComponentsImmediate<WispSpawner>(root);
+            StripComponentsImmediate<TimedDestruction>(root);
+            StripComponentsImmediate<StaticPhysics>(root);
+            StripComponentsImmediate<Floating>(root);
+            StripComponentsImmediate<ZSyncAnimation>(root);
+            StripComponentsImmediate<ZSFX>(root);
+            StripComponentsImmediate<WearNTear>(root);
+            StripComponentsImmediate<Piece>(root);
+            StripComponentsImmediate<ZSyncTransform>(root);
+            StripComponentsImmediate<ZNetView>(root);
+            StripComponentsImmediate<Joint>(root);
+            StripComponentsImmediate<Collider>(root);
+            StripComponentsImmediate<Rigidbody>(root);
+
+            Animator[] animators = root.GetComponentsInChildren<Animator>(true);
+            for (int i = 0; i < animators.Length; i++)
+            {
+                if (animators[i] != null)
+                {
+                    animators[i].fireEvents = false;
+                    animators[i].applyRootMotion = false;
+                }
+            }
+        }
+
+        private static void StripComponentsImmediate<T>(GameObject root) where T : Component
+        {
+            T[] found = root.GetComponentsInChildren<T>(true);
+            for (int i = 0; i < found.Length; i++)
+            {
+                if (found[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(found[i]);
+                }
+            }
+        }
+
+        private static Material CreateTelegraphMaterial(Color color, TelegraphMaterialCleanup cleanup)
+        {
+            Shader shader = Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended")
+                            ?? Shader.Find("Unlit/Color")
+                            ?? Shader.Find("Standard");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(shader);
+            mat.hideFlags = HideFlags.HideAndDontSave;
+            mat.color = color;
+            cleanup?.Track(mat);
+            return mat;
+        }
+
         private static void SpawnTelegraphVisual(TrapRuntimeStation station)
         {
             ClearTelegraphVisual(station);
@@ -2223,26 +2581,103 @@ namespace ValheimDeathrun.Arena
             }
 
             bool isThor = station.Def.Archetype == TrapArchetype.ThorObliteratorStrike;
-            GameObject beacon = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            beacon.name = "Deathrun_TrapTelegraph_" + station.TrapId;
-            beacon.transform.position = station.EffectWorldPos + new Vector3(0f, isThor ? 6.0f : 1.5f, 0f);
-            beacon.transform.localScale = isThor
-                ? new Vector3(2.4f, 6.0f, 2.4f)
-                : new Vector3(1.6f, 1.5f, 1.6f);
+            Color beaconColor = isThor
+                ? new Color(0.35f, 0.85f, 1.0f, 0.90f)
+                : new Color(1.0f, 0.72f, 0.12f, 0.90f);
 
-            Collider col = beacon.GetComponent<Collider>();
-            if (col != null)
+            var beacon = new GameObject("Deathrun_TrapTelegraph_" + station.TrapId);
+            beacon.hideFlags = HideFlags.HideAndDontSave;
+            beacon.transform.position = station.EffectWorldPos;
+            TelegraphMaterialCleanup cleanup = beacon.AddComponent<TelegraphMaterialCleanup>();
+
+            // 1. Real zero-ZDO stripped Valheim beacon anchor + mythic activation VFX
+            string anchorName;
+            string[] anchorCandidates = isThor
+                ? new[] { "piece_groundtorch_blue", "guard_stone", "piece_groundtorch_green" }
+                : new[] { "piece_groundtorch_green", "guard_stone", "piece_groundtorch_blue" };
+            TryInstantiateStrippedVisual(
+                anchorCandidates,
+                beacon.transform,
+                Vector3.zero,
+                Quaternion.identity,
+                isThor ? new Vector3(1.15f, 1.15f, 1.15f) : new Vector3(0.90f, 0.90f, 0.90f),
+                out anchorName);
+
+            string fxName;
+            TryInstantiateStrippedVisual(
+                new[] { "fx_GP_Activation", "vfx_LevelUp" },
+                beacon.transform,
+                new Vector3(0f, 0.25f, 0f),
+                Quaternion.identity,
+                Vector3.one,
+                out fxName);
+
+            // 2. Vertical LineRenderer sky-beam fallback/enhancement
+            var beamObj = new GameObject("TelegraphBeamLine");
+            beamObj.hideFlags = HideFlags.HideAndDontSave;
+            beamObj.transform.SetParent(beacon.transform, false);
+            LineRenderer lr = beamObj.AddComponent<LineRenderer>();
+            lr.useWorldSpace = false;
+            lr.positionCount = 2;
+            lr.SetPosition(0, new Vector3(0f, 0.15f, 0f));
+            lr.SetPosition(1, new Vector3(0f, isThor ? 12.0f : 3.8f, 0f));
+            lr.startWidth = isThor ? 1.25f : 0.72f;
+            lr.endWidth = isThor ? 0.35f : 0.22f;
+            lr.startColor = beaconColor;
+            lr.endColor = new Color(beaconColor.r, beaconColor.g, beaconColor.b, 0.08f);
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            Material beamMat = CreateTelegraphMaterial(beaconColor, cleanup);
+            if (beamMat != null)
             {
-                col.enabled = false;
+                lr.sharedMaterial = beamMat;
             }
 
-            Renderer rend = beacon.GetComponent<Renderer>();
-            if (rend != null && rend.material != null)
+            // 3. Rising telegraph sparks ParticleSystem
+            var sparksObj = new GameObject("TelegraphSparks");
+            sparksObj.hideFlags = HideFlags.HideAndDontSave;
+            sparksObj.transform.SetParent(beacon.transform, false);
+            sparksObj.transform.localPosition = new Vector3(0f, 0.25f, 0f);
+            sparksObj.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            ParticleSystem ps = sparksObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = isThor ? 1.4f : 0.9f;
+            main.startSpeed = isThor ? 5.5f : 2.6f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.20f);
+            main.startColor = beaconColor;
+            main.maxParticles = 64;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(isThor ? 32f : 20f);
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 8f;
+            shape.radius = isThor ? 1.15f : 0.75f;
+
+            ParticleSystemRenderer psr = sparksObj.GetComponent<ParticleSystemRenderer>();
+            Material sparkMat = CreateTelegraphMaterial(beaconColor, cleanup);
+            if (psr != null && sparkMat != null)
             {
-                rend.material.color = isThor
-                    ? new Color(0.35f, 0.85f, 1.0f)
-                    : new Color(1.0f, 0.72f, 0.12f);
+                psr.sharedMaterial = sparkMat;
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
             }
+
+            // 4. High-visibility telegraph point Light
+            var lightObj = new GameObject("TelegraphLight");
+            lightObj.hideFlags = HideFlags.HideAndDontSave;
+            lightObj.transform.SetParent(beacon.transform, false);
+            lightObj.transform.localPosition = new Vector3(0f, isThor ? 2.4f : 1.4f, 0f);
+            Light lightComp = lightObj.AddComponent<Light>();
+            lightComp.type = LightType.Point;
+            lightComp.color = new Color(beaconColor.r, beaconColor.g, beaconColor.b, 1f);
+            lightComp.range = isThor ? 10.0f : 6.5f;
+            lightComp.intensity = isThor ? 3.4f : 2.4f;
 
             station.TelegraphBeacon = beacon;
         }

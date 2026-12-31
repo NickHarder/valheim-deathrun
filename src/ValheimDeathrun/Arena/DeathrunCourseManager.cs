@@ -367,6 +367,8 @@ namespace ValheimDeathrun.Arena
         public static Action<Player> OnSurvivorUsedArsenalCrate;
         public static Action<Player, DerbyPowerupType, int, int, int> OnDerbyPowerupCollected;
 
+        public const float GlacierFloeTileSpacing = 2.35f;
+
         private static readonly List<ZDOID> ActiveCourseZdoIds = new List<ZDOID>(256);
         private static readonly List<GameObject> ActiveLocalObjects = new List<GameObject>(128);
         private static readonly List<Vector3> ActiveSiegeApproachPortals = new List<Vector3>(8);
@@ -376,6 +378,24 @@ namespace ValheimDeathrun.Arena
         private static readonly Dictionary<int, GameObject> DerbyPowerupObjects = new Dictionary<int, GameObject>(64);
         private static readonly Dictionary<string, RemoteCustomCourseEntry> RemoteCustomCourses =
             new Dictionary<string, RemoteCustomCourseEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly RaycastHit[] PropSnapHitScratch = new RaycastHit[16];
+        private static readonly Collider[] PropWallOverlapScratch = new Collider[12];
+        private static readonly HashSet<string> BlueprintFloorPrefabs =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "stone_floor",
+                "stone_floor_2x2",
+                "Piece_grausten_floor_2x2",
+                "grausten_floor_2x2",
+                "Piece_grausten_floor_4x4",
+                "blackmarble_floor",
+                "blackmarble_floor_large",
+                "wood_floor",
+                "wood_floor_1x1",
+                "ashwood_floor",
+                "piece_icecube",
+                "iron_grate"
+            };
 
         private static int _nextCourseInstanceId = 1;
         private static bool _hasForcedEnvironment;
@@ -384,10 +404,27 @@ namespace ValheimDeathrun.Arena
         private static GameObject _stagingHolder;
         private static GameObject _derbyGridRoot;
         private static GameObject _diegeticDecorRoot;
+        private static Material _fallbackParticleMaterial;
         private static ValkyrieExtractionPortal _activeExtractionPortal;
 
         public static IReadOnlyList<GrapplingPoint> ActiveGrapples => ActiveGrapplePoints;
         public static IReadOnlyList<Vector3> SiegeApproachPortals => ActiveSiegeApproachPortals;
+
+        public static float GetActiveDerbyTileSpacing()
+        {
+            return IsGlacierFloeSpleefActive()
+                ? GlacierFloeTileSpacing
+                : DerbyGridSimulation.DefaultTileSpacing;
+        }
+
+        private static bool IsGlacierFloeSpleefActive(CourseSidecarData sidecarOverride = null)
+        {
+            CourseSidecarData sidecar = sidecarOverride ?? ActiveCourse;
+            bool isShatterRink = sidecar != null &&
+                                 string.Equals(sidecar.CourseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
+            bool isSpleefMode = DeathrunStateMachine.CurrentMode == DeathrunGameMode.RunicSpleef;
+            return isShatterRink || isSpleefMode;
+        }
 
         public static Vector3 ToWorld(Vec3Data localOffset)
         {
@@ -739,9 +776,37 @@ namespace ValheimDeathrun.Arena
 
             if (!placement.IsOpenWorldSiege)
             {
+                bool snapOutdoorYardProps =
+                    placement.PlacementKind == DeathrunPlacementKind.GroundedLand ||
+                    placement.PlacementKind == DeathrunPlacementKind.CoastalFjordViaduct;
+
+                var deferredYardProps = snapOutdoorYardProps ? new List<BlueprintPieceRow>(16) : null;
+                var floorRows = snapOutdoorYardProps ? new List<BlueprintPieceRow>(blueprint.Pieces.Count) : null;
+
+                if (snapOutdoorYardProps)
+                {
+                    for (int i = 0; i < blueprint.Pieces.Count; i++)
+                    {
+                        BlueprintPieceRow row = blueprint.Pieces[i];
+                        if (IsBlueprintFloorPrefab(row.PrefabName))
+                        {
+                            floorRows.Add(row);
+                        }
+                    }
+                }
+
                 for (int i = 0; i < blueprint.Pieces.Count; i++)
                 {
                     BlueprintPieceRow row = blueprint.Pieces[i];
+                    if (snapOutdoorYardProps &&
+                        row.PosY <= 2.0f &&
+                        IsOutdoorNonStructuralYardProp(row.PrefabName) &&
+                        !HasBlueprintFloorBeneath(floorRows, row))
+                    {
+                        deferredYardProps.Add(row);
+                        continue;
+                    }
+
                     Vector3 pos = new Vector3(origin.x + row.PosX, origin.y + row.PosY, origin.z + row.PosZ);
                     Quaternion rot = NormalizeQuaternion(row.RotX, row.RotY, row.RotZ, row.RotW);
 
@@ -771,10 +836,38 @@ namespace ValheimDeathrun.Arena
                         return id;
                     });
 
+                Physics.SyncTransforms();
+
+                if (deferredYardProps != null && deferredYardProps.Count > 0)
+                {
+                    for (int i = 0; i < deferredYardProps.Count; i++)
+                    {
+                        BlueprintPieceRow row = deferredYardProps[i];
+                        Vector3 rawPos = new Vector3(origin.x + row.PosX, origin.y + row.PosY, origin.z + row.PosZ);
+                        Vector3 snappedPos = SnapPropToSurfaceOrGround(rawPos, 0f);
+                        snappedPos = ResolveWallClearYardPosition(snappedPos, origin, 0.55f);
+                        Quaternion rot = NormalizeQuaternion(row.RotX, row.RotY, row.RotZ, row.RotW);
+
+                        GameObject pieceObj = SpawnCoursePieceServer(row.PrefabName, snappedPos, rot, ActiveCourseInstanceId, out ZDOID zdoId);
+                        if (pieceObj != null)
+                        {
+                            spawnedCount++;
+                            if (!zdoId.IsNone())
+                            {
+                                ActiveCourseZdoIds.Add(zdoId);
+                            }
+                        }
+                    }
+                }
+
                 if (placement.PlacementKind == DeathrunPlacementKind.GroundedLand)
                 {
                     DeathrunGroundedLocator.HideOverlappingWorldFoliage(origin);
                 }
+            }
+            else
+            {
+                Physics.SyncTransforms();
             }
 
             // Spawn mode-specific interactables, grapple anchors, checkpoints, and trap stations.
@@ -789,6 +882,7 @@ namespace ValheimDeathrun.Arena
                 if (!GUIManager.IsHeadless() && placement.PlacementKind == DeathrunPlacementKind.CoastalFjordViaduct)
                 {
                     SpawnCoastalViaductNorseArchBanners(sidecar, origin);
+                    SpawnCoastalViaductCliffCrags(sidecar, origin);
                 }
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
@@ -797,8 +891,8 @@ namespace ValheimDeathrun.Arena
                 Vector3 cratePos = origin + new Vector3(0f, 1.0f, 2.0f);
                 if (placement.IsOpenWorldSiege)
                 {
-                    extractPos = SnapToGroundIfAvailable(extractPos, 0.25f);
-                    cratePos = SnapToGroundIfAvailable(cratePos, 0.25f);
+                    extractPos = SnapPropToSurfaceOrGround(extractPos, 0f);
+                    cratePos = SnapPropToSurfaceOrGround(cratePos, 0f);
                 }
 
                 RefreshSiegeApproachPortals(sidecar, origin, placement.PlacementKind, updateSidecarOffsets: true);
@@ -815,9 +909,17 @@ namespace ValheimDeathrun.Arena
                      (int)sidecar.Mode == 4)
             {
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
-                if (!GUIManager.IsHeadless() && placement.PlacementKind == DeathrunPlacementKind.CoastalBayColiseum)
+                if (!GUIManager.IsHeadless())
                 {
-                    SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
+                    if (placement.PlacementKind == DeathrunPlacementKind.CoastalBayColiseum)
+                    {
+                        SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
+                    }
+
+                    if (IsGlacierFloeSpleefActive(sidecar))
+                    {
+                        SpawnGlacierIcebergPerimeterRing(sidecar, origin);
+                    }
                 }
             }
 
@@ -882,6 +984,7 @@ namespace ValheimDeathrun.Arena
             ClearLocalSceneObjects();
             ActiveCourse = sidecar;
             _spawnedInteractablesCourseKey = normalizedKey;
+            Physics.SyncTransforms();
 
             SpawnGrappleAnchors(sidecar, origin);
             SpawnCheckpointMarkers(sidecar, origin);
@@ -898,6 +1001,7 @@ namespace ValheimDeathrun.Arena
                 if (!GUIManager.IsHeadless() && effectivePlacement == DeathrunPlacementKind.CoastalFjordViaduct)
                 {
                     SpawnCoastalViaductNorseArchBanners(sidecar, origin);
+                    SpawnCoastalViaductCliffCrags(sidecar, origin);
                 }
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
@@ -906,8 +1010,8 @@ namespace ValheimDeathrun.Arena
                 Vector3 cratePos = origin + new Vector3(0f, 1.0f, 2.0f);
                 if (DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName))
                 {
-                    extractPos = SnapToGroundIfAvailable(extractPos, 0.25f);
-                    cratePos = SnapToGroundIfAvailable(cratePos, 0.25f);
+                    extractPos = SnapPropToSurfaceOrGround(extractPos, 0f);
+                    cratePos = SnapPropToSurfaceOrGround(cratePos, 0f);
                 }
                 else if (origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY)
                 {
@@ -928,9 +1032,17 @@ namespace ValheimDeathrun.Arena
                      (int)sidecar.Mode == 4)
             {
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
-                if (!GUIManager.IsHeadless() && effectivePlacement == DeathrunPlacementKind.CoastalBayColiseum)
+                if (!GUIManager.IsHeadless())
                 {
-                    SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
+                    if (effectivePlacement == DeathrunPlacementKind.CoastalBayColiseum)
+                    {
+                        SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
+                    }
+
+                    if (IsGlacierFloeSpleefActive(sidecar))
+                    {
+                        SpawnGlacierIcebergPerimeterRing(sidecar, origin);
+                    }
                 }
             }
         }
@@ -1208,15 +1320,20 @@ namespace ValheimDeathrun.Arena
             _derbyGridRoot = new GameObject("Deathrun_DerbyGridRoot");
             _derbyGridRoot.transform.position = origin;
 
-            bool isShatterRink = ActiveCourse != null &&
-                                 string.Equals(ActiveCourse.CourseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
+            bool isGlacierSpleef = IsGlacierFloeSpleefActive();
+            float tileSpacing = isGlacierSpleef
+                ? GlacierFloeTileSpacing
+                : DerbyGridSimulation.DefaultTileSpacing;
 
-            GameObject ashstonePrefab = ResolveCoursePrefab("Piece_grausten_floor_2x2")
-                                        ?? ResolveCoursePrefab("stone_floor_2x2")
-                                        ?? ResolveCoursePrefab("wood_floor");
-            GameObject icePrefab = isShatterRink
+            GameObject ashstonePrefab = isGlacierSpleef
+                ? null
+                : (ResolveCoursePrefab("Piece_grausten_floor_2x2")
+                   ?? ResolveCoursePrefab("stone_floor_2x2")
+                   ?? ResolveCoursePrefab("wood_floor"));
+            GameObject icePrefab = isGlacierSpleef
                 ? (ResolveCoursePrefab("piece_icecube")
                    ?? ResolveCoursePrefab("stone_floor_2x2")
+                   ?? ResolveCoursePrefab("stone_floor")
                    ?? ResolveCoursePrefab("wood_floor"))
                 : (ResolveCoursePrefab("stone_floor_2x2")
                    ?? ResolveCoursePrefab("stone_floor")
@@ -1244,20 +1361,36 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
-                    GameObject chosenPrefab = cell.IsAshstone
-                        ? (ashstonePrefab ?? icePrefab)
-                        : (icePrefab ?? ashstonePrefab);
+                    // For Runic Spleef / DeepNorthShatterRink, EVERY tile uses a uniform snow/ice
+                    // glacier floe visual (ZERO dark Piece_grausten mismatch blocks!).
+                    GameObject chosenPrefab = isGlacierSpleef
+                        ? icePrefab
+                        : (cell.IsAshstone ? (ashstonePrefab ?? icePrefab) : (icePrefab ?? ashstonePrefab));
                     if (chosenPrefab == null)
                     {
                         continue;
                     }
 
-                    Vector3 worldPos = new Vector3(
-                        origin.x + ((cell.Col - halfCol) * DerbyGridSimulation.DefaultTileSpacing),
-                        origin.y + ((sim.Tiers - 1 - cell.Tier) * DerbyGridSimulation.DefaultTierSpacingY),
-                        origin.z + ((cell.Row - halfRow) * DerbyGridSimulation.DefaultTileSpacing));
+                    ComputeDerbyTileTransform(
+                        cell.Tier,
+                        cell.Row,
+                        cell.Col,
+                        sim.Tiers,
+                        halfRow,
+                        halfCol,
+                        origin,
+                        tileSpacing,
+                        isGlacierSpleef,
+                        out Vector3 worldPos,
+                        out Quaternion worldRot);
 
-                    GameObject tileObj = InstantiateZeroZdoTileCore(chosenPrefab, worldPos, staging, _derbyGridRoot.transform);
+                    GameObject tileObj = InstantiateZeroZdoTileCore(
+                        chosenPrefab,
+                        worldPos,
+                        worldRot,
+                        isGlacierSpleef,
+                        staging,
+                        _derbyGridRoot.transform);
                     if (tileObj != null)
                     {
                         int key = PackDerbyTileKey(cell.Tier, cell.Row, cell.Col);
@@ -1392,12 +1525,40 @@ namespace ValheimDeathrun.Arena
                 UnityEngine.Object.Destroy(existing);
             }
 
-            GameObject orb = CreateVisualPrimitive(
-                PrimitiveType.Sphere,
+            Color powerupColor = GetPowerupColor(powerupType);
+            string[] powerupPrefabs;
+            switch (powerupType)
+            {
+                case DerbyPowerupType.ExtraBomb:
+                    powerupPrefabs = new[] { "SurtlingCore", "Ruby", "Crystal" };
+                    break;
+                case DerbyPowerupType.BlastRange:
+                    powerupPrefabs = new[] { "Ruby", "SurtlingCore", "Crystal" };
+                    break;
+                case DerbyPowerupType.SkateSpeed:
+                    powerupPrefabs = new[] { "Crystal", "Ruby", "SurtlingCore" };
+                    break;
+                default:
+                    powerupPrefabs = new[] { "SurtlingCore", "Ruby", "Crystal" };
+                    break;
+            }
+
+            GameObject orb = SpawnZeroZdoValheimProp(
+                powerupPrefabs,
                 new Vector3(tileWorldPos.x, tileWorldPos.y + 1.15f, tileWorldPos.z),
-                new Vector3(0.65f, 0.65f, 0.65f),
-                GetPowerupColor(powerupType),
-                "Deathrun_DerbyPowerup_" + key);
+                Quaternion.identity,
+                new Vector3(1.65f, 1.65f, 1.65f),
+                "Deathrun_DerbyPowerup_" + key,
+                parent: null,
+                stripColliders: false,
+                checkObjectDbItems: true,
+                pointLightColor: powerupColor,
+                lightRange: 5.5f,
+                lightIntensity: 2.15f,
+                lightLocalOffset: Vector3.zero,
+                addFallbackBeaconParticles: true,
+                addFallbackCollider: true,
+                fallbackColliderRadius: 0.48f);
 
             if (orb != null)
             {
@@ -1658,8 +1819,8 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
-            // Strip components that require ZNetView or world simulation BEFORE destroying ZNetView
-            // so Piece_grausten_floor_2x2(Clone) and other zero-ZDO tiles never log "Missing nview".
+            // Strip components that require ZNetView, Rigidbody, or world simulation BEFORE destroying
+            // ZNetView / Rigidbody so zero-ZDO Valheim prefabs never log "Missing nview" or leak ZDOs.
             RandomMaterialValues[] randMatVals = root.GetComponentsInChildren<RandomMaterialValues>(true);
             for (int i = 0; i < randMatVals.Length; i++)
             {
@@ -1696,6 +1857,15 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
+            Floating[] floaters = root.GetComponentsInChildren<Floating>(true);
+            for (int i = 0; i < floaters.Length; i++)
+            {
+                if (floaters[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(floaters[i]);
+                }
+            }
+
             CinderSpawner[] cinderSpawners = root.GetComponentsInChildren<CinderSpawner>(true);
             for (int i = 0; i < cinderSpawners.Length; i++)
             {
@@ -1708,9 +1878,15 @@ namespace ValheimDeathrun.Arena
             Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
             for (int i = 0; i < fireplaces.Length; i++)
             {
-                if (fireplaces[i] != null)
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
                 {
-                    UnityEngine.Object.DestroyImmediate(fireplaces[i]);
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
                 }
             }
 
@@ -1732,7 +1908,97 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
-            // Reverse dependency order: WearNTear -> Piece -> ZSyncTransform -> ZNetView
+            StationExtension[] stationExts = root.GetComponentsInChildren<StationExtension>(true);
+            for (int i = 0; i < stationExts.Length; i++)
+            {
+                if (stationExts[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(stationExts[i]);
+                }
+            }
+
+            RuneStone[] runeStones = root.GetComponentsInChildren<RuneStone>(true);
+            for (int i = 0; i < runeStones.Length; i++)
+            {
+                if (runeStones[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(runeStones[i]);
+                }
+            }
+
+            PrivateArea[] privateAreas = root.GetComponentsInChildren<PrivateArea>(true);
+            for (int i = 0; i < privateAreas.Length; i++)
+            {
+                if (privateAreas[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(privateAreas[i]);
+                }
+            }
+
+            TeleportWorld[] teleports = root.GetComponentsInChildren<TeleportWorld>(true);
+            for (int i = 0; i < teleports.Length; i++)
+            {
+                if (teleports[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(teleports[i]);
+                }
+            }
+
+            Container[] containers = root.GetComponentsInChildren<Container>(true);
+            for (int i = 0; i < containers.Length; i++)
+            {
+                if (containers[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(containers[i]);
+                }
+            }
+
+            ItemDrop[] itemDrops = root.GetComponentsInChildren<ItemDrop>(true);
+            for (int i = 0; i < itemDrops.Length; i++)
+            {
+                if (itemDrops[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(itemDrops[i]);
+                }
+            }
+
+            TimedDestruction[] timedDestructions = root.GetComponentsInChildren<TimedDestruction>(true);
+            for (int i = 0; i < timedDestructions.Length; i++)
+            {
+                if (timedDestructions[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(timedDestructions[i]);
+                }
+            }
+
+            Destructible[] destructibles = root.GetComponentsInChildren<Destructible>(true);
+            for (int i = 0; i < destructibles.Length; i++)
+            {
+                if (destructibles[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(destructibles[i]);
+                }
+            }
+
+            MineRock[] mineRocks = root.GetComponentsInChildren<MineRock>(true);
+            for (int i = 0; i < mineRocks.Length; i++)
+            {
+                if (mineRocks[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(mineRocks[i]);
+                }
+            }
+
+            MineRock5[] mineRocks5 = root.GetComponentsInChildren<MineRock5>(true);
+            for (int i = 0; i < mineRocks5.Length; i++)
+            {
+                if (mineRocks5[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(mineRocks5[i]);
+                }
+            }
+
+            // Reverse dependency order: WearNTear -> Piece -> ZSyncTransform -> ZNetView -> Rigidbody
             WearNTear[] wnts = root.GetComponentsInChildren<WearNTear>(true);
             for (int i = 0; i < wnts.Length; i++)
             {
@@ -1766,6 +2032,15 @@ namespace ValheimDeathrun.Arena
                 if (nviews[i] != null)
                 {
                     UnityEngine.Object.DestroyImmediate(nviews[i]);
+                }
+            }
+
+            Rigidbody[] rigidbodies = root.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < rigidbodies.Length; i++)
+            {
+                if (rigidbodies[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(rigidbodies[i]);
                 }
             }
         }
@@ -1869,12 +2144,93 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
+            PrivateArea[] privateAreas = root.GetComponentsInChildren<PrivateArea>(true);
+            for (int i = 0; i < privateAreas.Length; i++)
+            {
+                if (privateAreas[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(privateAreas[i]);
+                }
+            }
+
+            TeleportWorld[] teleports = root.GetComponentsInChildren<TeleportWorld>(true);
+            for (int i = 0; i < teleports.Length; i++)
+            {
+                if (teleports[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(teleports[i]);
+                }
+            }
+
+            Container[] containers = root.GetComponentsInChildren<Container>(true);
+            for (int i = 0; i < containers.Length; i++)
+            {
+                if (containers[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(containers[i]);
+                }
+            }
+
+            ItemDrop[] itemDrops = root.GetComponentsInChildren<ItemDrop>(true);
+            for (int i = 0; i < itemDrops.Length; i++)
+            {
+                if (itemDrops[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(itemDrops[i]);
+                }
+            }
+
+            TimedDestruction[] timedDestructions = root.GetComponentsInChildren<TimedDestruction>(true);
+            for (int i = 0; i < timedDestructions.Length; i++)
+            {
+                if (timedDestructions[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(timedDestructions[i]);
+                }
+            }
+
+            Floating[] floaters = root.GetComponentsInChildren<Floating>(true);
+            for (int i = 0; i < floaters.Length; i++)
+            {
+                if (floaters[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(floaters[i]);
+                }
+            }
+
             StaticPhysics[] staticPhysics = root.GetComponentsInChildren<StaticPhysics>(true);
             for (int i = 0; i < staticPhysics.Length; i++)
             {
                 if (staticPhysics[i] != null)
                 {
                     UnityEngine.Object.DestroyImmediate(staticPhysics[i]);
+                }
+            }
+
+            Destructible[] destructibles = root.GetComponentsInChildren<Destructible>(true);
+            for (int i = 0; i < destructibles.Length; i++)
+            {
+                if (destructibles[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(destructibles[i]);
+                }
+            }
+
+            MineRock[] mineRocks = root.GetComponentsInChildren<MineRock>(true);
+            for (int i = 0; i < mineRocks.Length; i++)
+            {
+                if (mineRocks[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(mineRocks[i]);
+                }
+            }
+
+            MineRock5[] mineRocks5 = root.GetComponentsInChildren<MineRock5>(true);
+            for (int i = 0; i < mineRocks5.Length; i++)
+            {
+                if (mineRocks5[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(mineRocks5[i]);
                 }
             }
 
@@ -1931,6 +2287,350 @@ namespace ValheimDeathrun.Arena
                     UnityEngine.Object.DestroyImmediate(colliders[i]);
                 }
             }
+        }
+
+        private static GameObject ResolveValheimPropPrefab(string[] candidatePrefabs, bool checkObjectDbItems)
+        {
+            if (candidatePrefabs == null)
+            {
+                return null;
+            }
+
+            for (int i = 0; i < candidatePrefabs.Length; i++)
+            {
+                string name = candidatePrefabs[i];
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                string trimmed = name.Trim();
+                if (checkObjectDbItems && ObjectDB.instance != null)
+                {
+                    GameObject itemPrefab = ObjectDB.instance.GetItemPrefab(trimmed);
+                    if (itemPrefab != null)
+                    {
+                        return itemPrefab;
+                    }
+                }
+
+                GameObject scenePrefab = ResolveCoursePrefab(trimmed);
+                if (scenePrefab != null)
+                {
+                    return scenePrefab;
+                }
+            }
+
+            return null;
+        }
+
+        private static GameObject SpawnZeroZdoValheimProp(
+            string[] candidatePrefabs,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            Vector3 localScale,
+            string objectName,
+            Transform parent = null,
+            bool stripColliders = false,
+            bool checkObjectDbItems = false,
+            Color? pointLightColor = null,
+            float lightRange = 6.5f,
+            float lightIntensity = 1.6f,
+            Vector3? lightLocalOffset = null,
+            bool addFallbackBeaconParticles = false,
+            bool addFallbackCollider = false,
+            float fallbackColliderRadius = 0.65f)
+        {
+            GameObject prefab = ResolveValheimPropPrefab(candidatePrefabs, checkObjectDbItems);
+            GameObject obj = null;
+
+            if (prefab != null)
+            {
+                Transform staging = EnsureStagingHolder();
+                bool prevForceDisable = ZNetView.m_forceDisableInit;
+                ZNetView.m_forceDisableInit = true;
+                try
+                {
+                    obj = UnityEngine.Object.Instantiate(prefab, worldPos, worldRot, staging);
+                    if (obj != null)
+                    {
+                        if (stripColliders)
+                        {
+                            StripDiegeticVisualComponents(obj);
+                        }
+                        else
+                        {
+                            StripNetworkAndStructureComponents(obj);
+                        }
+
+                        obj.name = string.IsNullOrWhiteSpace(objectName) ? prefab.name : objectName;
+                        obj.transform.SetParent(parent, true);
+                        obj.transform.position = worldPos;
+                        obj.transform.rotation = worldRot;
+                        obj.transform.localScale = localScale;
+                        obj.SetActive(true);
+                    }
+                }
+                finally
+                {
+                    ZNetView.m_forceDisableInit = prevForceDisable;
+                }
+
+                if (obj != null && !stripColliders && addFallbackCollider && obj.GetComponentInChildren<Collider>(true) == null)
+                {
+                    SphereCollider col = obj.AddComponent<SphereCollider>();
+                    col.radius = Mathf.Max(0.25f, fallbackColliderRadius);
+                    col.center = new Vector3(0f, col.radius, 0f);
+                }
+            }
+            else
+            {
+                // Fallback when prefab isn't loaded: empty GameObject + Light + ParticleSystem (zero primitive meshes)
+                obj = new GameObject(string.IsNullOrWhiteSpace(objectName) ? "Deathrun_ZeroZdoProp" : objectName);
+                obj.transform.SetParent(parent, false);
+                obj.transform.position = worldPos;
+                obj.transform.rotation = worldRot;
+
+                if (!stripColliders && addFallbackCollider)
+                {
+                    SphereCollider col = obj.AddComponent<SphereCollider>();
+                    col.radius = Mathf.Max(0.25f, fallbackColliderRadius);
+                    col.center = new Vector3(0f, col.radius * 0.65f, 0f);
+                }
+
+                if (!GUIManager.IsHeadless() && addFallbackBeaconParticles)
+                {
+                    AttachFallbackBeaconParticles(obj, pointLightColor ?? new Color(0.95f, 0.82f, 0.35f), 0.32f);
+                }
+            }
+
+            if (obj != null && !GUIManager.IsHeadless() && pointLightColor.HasValue)
+            {
+                var lightObj = new GameObject(obj.name + "_Light");
+                lightObj.transform.SetParent(obj.transform, false);
+                lightObj.transform.localPosition = lightLocalOffset ?? new Vector3(0f, 1.25f, 0f);
+                Light light = lightObj.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.color = pointLightColor.Value;
+                light.range = lightRange;
+                light.intensity = lightIntensity;
+                light.shadows = LightShadows.None;
+            }
+
+            return obj;
+        }
+
+        private static void AttachFallbackBeaconParticles(GameObject host, Color color, float radius)
+        {
+            if (GUIManager.IsHeadless() || host == null)
+            {
+                return;
+            }
+
+            var fxObj = new GameObject(host.name + "_BeaconFx");
+            fxObj.transform.SetParent(host.transform, false);
+            fxObj.transform.localPosition = Vector3.zero;
+
+            ParticleSystem ps = fxObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = 0.85f;
+            main.startSpeed = 0.65f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.16f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(color.r, color.g, color.b, 0.95f),
+                new Color(color.r * 0.7f, color.g * 0.7f, color.b * 0.7f, 0.75f));
+            main.maxParticles = 48;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(14f);
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = Mathf.Max(0.12f, radius);
+
+            ParticleSystemRenderer psr = fxObj.GetComponent<ParticleSystemRenderer>();
+            if (psr != null)
+            {
+                if (_fallbackParticleMaterial == null)
+                {
+                    Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+                    if (shader != null)
+                    {
+                        _fallbackParticleMaterial = new Material(shader);
+                        _fallbackParticleMaterial.hideFlags = HideFlags.HideAndDontSave;
+                        _fallbackParticleMaterial.color = Color.white;
+                    }
+                }
+
+                if (_fallbackParticleMaterial != null)
+                {
+                    psr.sharedMaterial = _fallbackParticleMaterial;
+                }
+
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
+            }
+        }
+
+        private static bool IsBlueprintFloorPrefab(string prefabName)
+        {
+            return !string.IsNullOrWhiteSpace(prefabName) && BlueprintFloorPrefabs.Contains(prefabName.Trim());
+        }
+
+        private static bool IsOutdoorNonStructuralYardProp(string prefabName)
+        {
+            if (string.IsNullOrWhiteSpace(prefabName))
+            {
+                return false;
+            }
+
+            string trimmed = prefabName.Trim();
+            return trimmed.StartsWith("piece_brazier", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("piece_groundtorch", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("piece_dvergr_lantern", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("piece_banner", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("forge_ext", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("wood_dragon", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("piece_chest", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("RuneStone", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "CargoCrate", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "guard_stone", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool HasBlueprintFloorBeneath(List<BlueprintPieceRow> floorRows, BlueprintPieceRow prop)
+        {
+            if (floorRows == null || prop == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < floorRows.Count; i++)
+            {
+                BlueprintPieceRow f = floorRows[i];
+                float dx = f.PosX - prop.PosX;
+                float dz = f.PosZ - prop.PosZ;
+                if (((dx * dx) + (dz * dz)) <= (2.15f * 2.15f) &&
+                    f.PosY <= prop.PosY + 0.5f &&
+                    f.PosY >= prop.PosY - 2.2f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static Vector3 SnapPropToSurfaceOrGround(
+            Vector3 pos,
+            float yOffset = 0f,
+            float rayUpMeters = 2.6f,
+            float rayDownMeters = 10.0f,
+            bool allowTerrainFallback = true)
+        {
+            Vector3 rayOrigin = new Vector3(pos.x, pos.y + rayUpMeters, pos.z);
+            int hitCount = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, PropSnapHitScratch, rayUpMeters + rayDownMeters);
+            bool foundSurface = false;
+            float bestSurfaceY = float.MinValue;
+            float maxAllowedY = pos.y + 1.55f;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit hit = PropSnapHitScratch[i];
+                Collider col = hit.collider;
+                if (col == null || col.isTrigger)
+                {
+                    continue;
+                }
+
+                if (col.GetComponentInParent<Character>() != null)
+                {
+                    continue;
+                }
+
+                if (hit.normal.y < 0.45f)
+                {
+                    continue;
+                }
+
+                if (hit.point.y > maxAllowedY)
+                {
+                    continue;
+                }
+
+                if (!foundSurface || hit.point.y > bestSurfaceY)
+                {
+                    foundSurface = true;
+                    bestSurfaceY = hit.point.y;
+                }
+            }
+
+            if (foundSurface)
+            {
+                return new Vector3(pos.x, bestSurfaceY + yOffset, pos.z);
+            }
+
+            if (allowTerrainFallback && pos.y < DeathrunGroundedMath.SkyAltitudeThresholdY)
+            {
+                return SnapToGroundIfAvailable(pos, yOffset);
+            }
+
+            return pos;
+        }
+
+        private static Vector3 ResolveWallClearYardPosition(Vector3 candidatePos, Vector3 centerPos, float clearRadius = 0.65f)
+        {
+            Vector3 current = candidatePos;
+            Vector3 toCenter = centerPos - current;
+            toCenter.y = 0f;
+            Vector3 stepDir = toCenter.sqrMagnitude > 0.001f ? toCenter.normalized : Vector3.forward;
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                Vector3 probe = current + new Vector3(0f, 0.95f, 0f);
+                int hits = Physics.OverlapSphereNonAlloc(probe, clearRadius, PropWallOverlapScratch);
+                bool blockedByWall = false;
+
+                for (int i = 0; i < hits; i++)
+                {
+                    Collider col = PropWallOverlapScratch[i];
+                    if (col == null || col.isTrigger)
+                    {
+                        continue;
+                    }
+
+                    if (col.GetComponentInParent<Heightmap>() != null ||
+                        col.GetComponentInParent<Character>() != null)
+                    {
+                        continue;
+                    }
+
+                    // Ignore floor slabs beneath the prop's base
+                    if (col.bounds.max.y <= current.y + 0.35f)
+                    {
+                        continue;
+                    }
+
+                    if (col.GetComponentInParent<Piece>() != null ||
+                        col.GetComponentInParent<WearNTear>() != null)
+                    {
+                        blockedByWall = true;
+                        break;
+                    }
+                }
+
+                if (!blockedByWall)
+                {
+                    break;
+                }
+
+                current = SnapPropToSurfaceOrGround(current + (stepDir * 0.75f), 0f);
+            }
+
+            return current;
         }
 
         private static Transform EnsureDiegeticDecorRoot(Vector3 origin)
@@ -2069,12 +2769,14 @@ namespace ValheimDeathrun.Arena
             Transform root = EnsureDiegeticDecorRoot(origin);
 
             // 1. Eerie green Draugr Approach Runestones at each resolved dry-land approach portal
-            string[] runestonePrefabs = { "RuneStone_Swamp", "RuneStone_Draugr", "RuneStone", "stone_pillar" };
+            string[] runestonePrefabs = { "RuneStone_Swamp", "RuneStone_Draugr", "guard_stone", "RuneStone", "stone_pillar" };
+            string[] fallbackRunestonePrefabs = { "guard_stone", "RuneStone", "stone_pillar" };
             string[] draugrFlamePrefabs = { "piece_groundtorch_green", "piece_groundtorch_blue", "piece_dvergr_lantern" };
 
             for (int i = 0; i < ActiveSiegeApproachPortals.Count; i++)
             {
-                Vector3 portalPos = ActiveSiegeApproachPortals[i];
+                Vector3 portalPos = SnapPropToSurfaceOrGround(ActiveSiegeApproachPortals[i], 0f);
+                portalPos = ResolveWallClearYardPosition(portalPos, origin, 0.70f);
                 Vector3 toCenter = origin - portalPos;
                 toCenter.y = 0f;
                 Quaternion facingCenter = toCenter.sqrMagnitude > 0.001f
@@ -2090,22 +2792,25 @@ namespace ValheimDeathrun.Arena
 
                 if (stone == null)
                 {
-                    GameObject fallbackStone = CreateVisualPrimitive(
-                        PrimitiveType.Cube,
-                        portalPos + new Vector3(0f, 1.35f, 0f),
-                        new Vector3(0.85f, 2.7f, 0.45f),
-                        new Color(0.16f, 0.24f, 0.20f),
-                        "Deathrun_DraugrRunestone_" + i);
-                    if (fallbackStone != null)
-                    {
-                        StripDiegeticVisualComponents(fallbackStone);
-                        fallbackStone.transform.SetParent(root, true);
-                        fallbackStone.transform.rotation = facingCenter;
-                    }
+                    SpawnZeroZdoValheimProp(
+                        fallbackRunestonePrefabs,
+                        portalPos,
+                        facingCenter,
+                        new Vector3(1.1f, 1.15f, 1.1f),
+                        "Deathrun_DraugrRunestone_" + i,
+                        parent: root,
+                        stripColliders: true,
+                        checkObjectDbItems: false,
+                        pointLightColor: new Color(0.22f, 0.96f, 0.42f),
+                        lightRange: 10.0f,
+                        lightIntensity: 1.65f,
+                        lightLocalOffset: new Vector3(0f, 1.8f, 0f),
+                        addFallbackBeaconParticles: true);
                 }
 
                 Vector3 flankRight = facingCenter * Vector3.right;
-                Vector3 flamePos = SnapToGroundIfAvailable(portalPos + (flankRight * 0.95f), 0.05f);
+                Vector3 flamePos = SnapPropToSurfaceOrGround(portalPos + (flankRight * 0.95f), 0f);
+                flamePos = ResolveWallClearYardPosition(flamePos, origin, 0.45f);
                 SpawnZeroZdoDiegeticVisualCore(
                     draugrFlamePrefabs,
                     flamePos,
@@ -2123,16 +2828,18 @@ namespace ValheimDeathrun.Arena
             }
 
             // 2. Village Hearth War-Banner & Anvil beside the Siege Hearth Dome Ward
-            bool snapToTerrain = placementKind == DeathrunPlacementKind.OpenWorldHere ||
-                                 DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName);
-            Vector3 hearthCenter = snapToTerrain ? SnapToGroundIfAvailable(origin, 0.05f) : origin;
+            bool isGroundedSiege = placementKind == DeathrunPlacementKind.OpenWorldHere ||
+                                   placementKind == DeathrunPlacementKind.GroundedLand ||
+                                   DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName) ||
+                                   origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
+            Vector3 hearthCenter = isGroundedSiege ? SnapPropToSurfaceOrGround(origin, 0f) : origin;
 
             Vector3 bannerPostPos = hearthCenter + new Vector3(-2.35f, 0f, -1.15f);
             Vector3 anvilPos = hearthCenter + new Vector3(2.25f, 0f, -1.15f);
-            if (snapToTerrain)
+            if (isGroundedSiege)
             {
-                bannerPostPos = SnapToGroundIfAvailable(bannerPostPos, 0.02f);
-                anvilPos = SnapToGroundIfAvailable(anvilPos, 0.02f);
+                bannerPostPos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(bannerPostPos, 0f), hearthCenter, 0.55f);
+                anvilPos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(anvilPos, 0f), hearthCenter, 0.55f);
             }
 
             string[] hearthPolePrefabs = { "wood_pole2", "wood_pole" };
@@ -2214,14 +2921,137 @@ namespace ValheimDeathrun.Arena
                         new Vector3(0.9f, 0.9f, 0.9f),
                         root);
 
-                    // Flanking Norse torch sconce framing approach into start & finish arches
+                    // Flanking Norse torch sconce snapped flush onto the start & finish courtyard deck
+                    Vector3 sconcePos = SnapPropToSurfaceOrGround(
+                        origin + new Vector3(side * 2.65f, 0.85f, sconceZ),
+                        0f,
+                        allowTerrainFallback: false);
                     SpawnZeroZdoDiegeticVisualCore(
                         torchPrefabs,
-                        origin + new Vector3(side * 3.35f, 0.85f, sconceZ),
+                        sconcePos,
                         Quaternion.identity,
                         Vector3.one,
                         root);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Dresses coastal fjord viaduct flanks and start/finish abutments with natural zero-ZDO
+        /// Valheim stone cliff crags so the viaduct feels organically anchored into Nordic cliffs.
+        /// </summary>
+        private static void SpawnCoastalViaductCliffCrags(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null || origin.y >= DeathrunGroundedMath.SkyAltitudeThresholdY)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+            string[] coastalCragPrefabs = { "rock4_coast", "rock_4_plains", "stone_pillar" };
+            string[] altCragPrefabs = { "rock_4_plains", "rock4_coast", "stone_pillar" };
+
+            // 14 natural cliff outcrops flanking start abutment, mid-fjord viaduct piers, and finish Valhalla headland
+            // Carefully positioned outside the Runner track (X in [-4..+4]), Loki parapet sightlines (X in [4..14]),
+            // and the West Spectator balcony (X in [-15..-11], Z in [-5..+5]).
+            Vector3[] cragOffsets =
+            {
+                // Start Courtyard fjord cliff shoulders (Z = -53..-47)
+                new Vector3(-9.5f, -10.5f, -50.5f),
+                new Vector3(9.5f, -10.0f, -51.0f),
+                new Vector3(-13.5f, -13.0f, -45.0f),
+                new Vector3(17.5f, -12.5f, -46.0f),
+                // Mid-Viaduct West sea-stacks & cliff spurs (avoiding spectator balcony at Z=-4..+4)
+                new Vector3(-12.0f, -13.5f, -31.0f),
+                new Vector3(-13.5f, -14.0f, -16.0f),
+                new Vector3(-12.5f, -13.5f, 16.0f),
+                new Vector3(-13.0f, -13.0f, 32.0f),
+                // Mid-Viaduct East outer cliff wall behind Loki's parapet (X = +18..+22)
+                new Vector3(19.0f, -12.0f, -26.0f),
+                new Vector3(20.5f, -13.0f, 6.0f),
+                new Vector3(19.5f, -12.5f, 30.0f),
+                // Valhalla Finish Bastion Nordic headland crags (Z = +48..+56)
+                new Vector3(-10.0f, -10.0f, 50.5f),
+                new Vector3(10.5f, -10.5f, 51.0f),
+                new Vector3(0.0f, -11.5f, 56.5f)
+            };
+
+            for (int i = 0; i < cragOffsets.Length; i++)
+            {
+                Vector3 rel = cragOffsets[i];
+                Vector3 pos = origin + rel;
+                float yaw = ((i * 53f) + 17f) % 360f;
+                float pitch = ((i % 3) - 1) * 4.5f;
+                float roll = (((i + 1) % 3) - 1) * 4.0f;
+                float sx = 1.25f + ((i % 4) * 0.22f);
+                float sy = 1.45f + ((i % 3) * 0.35f);
+                float sz = 1.20f + (((i + 2) % 4) * 0.20f);
+
+                SpawnZeroZdoValheimProp(
+                    (i % 2 == 0) ? coastalCragPrefabs : altCragPrefabs,
+                    pos,
+                    Quaternion.Euler(pitch, yaw, roll),
+                    new Vector3(sx, sy, sz),
+                    "Deathrun_ViaductCliffCrag_" + i,
+                    parent: root,
+                    stripColliders: true);
+            }
+        }
+
+        /// <summary>
+        /// Rings the outer fjord water perimeter (R = 26m..34m) of DeepNorthShatterRink / RunicSpleef
+        /// with 12 zero-ZDO stripped natural Valheim Deep North glacier icebergs.
+        /// </summary>
+        private static void SpawnGlacierIcebergPerimeterRing(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+
+            // 12 perimeter angles around the fjord ring (leaving the south spectator sightline at 270 deg clear)
+            float[] ringAnglesDeg =
+            {
+                12f, 42f, 74f, 106f, 138f, 168f,
+                198f, 224f, 246f, 294f, 318f, 344f
+            };
+
+            string[][] prefabSets =
+            {
+                new[] { "ice1", "ice_rock1", "rock_3" },
+                new[] { "ice_rock1", "ice1", "rock_3" },
+                new[] { "rock_3", "ice1", "ice_rock1" }
+            };
+
+            bool isCoastalWater = origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
+            float baseWaterY = isCoastalWater ? 29.2f : (origin.y - 3.5f);
+
+            for (int i = 0; i < ringAnglesDeg.Length; i++)
+            {
+                float rad = ringAnglesDeg[i] * Mathf.Deg2Rad;
+                // Strictly within R = 26m..34m (27.5m..33.6m organic fjord perimeter)
+                float radius = 27.5f + ((i % 4) * 1.95f);
+                float worldX = origin.x + (Mathf.Cos(rad) * radius);
+                float worldZ = origin.z + (Mathf.Sin(rad) * radius);
+                float worldY = baseWaterY + (((i % 3) - 1) * 1.15f);
+
+                float yaw = (ringAnglesDeg[i] + 90f + ((i * 29f) % 60f)) % 360f;
+                float pitch = ((i % 3) - 1) * 5.0f;
+                float roll = (((i + 1) % 3) - 1) * 4.5f;
+                float sx = 1.55f + ((i % 3) * 0.38f);
+                float sy = 1.85f + ((i % 4) * 0.42f);
+                float sz = 1.50f + (((i + 1) % 3) * 0.35f);
+
+                SpawnZeroZdoValheimProp(
+                    prefabSets[i % prefabSets.Length],
+                    new Vector3(worldX, worldY, worldZ),
+                    Quaternion.Euler(pitch, yaw, roll),
+                    new Vector3(sx, sy, sz),
+                    "Deathrun_GlacierIceberg_" + i,
+                    parent: root,
+                    stripColliders: true);
             }
         }
 
@@ -2361,13 +3191,47 @@ namespace ValheimDeathrun.Arena
             light.shadows = LightShadows.None;
         }
 
+        private static void ComputeDerbyTileTransform(
+            int tier,
+            int row,
+            int col,
+            int totalTiers,
+            float halfRow,
+            float halfCol,
+            Vector3 origin,
+            float tileSpacing,
+            bool isGlacierSpleef,
+            out Vector3 worldPos,
+            out Quaternion worldRot)
+        {
+            float baseY = origin.y + ((totalTiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY);
+            float yJitter = 0f;
+            float yawDeg = 0f;
+
+            if (isGlacierSpleef)
+            {
+                int hash = unchecked((tier * 73856093) ^ (row * 19349663) ^ (col * 83492791));
+                yawDeg = (hash & 3) * 90f;
+                float norm = (((hash >> 2) & 0xFF) / 255f) * 2f - 1f;
+                yJitter = norm * 0.06f;
+            }
+
+            worldPos = new Vector3(
+                origin.x + ((col - halfCol) * tileSpacing),
+                baseY + yJitter,
+                origin.z + ((row - halfRow) * tileSpacing));
+            worldRot = Quaternion.Euler(0f, yawDeg, 0f);
+        }
+
         private static GameObject InstantiateZeroZdoTileCore(
             GameObject prefab,
             Vector3 worldPos,
+            Quaternion worldRot,
+            bool isGlacierSpleef,
             Transform stagingParent,
             Transform gridParent)
         {
-            GameObject tileObj = UnityEngine.Object.Instantiate(prefab, worldPos, Quaternion.identity, stagingParent);
+            GameObject tileObj = UnityEngine.Object.Instantiate(prefab, worldPos, worldRot, stagingParent);
             if (tileObj == null)
             {
                 return null;
@@ -2375,12 +3239,40 @@ namespace ValheimDeathrun.Arena
 
             StripNetworkAndStructureComponents(tileObj);
             tileObj.transform.SetParent(gridParent, true);
-            // Exact flush 3.0m x 3.0m coverage for 2.0m base floor tiles — zero snag seams!
+
             bool isIceCube = prefab != null &&
                              string.Equals(prefab.name, "piece_icecube", StringComparison.OrdinalIgnoreCase);
-            tileObj.transform.localScale = isIceCube
-                ? new Vector3(1.5f, 0.35f, 1.5f)
-                : new Vector3(1.5f, 1.0f, 1.5f);
+
+            if (isGlacierSpleef)
+            {
+                // Tight 2.35m glacier floe assembly: flush edge-to-edge arctic ice sheet
+                tileObj.transform.localScale = isIceCube
+                    ? new Vector3(1.52f, 0.36f, 1.52f)
+                    : new Vector3(1.20f, 0.45f, 1.20f);
+
+                // If falling back to a stone/wood floor prefab, tint pale arctic glacier snow/ice
+                if (!isIceCube && !GUIManager.IsHeadless())
+                {
+                    Renderer[] renderers = tileObj.GetComponentsInChildren<Renderer>(true);
+                    Color glacierTint = new Color(0.84f, 0.94f, 1.0f, 1f);
+                    for (int i = 0; i < renderers.Length; i++)
+                    {
+                        Renderer rend = renderers[i];
+                        if (rend != null && rend.material != null)
+                        {
+                            rend.material.color = glacierTint;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // Exact flush 3.0m x 3.0m coverage for 2.0m base floor tiles — zero snag seams!
+                tileObj.transform.localScale = isIceCube
+                    ? new Vector3(1.5f, 0.35f, 1.5f)
+                    : new Vector3(1.5f, 1.0f, 1.5f);
+            }
+
             tileObj.SetActive(true);
             return tileObj;
         }
@@ -2392,14 +3284,25 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
-            bool isShatterRink = ActiveCourse != null &&
-                                 string.Equals(ActiveCourse.CourseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
-            bool isAshstone = ((row + col + tier) % 2) == 1;
-            string prefabName = isAshstone
-                ? "Piece_grausten_floor_2x2"
-                : (isShatterRink ? "piece_icecube" : "stone_floor_2x2");
+            bool isGlacierSpleef = IsGlacierFloeSpleefActive();
+            float tileSpacing = isGlacierSpleef
+                ? GlacierFloeTileSpacing
+                : DerbyGridSimulation.DefaultTileSpacing;
+
+            string prefabName;
+            if (isGlacierSpleef)
+            {
+                prefabName = "piece_icecube";
+            }
+            else
+            {
+                bool isAshstone = ((row + col + tier) % 2) == 1;
+                prefabName = isAshstone ? "Piece_grausten_floor_2x2" : "stone_floor_2x2";
+            }
+
             GameObject prefab = ResolveCoursePrefab(prefabName)
                                 ?? ResolveCoursePrefab("stone_floor_2x2")
+                                ?? ResolveCoursePrefab("stone_floor")
                                 ?? ResolveCoursePrefab("wood_floor");
             if (prefab == null)
             {
@@ -2408,17 +3311,31 @@ namespace ValheimDeathrun.Arena
 
             float halfRow = (DerbyGridSimulation.DefaultRows - 1) * 0.5f;
             float halfCol = (DerbyGridSimulation.DefaultCols - 1) * 0.5f;
-            Vector3 worldPos = new Vector3(
-                origin.x + ((col - halfCol) * DerbyGridSimulation.DefaultTileSpacing),
-                origin.y + ((DerbyGridSimulation.DefaultTiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY),
-                origin.z + ((row - halfRow) * DerbyGridSimulation.DefaultTileSpacing));
+            ComputeDerbyTileTransform(
+                tier,
+                row,
+                col,
+                DerbyGridSimulation.DefaultTiers,
+                halfRow,
+                halfCol,
+                origin,
+                tileSpacing,
+                isGlacierSpleef,
+                out Vector3 worldPos,
+                out Quaternion worldRot);
 
             Transform staging = EnsureStagingHolder();
             bool prevForceDisable = ZNetView.m_forceDisableInit;
             ZNetView.m_forceDisableInit = true;
             try
             {
-                GameObject tileObj = InstantiateZeroZdoTileCore(prefab, worldPos, staging, _derbyGridRoot.transform);
+                GameObject tileObj = InstantiateZeroZdoTileCore(
+                    prefab,
+                    worldPos,
+                    worldRot,
+                    isGlacierSpleef,
+                    staging,
+                    _derbyGridRoot.transform);
                 if (tileObj != null)
                 {
                     DerbyTileObjects[PackDerbyTileKey(tier, row, col)] = tileObj;
@@ -2522,6 +3439,8 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
+            string[] grapplePrefabs = { "piece_brazier_ceiling01", "piece_groundtorch_blue", "iron_torch" };
+
             for (int i = 0; i < sidecar.GrappleAnchors.Count; i++)
             {
                 GrappleAnchorDef def = sidecar.GrappleAnchors[i];
@@ -2531,12 +3450,20 @@ namespace ValheimDeathrun.Arena
                 }
 
                 Vector3 worldPos = origin + new Vector3(def.Offset.X, def.Offset.Y, def.Offset.Z);
-                GameObject anchorObj = CreateVisualPrimitive(
-                    PrimitiveType.Sphere,
+                GameObject anchorObj = SpawnZeroZdoValheimProp(
+                    grapplePrefabs,
                     worldPos,
-                    new Vector3(0.75f, 0.75f, 0.75f),
-                    new Color(1.0f, 0.82f, 0.2f),
-                    "Deathrun_Grapple_" + (string.IsNullOrEmpty(def.AnchorId) ? i.ToString() : def.AnchorId));
+                    Quaternion.identity,
+                    new Vector3(0.85f, 0.85f, 0.85f),
+                    "Deathrun_Grapple_" + (string.IsNullOrEmpty(def.AnchorId) ? i.ToString() : def.AnchorId),
+                    parent: null,
+                    stripColliders: true,
+                    checkObjectDbItems: false,
+                    pointLightColor: new Color(1.0f, 0.82f, 0.25f),
+                    lightRange: 8.5f,
+                    lightIntensity: 1.85f,
+                    lightLocalOffset: Vector3.zero,
+                    addFallbackBeaconParticles: true);
 
                 if (anchorObj == null)
                 {
@@ -2589,6 +3516,8 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
+            string[] checkpointPrefabs = { "piece_groundtorch_blue", "guard_stone", "piece_groundtorch_green", "portal_wood" };
+
             for (int i = 0; i < sidecar.Checkpoints.Count; i++)
             {
                 CheckpointDef cp = sidecar.Checkpoints[i];
@@ -2597,13 +3526,22 @@ namespace ValheimDeathrun.Arena
                     continue;
                 }
 
-                Vector3 pos = origin + new Vector3(cp.Offset.X, cp.Offset.Y + 1.5f, cp.Offset.Z);
-                GameObject beacon = CreateVisualPrimitive(
-                    PrimitiveType.Cylinder,
+                Vector3 rawPos = origin + new Vector3(cp.Offset.X, cp.Offset.Y, cp.Offset.Z);
+                Vector3 pos = SnapPropToSurfaceOrGround(rawPos, 0f);
+                GameObject beacon = SpawnZeroZdoValheimProp(
+                    checkpointPrefabs,
                     pos,
-                    new Vector3(0.25f, 1.5f, 0.25f),
-                    new Color(0.25f, 0.88f, 1.0f),
-                    "Deathrun_Checkpoint_" + cp.CheckpointIndex);
+                    Quaternion.identity,
+                    Vector3.one,
+                    "Deathrun_Checkpoint_" + cp.CheckpointIndex,
+                    parent: null,
+                    stripColliders: true,
+                    checkObjectDbItems: false,
+                    pointLightColor: new Color(0.25f, 0.88f, 1.0f),
+                    lightRange: 8.5f,
+                    lightIntensity: 1.85f,
+                    lightLocalOffset: new Vector3(0f, 1.8f, 0f),
+                    addFallbackBeaconParticles: true);
 
                 if (beacon != null)
                 {
@@ -2614,12 +3552,25 @@ namespace ValheimDeathrun.Arena
 
         private static void SpawnValhallaFinalePortal(Vector3 worldPos)
         {
-            GameObject portalObj = CreateVisualPrimitive(
-                PrimitiveType.Cylinder,
-                worldPos + new Vector3(0f, 1.4f, 0f),
-                new Vector3(1.8f, 1.4f, 0.45f),
-                new Color(1.0f, 0.78f, 0.22f),
-                "Deathrun_ValhallaFinalePortal");
+            string[] portalPrefabs = { "portal_wood", "guard_stone", "piece_groundtorch_blue", "piece_groundtorch_green" };
+            Vector3 snappedPos = SnapPropToSurfaceOrGround(worldPos, 0f);
+
+            GameObject portalObj = SpawnZeroZdoValheimProp(
+                portalPrefabs,
+                snappedPos,
+                Quaternion.identity,
+                Vector3.one,
+                "Deathrun_ValhallaFinalePortal",
+                parent: null,
+                stripColliders: false,
+                checkObjectDbItems: false,
+                pointLightColor: new Color(1.0f, 0.80f, 0.24f),
+                lightRange: 10.5f,
+                lightIntensity: 2.2f,
+                lightLocalOffset: new Vector3(0f, 2.0f, 0f),
+                addFallbackBeaconParticles: true,
+                addFallbackCollider: true,
+                fallbackColliderRadius: 1.35f);
 
             if (portalObj != null)
             {
@@ -2630,12 +3581,25 @@ namespace ValheimDeathrun.Arena
 
         private static void SpawnValkyrieExtractionPortal(Vector3 worldPos)
         {
-            GameObject portalObj = CreateVisualPrimitive(
-                PrimitiveType.Cylinder,
-                worldPos + new Vector3(0f, 1.5f, 0f),
-                new Vector3(2.2f, 1.5f, 0.55f),
-                new Color(0.35f, 0.95f, 0.55f),
-                "Deathrun_ValkyrieExtractionPortal");
+            string[] portalPrefabs = { "portal_wood", "guard_stone", "piece_groundtorch_green", "piece_groundtorch_blue" };
+            Vector3 snappedPos = SnapPropToSurfaceOrGround(worldPos, 0f);
+
+            GameObject portalObj = SpawnZeroZdoValheimProp(
+                portalPrefabs,
+                snappedPos,
+                Quaternion.identity,
+                Vector3.one,
+                "Deathrun_ValkyrieExtractionPortal",
+                parent: null,
+                stripColliders: false,
+                checkObjectDbItems: false,
+                pointLightColor: new Color(0.32f, 0.96f, 0.56f),
+                lightRange: 11.0f,
+                lightIntensity: 2.3f,
+                lightLocalOffset: new Vector3(0f, 2.0f, 0f),
+                addFallbackBeaconParticles: true,
+                addFallbackCollider: true,
+                fallbackColliderRadius: 1.45f);
 
             if (portalObj != null)
             {
@@ -2647,12 +3611,25 @@ namespace ValheimDeathrun.Arena
 
         private static void SpawnArsenalResupplyCrate(Vector3 worldPos)
         {
-            GameObject crateObj = CreateVisualPrimitive(
-                PrimitiveType.Cube,
-                worldPos + new Vector3(0f, 0.5f, 0f),
-                new Vector3(1.2f, 0.85f, 0.85f),
-                new Color(0.72f, 0.48f, 0.22f),
-                "Deathrun_ArsenalResupplyCrate");
+            string[] cratePrefabs = { "piece_chest_wood", "piece_chest_barrel", "CargoCrate" };
+            Vector3 snappedPos = SnapPropToSurfaceOrGround(worldPos, 0f);
+
+            GameObject crateObj = SpawnZeroZdoValheimProp(
+                cratePrefabs,
+                snappedPos,
+                Quaternion.identity,
+                new Vector3(1.15f, 1.15f, 1.15f),
+                "Deathrun_ArsenalResupplyCrate",
+                parent: null,
+                stripColliders: false,
+                checkObjectDbItems: false,
+                pointLightColor: new Color(1.0f, 0.74f, 0.32f),
+                lightRange: 5.5f,
+                lightIntensity: 1.3f,
+                lightLocalOffset: new Vector3(0f, 1.15f, 0f),
+                addFallbackBeaconParticles: true,
+                addFallbackCollider: true,
+                fallbackColliderRadius: 0.75f);
 
             if (crateObj != null)
             {
@@ -2861,35 +3838,6 @@ namespace ValheimDeathrun.Arena
             }
 
             DerbyPowerupObjects.Clear();
-        }
-
-        private static GameObject CreateVisualPrimitive(
-            PrimitiveType type,
-            Vector3 worldPos,
-            Vector3 scale,
-            Color tint,
-            string name)
-        {
-            GameObject obj = GameObject.CreatePrimitive(type);
-            if (obj == null)
-            {
-                return null;
-            }
-
-            obj.name = name;
-            obj.transform.position = worldPos;
-            obj.transform.localScale = scale;
-
-            if (!GUIManager.IsHeadless())
-            {
-                Renderer rend = obj.GetComponent<Renderer>();
-                if (rend != null && rend.material != null)
-                {
-                    rend.material.color = tint;
-                }
-            }
-
-            return obj;
         }
 
         private static Color GetPowerupColor(DerbyPowerupType type)

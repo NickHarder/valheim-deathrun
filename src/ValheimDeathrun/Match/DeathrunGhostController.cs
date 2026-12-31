@@ -325,62 +325,107 @@ namespace ValheimDeathrun.Match
             }
 
             GameObject wisp = null;
-            GameObject prefab = ZNetScene.instance != null
-                ? (ZNetScene.instance.GetPrefab("demister_ball") ?? ZNetScene.instance.GetPrefab("vfx_wisp_idle"))
-                : null;
+            GameObject prefab = ResolveWispRacerPrefab();
 
             if (prefab != null)
             {
                 EnsureInactiveHolder();
+                bool prevForceDisable = ZNetView.m_forceDisableInit;
                 ZNetView.m_forceDisableInit = true;
                 try
                 {
                     wisp = UnityEngine.Object.Instantiate(prefab, startPos, Quaternion.identity, _inactiveHolder.transform);
+                    if (wisp != null)
+                    {
+                        wisp.name = "ValheimDeathrun_PbGhostWisp";
+                        StripNetworkAndPhysicsComponents(wisp);
+                        TintRenderersCyan(wisp);
+                        wisp.transform.SetParent(null, true);
+                        wisp.SetActive(true);
+                    }
                 }
                 finally
                 {
-                    ZNetView.m_forceDisableInit = false;
-                }
-
-                if (wisp != null)
-                {
-                    wisp.name = "ValheimDeathrun_PbGhostWisp";
-                    StripNetworkAndPhysicsComponents(wisp);
-                    TintRenderersCyan(wisp);
-                    wisp.transform.SetParent(null, true);
-                    wisp.SetActive(true);
+                    ZNetView.m_forceDisableInit = prevForceDisable;
                 }
             }
 
             if (wisp == null)
             {
-                wisp = CreateFallbackCyanSphere(startPos);
+                wisp = CreateFallbackCyanWispNode(startPos);
             }
 
             EnsureCyanTrailAndLight(wisp);
             _wispObject = wisp;
         }
 
-        private static GameObject CreateFallbackCyanSphere(Vector3 startPos)
+        private static GameObject ResolveWispRacerPrefab()
         {
-            GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            sphere.name = "ValheimDeathrun_PbGhostWispFallback";
-            sphere.transform.position = startPos;
-            sphere.transform.localScale = new Vector3(0.45f, 0.45f, 0.45f);
-
-            StripNetworkAndPhysicsComponents(sphere);
-
-            Renderer renderer = sphere.GetComponent<Renderer>();
-            if (renderer != null)
+            ObjectDB odb = ObjectDB.instance;
+            if (odb != null && odb.m_StatusEffects != null)
             {
-                Material mat = CreateTranslucentCyanMaterial();
-                if (mat != null)
+                for (int i = 0; i < odb.m_StatusEffects.Count; i++)
                 {
-                    renderer.sharedMaterial = mat;
+                    if (odb.m_StatusEffects[i] is SE_Demister dem && dem.m_ballPrefab != null)
+                    {
+                        return dem.m_ballPrefab;
+                    }
                 }
             }
 
-            return sphere;
+            if (ZNetScene.instance != null)
+            {
+                string[] candidates = { "demister_ball", "LuredWisp", "vfx_wisp_idle", "SurtlingCore", "vfx_LevelUp" };
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    GameObject found = ZNetScene.instance.GetPrefab(candidates[i]);
+                    if (found != null)
+                    {
+                        return found;
+                    }
+                }
+            }
+
+            return odb != null ? odb.GetItemPrefab("SurtlingCore") : null;
+        }
+
+        private static GameObject CreateFallbackCyanWispNode(Vector3 startPos)
+        {
+            var node = new GameObject("ValheimDeathrun_PbGhostWispFallback");
+            node.hideFlags = HideFlags.HideAndDontSave;
+            node.transform.position = startPos;
+
+            ParticleSystem ps = node.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.startLifetime = 0.55f;
+            main.startSpeed = 0.45f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.55f, 0.98f, 1.0f, 0.95f),
+                CyanWispColor);
+            main.maxParticles = 48;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = new ParticleSystem.MinMaxCurve(30f);
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.16f;
+
+            ParticleSystemRenderer psr = node.GetComponent<ParticleSystemRenderer>();
+            Material moteMat = CreateTranslucentCyanMaterial();
+            if (psr != null && moteMat != null)
+            {
+                psr.sharedMaterial = moteMat;
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
+            }
+
+            return node;
         }
 
         private static void TintRenderersCyan(GameObject root)
@@ -450,6 +495,7 @@ namespace ValheimDeathrun.Match
 
             var mat = new Material(shader)
             {
+                hideFlags = HideFlags.HideAndDontSave,
                 color = CyanWispColor
             };
             OwnedRuntimeMaterials.Add(mat);
@@ -488,18 +534,73 @@ namespace ValheimDeathrun.Match
             }
 
             _inactiveHolder = new GameObject("ValheimDeathrun_GhostStaging");
+            _inactiveHolder.hideFlags = HideFlags.HideAndDontSave;
             _inactiveHolder.SetActive(false);
             UnityEngine.Object.DontDestroyOnLoad(_inactiveHolder);
         }
 
         private static void StripNetworkAndPhysicsComponents(GameObject root)
         {
-            StripComponents<ZNetView>(root);
-            StripComponents<ZSyncTransform>(root);
-            StripComponents<Rigidbody>(root);
-            StripComponents<Collider>(root);
-            StripComponents<Piece>(root);
+            if (root == null)
+            {
+                return;
+            }
+
+            StripComponents<RandomMaterialValues>(root);
+            StripComponents<MaterialVariation>(root);
+            StripComponents<EffectArea>(root);
+            StripComponents<CinderSpawner>(root);
+
+            Fireplace[] fireplaces = root.GetComponentsInChildren<Fireplace>(true);
+            for (int i = 0; i < fireplaces.Length; i++)
+            {
+                Fireplace fp = fireplaces[i];
+                if (fp != null)
+                {
+                    if (fp.m_enabledObject != null)
+                    {
+                        fp.m_enabledObject.SetActive(true);
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(fp);
+                }
+            }
+
+            StripComponents<SmokeSpawner>(root);
+            StripComponents<ParticleMist>(root);
+            StripComponents<StationExtension>(root);
+            StripComponents<RuneStone>(root);
+            StripComponents<PrivateArea>(root);
+            StripComponents<TeleportWorld>(root);
+            StripComponents<Container>(root);
+            StripComponents<ArmorStand>(root);
+            StripComponents<ItemStand>(root);
+            StripComponents<ItemDrop>(root);
+            StripComponents<Switch>(root);
+            StripComponents<Demister>(root);
+            StripComponents<WispSpawner>(root);
+            StripComponents<TimedDestruction>(root);
+            StripComponents<StaticPhysics>(root);
+            StripComponents<Floating>(root);
+            StripComponents<ZSyncAnimation>(root);
+            StripComponents<ZSFX>(root);
             StripComponents<WearNTear>(root);
+            StripComponents<Piece>(root);
+            StripComponents<ZSyncTransform>(root);
+            StripComponents<ZNetView>(root);
+            StripComponents<Joint>(root);
+            StripComponents<Collider>(root);
+            StripComponents<Rigidbody>(root);
+
+            Animator[] animators = root.GetComponentsInChildren<Animator>(true);
+            for (int i = 0; i < animators.Length; i++)
+            {
+                if (animators[i] != null)
+                {
+                    animators[i].fireEvents = false;
+                    animators[i].applyRootMotion = false;
+                }
+            }
         }
 
         private static void StripComponents<T>(GameObject root) where T : Component

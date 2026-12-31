@@ -10,14 +10,19 @@ namespace ValheimDeathrun.Audio
     /// <summary>
     /// Client-side dynamic Valheim 1.0 atmosphere controller for ValheimDeathrun:
     /// suppresses high-altitude sky wind roar via <see cref="AudioMan.SetIndoor"/>
-    /// inside SE sky courses (Y &gt;= 5400m) and drives authentic vanilla
+    /// inside SE sky courses (Y &gt;= 5400m), drives authentic vanilla
     /// <see cref="MusicMan"/> orchestral combat cues during high-stakes phases
-    /// (DraugrSiege Wave 4+ / Extraction, FinaleDuel, and KnockbackDerby Sudden Death).
+    /// (DraugrSiege Wave 4+ / Extraction, FinaleDuel, and KnockbackDerby Sudden Death),
+    /// and enforces an eerie dark-twilight/night mist atmosphere via <see cref="EnvMan"/>
+    /// during active <see cref="DeathrunGameMode.DraugrSiege"/> play phases.
     /// </summary>
     public static class DeathrunAtmosphereController
     {
         public const float SkyCourseWindSuppressMinY = 5400f;
         public const string CombatTrackKey = "combat";
+        public const float SiegeNightDebugTime = 0.88f;
+        public const string SiegeNightPreferredEnv = "Twilight_Clear";
+        public const string SiegeNightFallbackEnv = "Misty";
 
         private const float MusicRefreshIntervalSec = 6.0f;
 
@@ -29,11 +34,62 @@ namespace ValheimDeathrun.Audio
         private static string _activeTrackKey = string.Empty;
         private static float _musicRefreshAccum;
 
+        private static bool _siegeNightAtmosphereActive;
+        private static string _priorForceEnv = string.Empty;
+        private static bool _priorDebugTimeOfDay;
+        private static float _priorDebugTime;
+        private static string _activeSiegeNightEnv = string.Empty;
+
         public static bool IsIndoorOverrideActive => _indoorOverrideActive;
 
         public static bool IsMusicOverrideActive => _musicOverrideActive;
 
         public static string ActiveMusicTrack => _activeTrackKey;
+
+        public static bool IsSiegeNightAtmosphereActive => _siegeNightAtmosphereActive;
+
+        public static string ActiveSiegeNightEnvironment => _activeSiegeNightEnv;
+
+        /// <summary>
+        /// Pure decision helper determining whether the nighttime dark-twilight mist override
+        /// should be active for <see cref="DeathrunGameMode.DraugrSiege"/>.
+        /// Active during play phases (<see cref="DeathrunPhase.Prep"/>, <see cref="DeathrunPhase.Fortify"/>,
+        /// <see cref="DeathrunPhase.Siege"/>, <see cref="DeathrunPhase.Extraction"/>,
+        /// <see cref="DeathrunPhase.FinaleDuel"/>) and disabled in <see cref="DeathrunPhase.Idle"/>,
+        /// <see cref="DeathrunPhase.Lobby"/>, and <see cref="DeathrunPhase.RoundEnd"/>.
+        /// </summary>
+        public static bool ShouldApplyNighttimeDraugrSiegeAtmosphere(
+            bool isMatchActive,
+            DeathrunGameMode mode,
+            DeathrunPhase phase)
+        {
+            if (!isMatchActive || mode != DeathrunGameMode.DraugrSiege)
+            {
+                return false;
+            }
+
+            return phase == DeathrunPhase.Prep ||
+                   phase == DeathrunPhase.Fortify ||
+                   phase == DeathrunPhase.Siege ||
+                   phase == DeathrunPhase.Extraction ||
+                   phase == DeathrunPhase.FinaleDuel;
+        }
+
+        /// <summary>
+        /// Pure decision helper determining whether an already-forced dramatic siege weather
+        /// environment (e.g., <c>"ThunderStorm"</c> or <c>"Eikthyr"</c>) should be preserved
+        /// instead of overwritten with the baseline nighttime mist environment.
+        /// </summary>
+        public static bool ShouldPreserveActiveSiegeEnvironment(string currentForceEnv)
+        {
+            if (string.IsNullOrEmpty(currentForceEnv))
+            {
+                return false;
+            }
+
+            return string.Equals(currentForceEnv, "ThunderStorm", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(currentForceEnv, "Eikthyr", StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>
         /// Pure decision helper returning the desired Valheim 1.0 <see cref="MusicMan"/> track key
@@ -102,11 +158,26 @@ namespace ValheimDeathrun.Audio
                 return;
             }
 
+            // 0. Atmospheric Nighttime Meadhall Draugr Siege override (independent of dynamic audio toggle).
+            if (ShouldApplyNighttimeDraugrSiegeAtmosphere(isMatchActive, mode, phase))
+            {
+                ApplySiegeNightAtmosphere();
+            }
+            else if (_siegeNightAtmosphereActive)
+            {
+                RestoreSiegeNightAtmosphere();
+            }
+
             if (!isMatchActive || !enabled)
             {
-                if (_indoorOverrideActive || _musicOverrideActive)
+                if (_indoorOverrideActive)
                 {
-                    Reset();
+                    ApplyIndoorWindSuppression(false);
+                }
+
+                if (_musicOverrideActive)
+                {
+                    ClearMusicOverride();
                 }
 
                 return;
@@ -184,6 +255,11 @@ namespace ValheimDeathrun.Audio
                 _musicOverrideActive = false;
                 _activeTrackKey = string.Empty;
                 _musicRefreshAccum = 0f;
+                _siegeNightAtmosphereActive = false;
+                _priorForceEnv = string.Empty;
+                _priorDebugTimeOfDay = false;
+                _priorDebugTime = 0f;
+                _activeSiegeNightEnv = string.Empty;
                 return;
             }
 
@@ -196,6 +272,86 @@ namespace ValheimDeathrun.Audio
             {
                 ClearMusicOverride();
             }
+
+            if (_siegeNightAtmosphereActive)
+            {
+                RestoreSiegeNightAtmosphere();
+            }
+        }
+
+        private static string ResolveSiegeNightEnvironment(EnvMan envMan)
+        {
+            if (envMan != null && envMan.m_environments != null)
+            {
+                if (envMan.GetEnv(SiegeNightPreferredEnv) != null)
+                {
+                    return SiegeNightPreferredEnv;
+                }
+
+                if (envMan.GetEnv(SiegeNightFallbackEnv) != null)
+                {
+                    return SiegeNightFallbackEnv;
+                }
+            }
+
+            return SiegeNightFallbackEnv;
+        }
+
+        private static void ApplySiegeNightAtmosphere()
+        {
+            EnvMan envMan = EnvMan.instance;
+            if (envMan == null)
+            {
+                return;
+            }
+
+            if (!_siegeNightAtmosphereActive)
+            {
+                _priorForceEnv = envMan.m_forceEnv ?? string.Empty;
+                _priorDebugTimeOfDay = envMan.m_debugTimeOfDay;
+                _priorDebugTime = envMan.m_debugTime;
+                _siegeNightAtmosphereActive = true;
+            }
+
+            if (string.IsNullOrEmpty(_activeSiegeNightEnv))
+            {
+                _activeSiegeNightEnv = ResolveSiegeNightEnvironment(envMan);
+            }
+
+            string resolvedEnv = _activeSiegeNightEnv;
+            string currentForceEnv = envMan.m_forceEnv ?? string.Empty;
+
+            if (!ShouldPreserveActiveSiegeEnvironment(currentForceEnv) &&
+                !string.Equals(currentForceEnv, resolvedEnv, StringComparison.Ordinal))
+            {
+                envMan.SetForceEnvironment(resolvedEnv);
+            }
+
+            envMan.m_debugTimeOfDay = true;
+            envMan.m_debugTime = SiegeNightDebugTime;
+        }
+
+        private static void RestoreSiegeNightAtmosphere()
+        {
+            string restoreForceEnv = _priorForceEnv ?? string.Empty;
+            bool restoreDebugTimeOfDay = _priorDebugTimeOfDay;
+            float restoreDebugTime = _priorDebugTime;
+
+            _siegeNightAtmosphereActive = false;
+            _priorForceEnv = string.Empty;
+            _priorDebugTimeOfDay = false;
+            _priorDebugTime = 0f;
+            _activeSiegeNightEnv = string.Empty;
+
+            EnvMan envMan = EnvMan.instance;
+            if (envMan == null)
+            {
+                return;
+            }
+
+            envMan.SetForceEnvironment(restoreForceEnv);
+            envMan.m_debugTimeOfDay = restoreDebugTimeOfDay;
+            envMan.m_debugTime = restoreDebugTime;
         }
 
         private static void ApplyIndoorWindSuppression(bool suppress)

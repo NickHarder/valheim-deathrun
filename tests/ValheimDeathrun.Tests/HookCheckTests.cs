@@ -380,6 +380,42 @@ namespace ValheimDeathrun.Tests
                 string.Join("\n", violations));
         }
 
+        // 3b. Zero UnityEngine.GameObject.CreatePrimitive calls anywhere in ValheimDeathrun.dll
+        [Fact]
+        public void AllMethods_NeverCallGameObjectCreatePrimitive()
+        {
+            var (modPath, managedDir) = LocateArtifacts();
+            using var resolver = new ValheimAssemblyResolver(BuildResolverSearchDirs(modPath, managedDir));
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+
+            var violations = new List<string>();
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody)
+                    {
+                        continue;
+                    }
+
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        if (instr.Operand is MethodReference mr &&
+                            string.Equals(mr.DeclaringType?.FullName, "UnityEngine.GameObject", StringComparison.Ordinal) &&
+                            string.Equals(mr.Name, "CreatePrimitive", StringComparison.Ordinal))
+                        {
+                            violations.Add($"{type.FullName}.{method.Name} IL_{instr.Offset:X4} -> {mr.FullName}");
+                        }
+                    }
+                }
+            }
+
+            Assert.True(
+                violations.Count == 0,
+                "Visual fidelity guardrail violated: UnityEngine.GameObject.CreatePrimitive must never be called in ValheimDeathrun.dll (use authentic Valheim prefabs instead). Violations:\n" +
+                string.Join("\n", violations));
+        }
+
         // 4. Zero System.Collections.Generic.Queue references in ValheimDeathrun.dll
         [Fact]
         public void AllTypesAndCil_NeverReferenceGenericQueue()
