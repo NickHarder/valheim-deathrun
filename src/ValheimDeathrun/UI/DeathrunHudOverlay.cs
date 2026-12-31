@@ -333,6 +333,11 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
+            if (Menu.IsVisible())
+            {
+                return;
+            }
+
             bool inMatch = DeathrunStateMachine.IsMatchActive;
             bool killcamActive = DeathrunKillcamController.IsKillcamActive;
             bool specCamActive = DeathrunSpectatorCameraPatches.IsSpectatorCamActive;

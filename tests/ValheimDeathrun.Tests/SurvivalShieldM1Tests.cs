@@ -344,5 +344,94 @@ namespace ValheimDeathrun.Tests
                 }
             }
         }
+
+        [Fact]
+        public void SurvivalShieldPolicy_ThermalStatusEffectBlocking_BlocksColdAndFreezingForPlayersDuringActiveMatch()
+        {
+            const int coldHash = 101;
+            const int freezingHash = 202;
+            const int wetHash = 303;
+
+            Assert.True(DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(true, true, freezingHash, coldHash, freezingHash));
+            Assert.True(DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(true, true, coldHash, coldHash, freezingHash));
+            Assert.False(DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(true, true, wetHash, coldHash, freezingHash));
+            Assert.False(DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(false, true, freezingHash, coldHash, freezingHash));
+            Assert.False(DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(true, false, freezingHash, coldHash, freezingHash));
+        }
+
+        [Fact]
+        public void Fix2DrHarmonyPatches_AndUiGuards_ResolveCleanlyInValheim10()
+        {
+            var (modPath, managedDir) = HookCheckTests.LocateArtifacts();
+            using var resolver = new StaticResolver(Path.GetDirectoryName(modPath)!, managedDir);
+            var rp = new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false };
+
+            using var modAsm = AssemblyDefinition.ReadAssembly(modPath, rp);
+            using var valheimAsm = AssemblyDefinition.ReadAssembly(Path.Combine(managedDir, "assembly_valheim.dll"), rp);
+
+            var patchTypes = CollectAllTypes(modAsm.MainModule)
+                .Select(t => (Type: t, Target: ExtractPatchTarget(t)))
+                .Where(x => !string.IsNullOrEmpty(x.Target.DeclaringType) && !string.IsNullOrEmpty(x.Target.MethodName))
+                .ToList();
+
+            void AssertPatchedExact(string typeName, string methodName, params string[] expectedArgTypes)
+            {
+                TypeDefinition? gameType = valheimAsm.MainModule.GetType(typeName);
+                Assert.NotNull(gameType);
+                MethodDefinition? gameMethod = gameType!.Methods.FirstOrDefault(m =>
+                    m.Name == methodName &&
+                    m.Parameters.Count == expectedArgTypes.Length &&
+                    m.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(expectedArgTypes));
+                Assert.True(
+                    gameMethod != null,
+                    $"Valheim 1.0 assembly_valheim.dll missing exact target {typeName}.{methodName}({string.Join(", ", expectedArgTypes)}).");
+
+                bool modHasPatch = patchTypes.Any(p =>
+                    p.Target.DeclaringType == typeName &&
+                    p.Target.MethodName == methodName &&
+                    p.Target.ArgTypes.SequenceEqual(expectedArgTypes));
+                Assert.True(
+                    modHasPatch,
+                    $"ValheimDeathrun.dll missing [HarmonyPatch] for {typeName}.{methodName}({string.Join(", ", expectedArgTypes)}).");
+            }
+
+            // 1. Both Valheim 1.0 SEMan.AddStatusEffect overloads blocked for Cold/Freezing during active matches
+            AssertPatchedExact("SEMan", "AddStatusEffect", "System.Int32", "System.Boolean", "System.Int32", "System.Single", "System.Int16");
+            AssertPatchedExact("SEMan", "AddStatusEffect", "StatusEffect", "System.Boolean", "System.Int32", "System.Single", "System.Int16");
+
+            // 2. Minimap.UpdateBiome suppressed while tactical radar is swapped
+            AssertPatchedExact("Minimap", "UpdateBiome", "Player");
+
+            // 3. DeathrunHudOverlay.OnGuiDraw gates all HUD/transient banners behind Menu.IsVisible()
+            TypeDefinition? hudType = modAsm.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
+            Assert.NotNull(hudType);
+            MethodDefinition? hudDraw = hudType!.Methods.FirstOrDefault(m => m.Name == "OnGuiDraw");
+            Assert.NotNull(hudDraw);
+            bool checksMenuVisible = hudDraw!.Body.Instructions.Any(i =>
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "Menu" &&
+                mr.Name == "IsVisible");
+            Assert.True(checksMenuVisible, "DeathrunHudOverlay.OnGuiDraw must suppress banners when Menu.IsVisible() is true.");
+
+            // 4. DeathrunStateMachine.TickClient clears thermal debuffs quietly on active match ticks
+            TypeDefinition? smType = modAsm.MainModule.GetType("ValheimDeathrun.Match.DeathrunStateMachine");
+            Assert.NotNull(smType);
+            MethodDefinition? tickClient = smType!.Methods.FirstOrDefault(m => m.Name == "TickClient");
+            Assert.NotNull(tickClient);
+            bool clearsThermalOnTick = tickClient!.Body.Instructions.Any(i =>
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "CharacterSnapshotService" &&
+                mr.Name == "ClearThermalDebuffs");
+            Assert.True(clearsThermalOnTick, "DeathrunStateMachine.TickClient must invoke CharacterSnapshotService.ClearThermalDebuffs.");
+
+            // 5. DeathrunTacticalRadar suppresses vanilla m_biomeNameSmall text while swapped
+            TypeDefinition? radarType = modAsm.MainModule.GetType("ValheimDeathrun.UI.DeathrunTacticalRadar");
+            Assert.NotNull(radarType);
+            bool referencesBiomeSmall = radarType!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Any(i => i.Operand is FieldReference fr && fr.DeclaringType.Name == "Minimap" && fr.Name == "m_biomeNameSmall");
+            Assert.True(referencesBiomeSmall, "DeathrunTacticalRadar must hide/restore Minimap.m_biomeNameSmall while swapped.");
+        }
     }
 }

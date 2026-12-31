@@ -112,6 +112,34 @@ namespace ValheimDeathrun.Combat
             seman.RemoveStatusEffect(FreezingStatusEffectHash, quiet: true);
         }
 
+        /// <summary>
+        /// Quietly removes "Freezing" and "Cold" status effects during active match ticks
+        /// so Mountain/night temperatures never spam "You are freezing!" or drain HP.
+        /// </summary>
+        public static void ClearThermalDebuffs(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            SEMan seman = player.GetSEMan();
+            if (seman == null)
+            {
+                return;
+            }
+
+            if (seman.HaveStatusEffect(FreezingStatusEffectHash))
+            {
+                seman.RemoveStatusEffect(FreezingStatusEffectHash, quiet: true);
+            }
+
+            if (seman.HaveStatusEffect(ColdStatusEffectHash))
+            {
+                seman.RemoveStatusEffect(ColdStatusEffectHash, quiet: true);
+            }
+        }
+
         internal static bool HasSavedInventory =>
             _localSnapshot != null &&
             _localSnapshot.InventoryData != null &&

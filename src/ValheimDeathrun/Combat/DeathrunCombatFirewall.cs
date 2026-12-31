@@ -22,6 +22,9 @@ namespace ValheimDeathrun.Combat
         private const float DerbyDirectHitHpFloor = 15f;
         private const float EliminationDedupeWindowSec = 1.0f;
 
+        private static readonly int ColdStatusEffectHash = "Cold".GetStableHashCode();
+        private static readonly int FreezingStatusEffectHash = "Freezing".GetStableHashCode();
+
         private static readonly Dictionary<string, float> LastEliminationTimeByPeer =
             new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
@@ -1231,6 +1234,67 @@ namespace ValheimDeathrun.Combat
                 if (blockA || blockB)
                 {
                     __result = false;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 12. SEMan.AddStatusEffect — Block "Freezing" & "Cold" during active Deathrun rounds
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(
+            typeof(SEMan),
+            nameof(SEMan.AddStatusEffect),
+            new[] { typeof(int), typeof(bool), typeof(int), typeof(float), typeof(short) })]
+        private static class SEManAddStatusEffectByHashPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(SEMan __instance, int nameHash, ref StatusEffect __result)
+            {
+                bool matchActive = IsMatchActive || DeathrunStateMachine.IsMatchActive;
+                bool isPlayer = __instance != null && __instance.m_character is Player;
+                if (DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(
+                        matchActive,
+                        isPlayer,
+                        nameHash,
+                        ColdStatusEffectHash,
+                        FreezingStatusEffectHash))
+                {
+                    __result = null;
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        [HarmonyPatch(
+            typeof(SEMan),
+            nameof(SEMan.AddStatusEffect),
+            new[] { typeof(StatusEffect), typeof(bool), typeof(int), typeof(float), typeof(short) })]
+        private static class SEManAddStatusEffectByInstancePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(SEMan __instance, StatusEffect statusEffect, ref StatusEffect __result)
+            {
+                if (statusEffect == null)
+                {
+                    return true;
+                }
+
+                bool matchActive = IsMatchActive || DeathrunStateMachine.IsMatchActive;
+                bool isPlayer = __instance != null && __instance.m_character is Player;
+                if (DeathrunSurvivalShieldPolicy.ShouldBlockThermalStatusEffect(
+                        matchActive,
+                        isPlayer,
+                        statusEffect.NameHash(),
+                        ColdStatusEffectHash,
+                        FreezingStatusEffectHash))
+                {
+                    __result = null;
                     return false;
                 }
 

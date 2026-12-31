@@ -3461,6 +3461,21 @@ namespace ValheimDeathrun.Core
             "Freezing"
         };
 
+        public static bool ShouldBlockThermalStatusEffect(
+            bool isMatchActive,
+            bool isPlayer,
+            int statusEffectHash,
+            int coldHash,
+            int freezingHash)
+        {
+            if (!isMatchActive || !isPlayer)
+            {
+                return false;
+            }
+
+            return statusEffectHash == freezingHash || statusEffectHash == coldHash;
+        }
+
         public static bool ShouldSuppressVanillaRaids(bool isMatchActive, bool isServer)
         {
             return isMatchActive && isServer;

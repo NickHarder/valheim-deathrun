@@ -1618,6 +1618,8 @@ namespace ValheimDeathrun.Match
                 CharacterSnapshotService.CaptureLocalSnapshot(localPlayer);
             }
 
+            CharacterSnapshotService.ClearThermalDebuffs(localPlayer);
+
             EnsureLocalCourseLoadedClient();
             ApplyLocalPhaseAndRoleTransitions(localPlayer);
 
@@ -2187,6 +2189,8 @@ namespace ValheimDeathrun.Match
 
             if (CurrentPhase == DeathrunPhase.Prep ||
                 CurrentPhase == DeathrunPhase.Fortify ||
+                CurrentPhase == DeathrunPhase.Siege ||
+                CurrentPhase == DeathrunPhase.Extraction ||
                 CurrentPhase == DeathrunPhase.Running ||
                 CurrentPhase == DeathrunPhase.DerbyActive ||
                 CurrentPhase == DeathrunPhase.FinaleDuel)

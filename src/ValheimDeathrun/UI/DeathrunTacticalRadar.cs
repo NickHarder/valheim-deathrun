@@ -52,7 +52,7 @@ namespace ValheimDeathrun.UI
         private const float RadarOuterRadiusSq = 62.5f * 62.5f;
         private const float RadarMaskRadiusSq = 60.0f * 60.0f;
 
-        private static readonly Color32 TransparentColor = new Color32(0, 0, 0, 0);
+        private static readonly Color32 OuterMaskColor = new Color32(14, 10, 7, 252);
         private static readonly Color32 BezelColor = new Color32(138, 112, 58, 240);
         private static readonly Color32 BackgroundColor = new Color32(14, 18, 28, 232);
         private static readonly Color32 RangeRingColor = new Color32(30, 42, 62, 232);
@@ -80,6 +80,8 @@ namespace ValheimDeathrun.UI
         private static Material _originalSmallMapMat;
         private static Rect _originalSmallMapUvRect = new Rect(0f, 0f, 1f, 1f);
         private static bool _hasOriginalSmallMapUvRect;
+        private static bool _originalBiomeSmallActive = true;
+        private static bool _hasSavedBiomeSmallState;
         private static bool _isSwapped;
         private static bool _suppressWorldMapExplore;
         private static float _accumSec;
@@ -158,6 +160,7 @@ namespace ValheimDeathrun.UI
 
             bool justSwapped = EnsureRadarTextureAndSwap(Minimap.instance.m_mapImageSmall);
             EnforceRadarRawImageLock(Minimap.instance.m_mapImageSmall);
+            SuppressVanillaBiomeText(Minimap.instance);
 
             _accumSec += dt > 0f ? dt : 0f;
             if (!justSwapped && _accumSec < UpdateIntervalSec)
@@ -195,10 +198,19 @@ namespace ValheimDeathrun.UI
                 }
             }
 
+            if (!GUIManager.IsHeadless() &&
+                _hasSavedBiomeSmallState &&
+                Minimap.instance != null &&
+                Minimap.instance.m_biomeNameSmall != null)
+            {
+                Minimap.instance.m_biomeNameSmall.gameObject.SetActive(_originalBiomeSmallActive);
+            }
+
             _isSwapped = false;
             _originalSmallMapTex = null;
             _originalSmallMapMat = null;
             _hasOriginalSmallMapUvRect = false;
+            _hasSavedBiomeSmallState = false;
         }
 
         public static void Dispose()
@@ -271,6 +283,26 @@ namespace ValheimDeathrun.UI
             if (smallMapImage.uvRect != FullUvRect)
             {
                 smallMapImage.uvRect = FullUvRect;
+            }
+        }
+
+        private static void SuppressVanillaBiomeText(Minimap minimap)
+        {
+            if (minimap == null || minimap.m_biomeNameSmall == null)
+            {
+                return;
+            }
+
+            GameObject biomeGo = minimap.m_biomeNameSmall.gameObject;
+            if (!_hasSavedBiomeSmallState)
+            {
+                _originalBiomeSmallActive = biomeGo.activeSelf;
+                _hasSavedBiomeSmallState = true;
+            }
+
+            if (biomeGo.activeSelf)
+            {
+                biomeGo.SetActive(false);
             }
         }
 
@@ -401,7 +433,7 @@ namespace ValheimDeathrun.UI
 
                     if (distSq > RadarOuterRadiusSq)
                     {
-                        buf[idx] = TransparentColor;
+                        buf[idx] = OuterMaskColor;
                         continue;
                     }
 
@@ -625,6 +657,23 @@ namespace ValheimDeathrun.UI
                 }
 
                 EnforceRadarRawImageLock(__instance.m_mapImageSmall);
+                SuppressVanillaBiomeText(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.UpdateBiome), new[] { typeof(Player) })]
+        private static class MinimapUpdateBiomeSuppressPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(Minimap __instance)
+            {
+                if (!_isSwapped || __instance == null)
+                {
+                    return true;
+                }
+
+                SuppressVanillaBiomeText(__instance);
+                return __instance.m_mode == Minimap.MapMode.Large;
             }
         }
     }

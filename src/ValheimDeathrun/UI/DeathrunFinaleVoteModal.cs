@@ -9,27 +9,32 @@ namespace ValheimDeathrun.UI
 {
     /// <summary>
     /// Valhalla End-Portal 1v1 Finale Selector modal for Loki's Gauntlet.
-    /// Styled in Weathered Valheim Dark Oak (#21160E / #18100A) + Hammered Gold (#C89B3C / #FFD97D) + Parchment (#F2E4C6).
+    /// Styled in High-Contrast Obsidian-Oak (#0D0906 @ 0.985f) + #16100B card wells (#A67C37 bronze border)
+    /// + 2px #FFE082 bright gold outer border + #FFFDF7 warm-white text + #EADBC0 subtext
+    /// + saturated #1B733E / #C9831A / #962424 buttons with bold #FFFFFF text + dark #14110E disabled.
     /// Presents all 4 core duel arenas plus the 5th Valheim 1.0 Asksvin Sky Joust arena
     /// when <see cref="DeathrunBalanceData.EnableAsksvinSkyJoustFinale"/> is enabled.
     /// Guarded behind !GUIManager.IsHeadless().
     /// </summary>
     public static class DeathrunFinaleVoteModal
     {
-        // Weathered Valheim Dark Oak + Hammered Gold + Parchment palette
-        private static readonly Color ColDeepOakFrame = new Color(0.094f, 0.063f, 0.039f, 0.98f);      // #18100A
-        private static readonly Color ColDarkOakPanel = new Color(0.129f, 0.086f, 0.055f, 0.96f);      // #21160E
-        private static readonly Color ColCardOak = new Color(0.106f, 0.071f, 0.045f, 0.95f);           // #1B120B
-        private static readonly Color ColButtonOak = new Color(0.169f, 0.114f, 0.075f, 0.96f);         // #2B1D13
-        private static readonly Color ColButtonOakHover = new Color(0.220f, 0.145f, 0.094f, 0.98f);    // #382518
-        private static readonly Color ColGoldBtnFill = new Color(0.490f, 0.345f, 0.118f, 0.98f);       // #7D581E
-        private static readonly Color ColGoldBtnHover = new Color(0.608f, 0.435f, 0.153f, 1.00f);      // #9B6F27
-        private static readonly Color ColHammeredGold = new Color(0.784f, 0.608f, 0.235f, 1.00f);      // #C89B3C
-        private static readonly Color ColHammeredGoldDim = new Color(0.560f, 0.425f, 0.175f, 0.78f);
-        private static readonly Color ColBrightGold = new Color(1.000f, 0.851f, 0.490f, 1.00f);        // #FFD97D
-        private static readonly Color ColParchment = new Color(0.949f, 0.894f, 0.776f, 1.00f);         // #F2E4C6
-        private static readonly Color ColMutedParchment = new Color(0.788f, 0.722f, 0.604f, 0.96f);    // #C9B89A
-        private static readonly Color ColDropShadow = new Color(0.035f, 0.020f, 0.010f, 0.92f);
+        // High-Contrast Obsidian-Oak palette
+        private static readonly Color ColObsidianPanel = new Color(0.051f, 0.035f, 0.024f, 0.985f);    // #0D0906 @ 0.985f
+        private static readonly Color ColCardWell = new Color(0.086f, 0.063f, 0.043f, 0.985f);         // #16100B
+        private static readonly Color ColBronzeBorder = new Color(0.651f, 0.486f, 0.216f, 1.00f);      // #A67C37
+        private static readonly Color ColBrightGold = new Color(1.000f, 0.878f, 0.510f, 1.00f);        // #FFE082
+        private static readonly Color ColWarmWhite = new Color(1.000f, 0.992f, 0.969f, 1.00f);         // #FFFDF7
+        private static readonly Color ColSubtext = new Color(0.918f, 0.859f, 0.753f, 1.00f);           // #EADBC0
+        private static readonly Color ColGreenFill = new Color(0.106f, 0.451f, 0.243f, 1.00f);         // #1B733E
+        private static readonly Color ColGreenHover = new Color(0.137f, 0.561f, 0.306f, 1.00f);        // #238F4E
+        private static readonly Color ColAmberFill = new Color(0.788f, 0.514f, 0.102f, 1.00f);         // #C9831A
+        private static readonly Color ColAmberHover = new Color(0.875f, 0.588f, 0.149f, 1.00f);        // #DF9626
+        private static readonly Color ColDangerFill = new Color(0.588f, 0.141f, 0.141f, 1.00f);        // #962424
+        private static readonly Color ColDangerHover = new Color(0.702f, 0.176f, 0.176f, 1.00f);       // #B32D2D
+        private static readonly Color ColDisabledFill = new Color(0.078f, 0.067f, 0.055f, 0.98f);      // #14110E
+        private static readonly Color ColDisabledBorder = new Color(0.320f, 0.245f, 0.130f, 0.80f);
+        private static readonly Color ColDisabledText = new Color(0.560f, 0.510f, 0.440f, 0.92f);
+        private static readonly Color ColDropShadow = new Color(0.020f, 0.012f, 0.008f, 0.96f);
 
         private struct FinaleOptionInfo
         {
@@ -90,15 +95,20 @@ namespace ValheimDeathrun.UI
         private static GUIStyle _optionTagStyle;
         private static GUIStyle _optionDescStyle;
         private static GUIStyle _selectButtonStyle;
-        private static GUIStyle _oakButtonStyle;
-        private static Texture2D _frameTex;
+        private static GUIStyle _amberButtonStyle;
+        private static GUIStyle _dangerButtonStyle;
+        private static GUIStyle _disabledButtonStyle;
         private static Texture2D _goldTrimTex;
+        private static Texture2D _bronzeDividerTex;
         private static Texture2D _bgTex;
         private static Texture2D _cardTex;
         private static Texture2D _btnTex;
         private static Texture2D _btnHoverTex;
-        private static Texture2D _oakBtnTex;
-        private static Texture2D _oakBtnHoverTex;
+        private static Texture2D _amberBtnTex;
+        private static Texture2D _amberBtnHoverTex;
+        private static Texture2D _dangerBtnTex;
+        private static Texture2D _dangerBtnHoverTex;
+        private static Texture2D _disabledBtnTex;
 
         public static bool IsOpen { get; private set; }
         public static float RemainingSec { get; private set; }
@@ -179,11 +189,7 @@ namespace ValheimDeathrun.UI
                     width,
                     height);
 
-                // Weathered Dark Oak outer frame (#18100A) + Hammered Gold border (#C89B3C) + Main Oak panel (#21160E)
-                if (_frameTex != null)
-                {
-                    GUI.DrawTexture(new Rect(panelRect.x - 4f, panelRect.y - 4f, panelRect.width + 8f, panelRect.height + 8f), _frameTex);
-                }
+                // High-Contrast Obsidian-Oak: 2px #FFE082 bright gold outer border + #0D0906 @ 0.985f panel
                 if (_goldTrimTex != null)
                 {
                     GUI.DrawTexture(new Rect(panelRect.x - 2f, panelRect.y - 2f, panelRect.width + 4f, panelRect.height + 4f), _goldTrimTex);
@@ -204,12 +210,9 @@ namespace ValheimDeathrun.UI
 
                 GUILayout.Space(4f);
                 Rect dividerRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 2f, GUILayout.ExpandWidth(true), GUILayout.Height(2f));
-                if (_goldTrimTex != null)
+                if (_bronzeDividerTex != null)
                 {
-                    Color prev = GUI.color;
-                    GUI.color = new Color(1f, 1f, 1f, 0.55f);
-                    GUI.DrawTexture(new Rect(dividerRect.x, dividerRect.y, dividerRect.width, 1f), _goldTrimTex);
-                    GUI.color = prev;
+                    GUI.DrawTexture(new Rect(dividerRect.x, dividerRect.y, dividerRect.width, 1f), _bronzeDividerTex);
                 }
 
                 GUILayout.Space(8f);
@@ -236,10 +239,13 @@ namespace ValheimDeathrun.UI
 
                     GUILayout.Space(12f);
 
-                    if (GUILayout.Button("CHOOSE", _selectButtonStyle, GUILayout.Width(118f), GUILayout.Height(58f)))
+                    bool canVote = RemainingSec > 0.05f;
+                    GUI.enabled = canVote;
+                    if (GUILayout.Button("CHOOSE", canVote ? _selectButtonStyle : _disabledButtonStyle, GUILayout.Width(118f), GUILayout.Height(58f)))
                     {
                         SelectOption(opt.Mode);
                     }
+                    GUI.enabled = true;
 
                     GUILayout.EndHorizontal();
                     GUILayout.EndVertical();
@@ -251,13 +257,16 @@ namespace ValheimDeathrun.UI
 
                 GUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("Randomize Now", _oakButtonStyle, GUILayout.Width(150f), GUILayout.Height(28f)))
+                bool canRandomize = RemainingSec > 0.05f;
+                GUI.enabled = canRandomize;
+                if (GUILayout.Button("Randomize Now", canRandomize ? _amberButtonStyle : _disabledButtonStyle, GUILayout.Width(150f), GUILayout.Height(28f)))
                 {
                     int pick = UnityEngine.Random.Range(0, optionCount);
                     SelectOption(AllOptions[pick].Mode);
                 }
+                GUI.enabled = true;
                 GUILayout.Space(12f);
-                if (GUILayout.Button("Close [Esc]", _oakButtonStyle, GUILayout.Width(120f), GUILayout.Height(28f)))
+                if (GUILayout.Button("Close [Esc]", _dangerButtonStyle, GUILayout.Width(120f), GUILayout.Height(28f)))
                 {
                     Close();
                 }
@@ -350,14 +359,17 @@ namespace ValheimDeathrun.UI
                 return;
             }
 
-            _frameTex = MakeSolidTexture(ColDeepOakFrame);
-            _goldTrimTex = MakeSolidTexture(ColHammeredGold);
-            _bgTex = MakeSolidTexture(ColDarkOakPanel);
-            _cardTex = MakeBorderedTexture(ColCardOak, new Color(ColHammeredGold.r, ColHammeredGold.g, ColHammeredGold.b, 0.48f));
-            _btnTex = MakeBorderedTexture(ColGoldBtnFill, ColBrightGold);
-            _btnHoverTex = MakeBorderedTexture(ColGoldBtnHover, ColBrightGold);
-            _oakBtnTex = MakeBorderedTexture(ColButtonOak, ColHammeredGoldDim);
-            _oakBtnHoverTex = MakeBorderedTexture(ColButtonOakHover, ColHammeredGold);
+            _goldTrimTex = MakeSolidTexture(ColBrightGold);
+            _bronzeDividerTex = MakeSolidTexture(ColBronzeBorder);
+            _bgTex = MakeSolidTexture(ColObsidianPanel);
+            _cardTex = MakeBorderedTexture(ColCardWell, ColBronzeBorder);
+            _btnTex = MakeBorderedTexture(ColGreenFill, ColBrightGold);
+            _btnHoverTex = MakeBorderedTexture(ColGreenHover, Color.white);
+            _amberBtnTex = MakeBorderedTexture(ColAmberFill, ColBrightGold);
+            _amberBtnHoverTex = MakeBorderedTexture(ColAmberHover, Color.white);
+            _dangerBtnTex = MakeBorderedTexture(ColDangerFill, new Color(1.00f, 0.56f, 0.48f, 1.00f));
+            _dangerBtnHoverTex = MakeBorderedTexture(ColDangerHover, Color.white);
+            _disabledBtnTex = MakeBorderedTexture(ColDisabledFill, ColDisabledBorder);
 
             _windowStyle = new GUIStyle(GUI.skin.box)
             {
@@ -381,7 +393,7 @@ namespace ValheimDeathrun.UI
             {
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 13,
-                normal = { textColor = ColMutedParchment }
+                normal = { textColor = ColSubtext }
             };
 
             _cardBoxStyle = new GUIStyle(GUI.skin.box)
@@ -402,14 +414,14 @@ namespace ValheimDeathrun.UI
             {
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = ColHammeredGold }
+                normal = { textColor = ColSubtext }
             };
 
             _optionDescStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 12,
                 wordWrap = true,
-                normal = { textColor = ColParchment }
+                normal = { textColor = ColWarmWhite }
             };
 
             _selectButtonStyle = new GUIStyle(GUI.skin.button)
@@ -417,19 +429,39 @@ namespace ValheimDeathrun.UI
                 fontSize = 14,
                 fontStyle = FontStyle.Bold,
                 border = new RectOffset(2, 2, 2, 2),
-                normal = { background = _btnTex, textColor = ColParchment },
+                normal = { background = _btnTex, textColor = Color.white },
                 hover = { background = _btnHoverTex, textColor = Color.white },
                 active = { background = _btnHoverTex, textColor = Color.white }
             };
 
-            _oakButtonStyle = new GUIStyle(GUI.skin.button)
+            _amberButtonStyle = new GUIStyle(GUI.skin.button)
             {
                 fontSize = 12,
                 fontStyle = FontStyle.Bold,
                 border = new RectOffset(2, 2, 2, 2),
-                normal = { background = _oakBtnTex, textColor = ColParchment },
-                hover = { background = _oakBtnHoverTex, textColor = ColBrightGold },
-                active = { background = _oakBtnHoverTex, textColor = ColBrightGold }
+                normal = { background = _amberBtnTex, textColor = Color.white },
+                hover = { background = _amberBtnHoverTex, textColor = Color.white },
+                active = { background = _amberBtnHoverTex, textColor = Color.white }
+            };
+
+            _dangerButtonStyle = new GUIStyle(GUI.skin.button)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _dangerBtnTex, textColor = Color.white },
+                hover = { background = _dangerBtnHoverTex, textColor = Color.white },
+                active = { background = _dangerBtnHoverTex, textColor = Color.white }
+            };
+
+            _disabledButtonStyle = new GUIStyle(GUI.skin.button)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                border = new RectOffset(2, 2, 2, 2),
+                normal = { background = _disabledBtnTex, textColor = ColDisabledText },
+                hover = { background = _disabledBtnTex, textColor = ColDisabledText },
+                active = { background = _disabledBtnTex, textColor = ColDisabledText }
             };
         }
 
