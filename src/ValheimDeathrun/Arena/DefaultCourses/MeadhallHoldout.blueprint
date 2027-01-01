@@ -371,12 +371,10 @@ stone_floor_2x2;Building;20;0;-18;0;0;0;1
 stone_floor_2x2;Building;20;0;-20;0;0;0;1
 stone_floor_2x2;Building;22;0;-18;0;0;0;1
 stone_floor_2x2;Building;22;0;-20;0;0;0;1
-// Extraction Gate, Courtyard Lighting & Biome Accent Props (8 pieces)
-darkwood_gate;Building;0;1;-26;0;0;0;1
+// Courtyard Lighting & Extraction Braziers (all >= 7m clear of 0,1,0 defender spawn) (6 pieces)
 piece_brazierfloor01;Furniture;-3;1;-24;0;0;0;1
 piece_brazierfloor01;Furniture;3;1;-24;0;0;0;1
 piece_brazierfloor01;Furniture;-6;1;-4;0;0;0;1
 piece_brazierfloor01;Furniture;6;1;-4;0;0;0;1
 piece_brazierfloor01;Furniture;-6;1;4;0;0;0;1
 piece_brazierfloor01;Furniture;6;1;4;0;0;0;1
-piece_brazierfloor01;Furniture;0;1;0;0;0;0;1

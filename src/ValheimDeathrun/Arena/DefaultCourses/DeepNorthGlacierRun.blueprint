@@ -174,8 +174,8 @@ stone_pillar;Building;-4;0;18;0;0;0;1
 stone_pillar;Building;-4;2;18;0;0;0;1
 stone_pillar;Building;4;0;18;0;0;0;1
 stone_pillar;Building;4;2;18;0;0;0;1
-piece_icecube;Building;-4;1;-30;0;0;0;1
-piece_icecube;Building;4;1;-30;0;0;0;1
+stone_pillar;Building;-4;1;-30;0;0;0;1
+stone_pillar;Building;4;1;-30;0;0;0;1
 // Valhalla Finale Bastion Platform (solid 6x8m deck) (19 pieces)
 stone_floor_2x2;Building;-2;0;44;0;0;0;1
 stone_floor_2x2;Building;0;0;44;0;0;0;1

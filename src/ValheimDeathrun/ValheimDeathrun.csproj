@@ -77,6 +77,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Arena/DefaultCourses/*.blueprint" />
     <EmbeddedResource Include="Arena/DefaultCourses/*.traps.json" />
+    <EmbeddedResource Include="Assets/CustomModels/*.obj" />
+    <EmbeddedResource Include="Assets/CustomModels/*.png" />
   </ItemGroup>
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

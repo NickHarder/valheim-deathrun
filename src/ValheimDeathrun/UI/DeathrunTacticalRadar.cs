@@ -82,6 +82,10 @@ namespace ValheimDeathrun.UI
         private static bool _hasOriginalSmallMapUvRect;
         private static bool _originalBiomeSmallActive = true;
         private static bool _hasSavedBiomeSmallState;
+        private static bool _originalPinRootSmallActive = true;
+        private static bool _hasSavedPinRootSmallState;
+        private static bool _originalPinNameRootSmallActive = true;
+        private static bool _hasSavedPinNameRootSmallState;
         private static bool _isSwapped;
         private static bool _suppressWorldMapExplore;
         private static float _accumSec;
@@ -161,6 +165,7 @@ namespace ValheimDeathrun.UI
             bool justSwapped = EnsureRadarTextureAndSwap(Minimap.instance.m_mapImageSmall);
             EnforceRadarRawImageLock(Minimap.instance.m_mapImageSmall);
             SuppressVanillaBiomeText(Minimap.instance);
+            SuppressVanillaSmallPins(Minimap.instance);
 
             _accumSec += dt > 0f ? dt : 0f;
             if (!justSwapped && _accumSec < UpdateIntervalSec)
@@ -198,12 +203,22 @@ namespace ValheimDeathrun.UI
                 }
             }
 
-            if (!GUIManager.IsHeadless() &&
-                _hasSavedBiomeSmallState &&
-                Minimap.instance != null &&
-                Minimap.instance.m_biomeNameSmall != null)
+            if (!GUIManager.IsHeadless() && Minimap.instance != null)
             {
-                Minimap.instance.m_biomeNameSmall.gameObject.SetActive(_originalBiomeSmallActive);
+                if (_hasSavedBiomeSmallState && Minimap.instance.m_biomeNameSmall != null)
+                {
+                    Minimap.instance.m_biomeNameSmall.gameObject.SetActive(_originalBiomeSmallActive);
+                }
+
+                if (_hasSavedPinRootSmallState && Minimap.instance.m_pinRootSmall != null)
+                {
+                    Minimap.instance.m_pinRootSmall.gameObject.SetActive(_originalPinRootSmallActive);
+                }
+
+                if (_hasSavedPinNameRootSmallState && Minimap.instance.m_pinNameRootSmall != null)
+                {
+                    Minimap.instance.m_pinNameRootSmall.gameObject.SetActive(_originalPinNameRootSmallActive);
+                }
             }
 
             _isSwapped = false;
@@ -211,6 +226,8 @@ namespace ValheimDeathrun.UI
             _originalSmallMapMat = null;
             _hasOriginalSmallMapUvRect = false;
             _hasSavedBiomeSmallState = false;
+            _hasSavedPinRootSmallState = false;
+            _hasSavedPinNameRootSmallState = false;
         }
 
         public static void Dispose()
@@ -303,6 +320,44 @@ namespace ValheimDeathrun.UI
             if (biomeGo.activeSelf)
             {
                 biomeGo.SetActive(false);
+            }
+        }
+
+        private static void SuppressVanillaSmallPins(Minimap minimap)
+        {
+            if (minimap == null)
+            {
+                return;
+            }
+
+            if (minimap.m_pinRootSmall != null)
+            {
+                GameObject pinRootGo = minimap.m_pinRootSmall.gameObject;
+                if (!_hasSavedPinRootSmallState)
+                {
+                    _originalPinRootSmallActive = pinRootGo.activeSelf;
+                    _hasSavedPinRootSmallState = true;
+                }
+
+                if (pinRootGo.activeSelf)
+                {
+                    pinRootGo.SetActive(false);
+                }
+            }
+
+            if (minimap.m_pinNameRootSmall != null)
+            {
+                GameObject pinNameRootGo = minimap.m_pinNameRootSmall.gameObject;
+                if (!_hasSavedPinNameRootSmallState)
+                {
+                    _originalPinNameRootSmallActive = pinNameRootGo.activeSelf;
+                    _hasSavedPinNameRootSmallState = true;
+                }
+
+                if (pinNameRootGo.activeSelf)
+                {
+                    pinNameRootGo.SetActive(false);
+                }
             }
         }
 
@@ -658,6 +713,7 @@ namespace ValheimDeathrun.UI
 
                 EnforceRadarRawImageLock(__instance.m_mapImageSmall);
                 SuppressVanillaBiomeText(__instance);
+                SuppressVanillaSmallPins(__instance);
             }
         }
 

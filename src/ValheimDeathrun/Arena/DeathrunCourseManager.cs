@@ -879,10 +879,14 @@ namespace ValheimDeathrun.Arena
                 SpawnValhallaFinalePortal(origin + new Vector3(sidecar.PortalOffset.X, sidecar.PortalOffset.Y, sidecar.PortalOffset.Z));
                 TrapController.InitializeTrapsServer(sidecar, origin);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
-                if (!GUIManager.IsHeadless() && placement.PlacementKind == DeathrunPlacementKind.CoastalFjordViaduct)
+                if (!GUIManager.IsHeadless())
                 {
-                    SpawnCoastalViaductNorseArchBanners(sidecar, origin);
-                    SpawnCoastalViaductCliffCrags(sidecar, origin);
+                    SpawnLokiTricksterPedestals(sidecar, origin);
+                    if (placement.PlacementKind == DeathrunPlacementKind.CoastalFjordViaduct)
+                    {
+                        SpawnCoastalViaductNorseArchBanners(sidecar, origin);
+                        SpawnCoastalViaductCliffCrags(sidecar, origin);
+                    }
                 }
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
@@ -998,10 +1002,14 @@ namespace ValheimDeathrun.Arena
                 SpawnValhallaFinalePortal(origin + new Vector3(sidecar.PortalOffset.X, sidecar.PortalOffset.Y, sidecar.PortalOffset.Z));
                 TrapController.InitializeClientStationsFromSidecar(sidecar, origin);
                 ApplyCourseBiomeEnvironment(sidecar.CourseName);
-                if (!GUIManager.IsHeadless() && effectivePlacement == DeathrunPlacementKind.CoastalFjordViaduct)
+                if (!GUIManager.IsHeadless())
                 {
-                    SpawnCoastalViaductNorseArchBanners(sidecar, origin);
-                    SpawnCoastalViaductCliffCrags(sidecar, origin);
+                    SpawnLokiTricksterPedestals(sidecar, origin);
+                    if (effectivePlacement == DeathrunPlacementKind.CoastalFjordViaduct)
+                    {
+                        SpawnCoastalViaductNorseArchBanners(sidecar, origin);
+                        SpawnCoastalViaductCliffCrags(sidecar, origin);
+                    }
                 }
             }
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
@@ -1330,14 +1338,9 @@ namespace ValheimDeathrun.Arena
                 : (ResolveCoursePrefab("Piece_grausten_floor_2x2")
                    ?? ResolveCoursePrefab("stone_floor_2x2")
                    ?? ResolveCoursePrefab("wood_floor"));
-            GameObject icePrefab = isGlacierSpleef
-                ? (ResolveCoursePrefab("piece_icecube")
-                   ?? ResolveCoursePrefab("stone_floor_2x2")
-                   ?? ResolveCoursePrefab("stone_floor")
-                   ?? ResolveCoursePrefab("wood_floor"))
-                : (ResolveCoursePrefab("stone_floor_2x2")
-                   ?? ResolveCoursePrefab("stone_floor")
-                   ?? ResolveCoursePrefab("wood_floor"));
+            GameObject icePrefab = ResolveCoursePrefab("stone_floor_2x2")
+                ?? ResolveCoursePrefab("stone_floor")
+                ?? ResolveCoursePrefab("wood_floor");
 
             if (ashstonePrefab == null && icePrefab == null)
             {
@@ -2834,8 +2837,8 @@ namespace ValheimDeathrun.Arena
                                    origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
             Vector3 hearthCenter = isGroundedSiege ? SnapPropToSurfaceOrGround(origin, 0f) : origin;
 
-            Vector3 bannerPostPos = hearthCenter + new Vector3(-2.35f, 0f, -1.15f);
-            Vector3 anvilPos = hearthCenter + new Vector3(2.25f, 0f, -1.15f);
+            Vector3 bannerPostPos = hearthCenter + new Vector3(-3.8f, 0f, -2.2f);
+            Vector3 anvilPos = hearthCenter + new Vector3(3.8f, 0f, -2.2f);
             if (isGroundedSiege)
             {
                 bannerPostPos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(bannerPostPos, 0f), hearthCenter, 0.55f);
@@ -3053,6 +3056,137 @@ namespace ValheimDeathrun.Arena
                     parent: root,
                     stripColliders: true);
             }
+
+            // Crown all 4 corner watchtowers and 4 cardinal buttress towers with zero-ZDO custom 3D frost obelisks
+            SpawnFrostObeliskWatchtowerCrowns(sidecar, origin);
+        }
+
+        private static void SpawnFrostObeliskWatchtowerCrowns(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+            Color frostGlow = new Color(0.28f, 0.88f, 1.0f);
+
+            // 4 Corner Watchtower Crowns at (+-26, 26.8f, +-26)
+            float[] signs = { -1f, 1f };
+            int cornerIdx = 0;
+            for (int ix = 0; ix < signs.Length; ix++)
+            {
+                for (int iz = 0; iz < signs.Length; iz++)
+                {
+                    float cx = signs[ix] * 26f;
+                    float cz = signs[iz] * 26f;
+                    Vector3 basePos = origin + new Vector3(cx, 26.8f, cz);
+                    Vector3 toArena = new Vector3(-cx, 0f, -cz).normalized;
+                    Quaternion faceCenter = Quaternion.LookRotation(toArena, Vector3.up);
+
+                    DeathrunCustomModelBuilder.TryInstantiateFrostObelisk(
+                        basePos,
+                        faceCenter,
+                        new Vector3(1.65f, 1.65f, 1.65f),
+                        "Deathrun_FrostObelisk_Corner_" + cornerIdx,
+                        root);
+
+                    AttachDiegeticPointLight(
+                        "Deathrun_FrostObeliskCornerLight_" + cornerIdx,
+                        basePos + new Vector3(0f, 2.4f, 0f),
+                        frostGlow,
+                        range: 12.0f,
+                        intensity: 1.75f,
+                        root);
+                    cornerIdx++;
+                }
+            }
+
+            // 4 Cardinal Buttress Crowns at (+-26, 16.8f, 0) and (0, 16.8f, +-26)
+            Vector3[] cardinalTops =
+            {
+                new Vector3(-26f, 16.8f, 0f),
+                new Vector3(26f, 16.8f, 0f),
+                new Vector3(0f, 16.8f, 26f),
+                new Vector3(0f, 16.8f, -26f)
+            };
+
+            for (int i = 0; i < cardinalTops.Length; i++)
+            {
+                Vector3 rel = cardinalTops[i];
+                Vector3 basePos = origin + rel;
+                Vector3 toCenter = new Vector3(-rel.x, 0f, -rel.z).normalized;
+                Quaternion faceCenter = Quaternion.LookRotation(toCenter, Vector3.up);
+
+                DeathrunCustomModelBuilder.TryInstantiateFrostObelisk(
+                    basePos,
+                    faceCenter,
+                    new Vector3(1.35f, 1.35f, 1.35f),
+                    "Deathrun_FrostObelisk_Cardinal_" + i,
+                    root);
+
+                AttachDiegeticPointLight(
+                    "Deathrun_FrostObeliskCardinalLight_" + i,
+                    basePos + new Vector3(0f, 2.0f, 0f),
+                    frostGlow,
+                    range: 10.0f,
+                    intensity: 1.45f,
+                    root);
+            }
+        }
+
+        private static void SpawnLokiTricksterPedestals(CourseSidecarData sidecar, Vector3 origin)
+        {
+            if (GUIManager.IsHeadless() || sidecar == null)
+            {
+                return;
+            }
+
+            Transform root = EnsureDiegeticDecorRoot(origin);
+            Color emeraldGlow = new Color(0.22f, 1.0f, 0.48f);
+            Quaternion faceViaduct = Quaternion.Euler(0f, -90f, 0f);
+
+            // Command overlook pedestal at Loki's spawn parapet facing across the coastal viaduct
+            Vector3 commandPos = origin + new Vector3(9.65f, 6.05f, sidecar.LokiSpawn.Z);
+            DeathrunCustomModelBuilder.TryInstantiateLokiPedestal(
+                commandPos,
+                faceViaduct,
+                new Vector3(1.15f, 1.15f, 1.15f),
+                "Deathrun_LokiPedestal_Command",
+                root);
+
+            AttachDiegeticPointLight(
+                "Deathrun_LokiPedestalCommandLight",
+                commandPos + new Vector3(0f, 1.35f, 0f),
+                emeraldGlow,
+                range: 7.5f,
+                intensity: 1.35f,
+                root);
+
+            // Sculpted Norse trickster pedestal flanking each trap control lever station along Loki's parapet
+            if (sidecar.Traps != null)
+            {
+                for (int i = 0; i < sidecar.Traps.Count; i++)
+                {
+                    TrapStationDef trap = sidecar.Traps[i];
+                    if (trap == null)
+                    {
+                        continue;
+                    }
+
+                    Vector3 pedestalPos = origin + new Vector3(
+                        trap.LeverOffset.X - 0.85f,
+                        trap.LeverOffset.Y - 0.75f,
+                        trap.LeverOffset.Z);
+
+                    DeathrunCustomModelBuilder.TryInstantiateLokiPedestal(
+                        pedestalPos,
+                        faceViaduct,
+                        Vector3.one,
+                        "Deathrun_LokiPedestal_Trap_" + i,
+                        root);
+                }
+            }
         }
 
         private static void SpawnCoastalColiseumNorseArchBanners(CourseSidecarData sidecar, Vector3 origin)
@@ -3064,6 +3198,7 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
             string courseName = sidecar.CourseName ?? string.Empty;
+            bool crownedWithFrostObelisk = IsGlacierFloeSpleefActive(sidecar);
             ResolveThemeArchPrefabs(courseName, out string[] bannerPrefabs, out string[] torchPrefabs);
             string[] dragonPrefabs = { "wood_dragon1", "piece_banner01" };
 
@@ -3087,13 +3222,16 @@ namespace ValheimDeathrun.Arena
                         new Vector3(1.15f, 1.15f, 1.15f),
                         root);
 
-                    // Carved Norse dragon head crowning the watchtower parapet
-                    SpawnZeroZdoDiegeticVisualCore(
-                        dragonPrefabs,
-                        towerTop + (toArena * 0.45f) + new Vector3(0f, 1.75f, 0f),
-                        faceCenter,
-                        new Vector3(1.05f, 1.05f, 1.05f),
-                        root);
+                    // Carved Norse dragon head crowning the watchtower parapet (skip when custom frost obelisk crowns tower)
+                    if (!crownedWithFrostObelisk)
+                    {
+                        SpawnZeroZdoDiegeticVisualCore(
+                            dragonPrefabs,
+                            towerTop + (toArena * 0.45f) + new Vector3(0f, 1.75f, 0f),
+                            faceCenter,
+                            new Vector3(1.05f, 1.05f, 1.05f),
+                            root);
+                    }
                 }
             }
 
@@ -3120,12 +3258,15 @@ namespace ValheimDeathrun.Arena
                     new Vector3(1.1f, 1.1f, 1.1f),
                     root);
 
-                SpawnZeroZdoDiegeticVisualCore(
-                    torchPrefabs,
-                    pillarPos + (toCenter * 0.55f) + new Vector3(0f, 1.65f, 0f),
-                    faceCenter,
-                    Vector3.one,
-                    root);
+                if (!crownedWithFrostObelisk)
+                {
+                    SpawnZeroZdoDiegeticVisualCore(
+                        torchPrefabs,
+                        pillarPos + (toCenter * 0.55f) + new Vector3(0f, 1.65f, 0f),
+                        faceCenter,
+                        Vector3.one,
+                        root);
+                }
             }
         }
 
@@ -3292,7 +3433,7 @@ namespace ValheimDeathrun.Arena
             string prefabName;
             if (isGlacierSpleef)
             {
-                prefabName = "piece_icecube";
+                prefabName = "stone_floor_2x2";
             }
             else
             {

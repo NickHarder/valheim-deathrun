@@ -21,8 +21,7 @@ stone_pillar;Building;-26;18;-26;0;0;0;1
 stone_pillar;Building;-26;20;-26;0;0;0;1
 stone_pillar;Building;-26;22;-26;0;0;0;1
 stone_pillar;Building;-26;24;-26;0;0;0;1
-piece_icecube;Building;-26;26;-26;0;0;0;1
-piece_groundtorch_blue;Furniture;-26;27.5;-26;0;0;0;1
+stone_pillar;Building;-26;26;-26;0;0;0;1
 stone_pillar;Building;-26;0;26;0;0;0;1
 stone_pillar;Building;-26;2;26;0;0;0;1
 stone_pillar;Building;-26;4;26;0;0;0;1
@@ -36,8 +35,7 @@ stone_pillar;Building;-26;18;26;0;0;0;1
 stone_pillar;Building;-26;20;26;0;0;0;1
 stone_pillar;Building;-26;22;26;0;0;0;1
 stone_pillar;Building;-26;24;26;0;0;0;1
-piece_icecube;Building;-26;26;26;0;0;0;1
-piece_groundtorch_blue;Furniture;-26;27.5;26;0;0;0;1
+stone_pillar;Building;-26;26;26;0;0;0;1
 stone_pillar;Building;26;0;-26;0;0;0;1
 stone_pillar;Building;26;2;-26;0;0;0;1
 stone_pillar;Building;26;4;-26;0;0;0;1
@@ -51,8 +49,7 @@ stone_pillar;Building;26;18;-26;0;0;0;1
 stone_pillar;Building;26;20;-26;0;0;0;1
 stone_pillar;Building;26;22;-26;0;0;0;1
 stone_pillar;Building;26;24;-26;0;0;0;1
-piece_icecube;Building;26;26;-26;0;0;0;1
-piece_groundtorch_blue;Furniture;26;27.5;-26;0;0;0;1
+stone_pillar;Building;26;26;-26;0;0;0;1
 stone_pillar;Building;26;0;26;0;0;0;1
 stone_pillar;Building;26;2;26;0;0;0;1
 stone_pillar;Building;26;4;26;0;0;0;1
@@ -66,9 +63,8 @@ stone_pillar;Building;26;18;26;0;0;0;1
 stone_pillar;Building;26;20;26;0;0;0;1
 stone_pillar;Building;26;22;26;0;0;0;1
 stone_pillar;Building;26;24;26;0;0;0;1
-piece_icecube;Building;26;26;26;0;0;0;1
-piece_groundtorch_blue;Furniture;26;27.5;26;0;0;0;1
-// 4 Cardinal Buttress Towers (Y=0..16, flush stacked) (39 pieces)
+stone_pillar;Building;26;26;26;0;0;0;1
+// 4 Cardinal Buttress Towers (Y=0..16, flush stacked) (36 pieces)
 stone_pillar;Building;-26;0;0;0;0;0;1
 stone_pillar;Building;-26;2;0;0;0;0;1
 stone_pillar;Building;-26;4;0;0;0;0;1
@@ -77,8 +73,7 @@ stone_pillar;Building;-26;8;0;0;0;0;1
 stone_pillar;Building;-26;10;0;0;0;0;1
 stone_pillar;Building;-26;12;0;0;0;0;1
 stone_pillar;Building;-26;14;0;0;0;0;1
-piece_icecube;Building;-26;16;0;0;0;0;1
-piece_groundtorch_blue;Furniture;-26;17.5;0;0;0;0;1
+stone_pillar;Building;-26;16;0;0;0;0;1
 stone_pillar;Building;26;0;0;0;0;0;1
 stone_pillar;Building;26;2;0;0;0;0;1
 stone_pillar;Building;26;4;0;0;0;0;1
@@ -87,8 +82,7 @@ stone_pillar;Building;26;8;0;0;0;0;1
 stone_pillar;Building;26;10;0;0;0;0;1
 stone_pillar;Building;26;12;0;0;0;0;1
 stone_pillar;Building;26;14;0;0;0;0;1
-piece_icecube;Building;26;16;0;0;0;0;1
-piece_groundtorch_blue;Furniture;26;17.5;0;0;0;0;1
+stone_pillar;Building;26;16;0;0;0;0;1
 stone_pillar;Building;0;0;26;0;0;0;1
 stone_pillar;Building;0;2;26;0;0;0;1
 stone_pillar;Building;0;4;26;0;0;0;1
@@ -97,8 +91,7 @@ stone_pillar;Building;0;8;26;0;0;0;1
 stone_pillar;Building;0;10;26;0;0;0;1
 stone_pillar;Building;0;12;26;0;0;0;1
 stone_pillar;Building;0;14;26;0;0;0;1
-piece_icecube;Building;0;16;26;0;0;0;1
-piece_groundtorch_blue;Furniture;0;17.5;26;0;0;0;1
+stone_pillar;Building;0;16;26;0;0;0;1
 stone_pillar;Building;0;0;-26;0;0;0;1
 stone_pillar;Building;0;2;-26;0;0;0;1
 stone_pillar;Building;0;4;-26;0;0;0;1
@@ -107,7 +100,7 @@ stone_pillar;Building;0;8;-26;0;0;0;1
 stone_pillar;Building;0;10;-26;0;0;0;1
 stone_pillar;Building;0;12;-26;0;0;0;1
 stone_pillar;Building;0;14;-26;0;0;0;1
-piece_icecube;Building;0;16;-26;0;0;0;1
+stone_pillar;Building;0;16;-26;0;0;0;1
 // Continuous Interlocking Sea-Coliseum Perimeter Wall (Y=0..4, zero gaps) (144 pieces)
 stone_wall_4x2;Building;-22;0;-26;0;0;0;1
 stone_wall_4x2;Building;-22;0;26;0;0;0;1

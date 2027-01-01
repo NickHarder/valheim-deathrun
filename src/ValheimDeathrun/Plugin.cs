@@ -119,6 +119,7 @@ namespace ValheimDeathrun
                 DeathrunKillcamController.CancelKillcam();
                 DeathrunSpectatorCameraPatches.ExitSpectator();
                 DeathrunTacticalRadar.Dispose();
+                DeathrunCustomModelBuilder.DisposeAll();
                 VikingVisualCloneFactory.DisposeAll();
                 DeathrunHudOverlay.Dispose();
             }

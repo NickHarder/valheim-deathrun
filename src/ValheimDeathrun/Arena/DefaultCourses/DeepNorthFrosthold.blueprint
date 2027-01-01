@@ -371,5 +371,5 @@ piece_groundtorch_blue;Furniture;-6;1;-4;0;0;0;1
 piece_groundtorch_blue;Furniture;6;1;-4;0;0;0;1
 piece_groundtorch_blue;Furniture;-6;1;4;0;0;0;1
 piece_groundtorch_blue;Furniture;6;1;4;0;0;0;1
-piece_icecube;Building;-4;1;16;0;0;0;1
-piece_icecube;Building;4;1;16;0;0;0;1
+stone_pillar;Building;-4;1;16;0;0;0;1
+stone_pillar;Building;4;1;16;0;0;0;1
