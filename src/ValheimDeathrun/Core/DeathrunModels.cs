@@ -160,6 +160,10 @@ namespace ValheimDeathrun.Core
         public float WorldX { get; set; }
         public float WorldY { get; set; }
         public float WorldZ { get; set; }
+        public float FloeRadius { get; set; } = DerbyGridSimulation.DefaultTileSpacing * 0.5f;
+        public float FloeYawDeg { get; set; }
+        public float FloeScale { get; set; } = 1.0f;
+        public int FloeVariantIndex { get; set; }
     }
 
     public sealed class DerbyBombRecord
@@ -345,9 +349,238 @@ namespace ValheimDeathrun.Core
     }
 
     /// <summary>
+    /// Deterministic pure-C# Organic Voronoi Sea-Ice Floe Archipelago layout math for water-level
+    /// Glacier Spleef (<c>DeepNorthShatterRink</c> / <c>RunicSpleef</c>).
+    /// Maps 26 well-spaced organic Voronoi ice floes (1 hero centerpiece + 8 inner ring + 17 outer ring)
+    /// onto unique Tier-0 cells of the 3x11x11 (363-cell / 46-byte bitmask) Derby grid while guaranteeing
+    /// real 0.80m+ dark arctic ocean channels between every neighboring floe and >3.3m clearance from the
+    /// 4 diagonal stone watchtower pedestals at (+-13.8, +-13.8) (radius ~19.5m). Never uses Queue&lt;T&gt;.
+    /// </summary>
+    public static class GlacierArchipelagoMath
+    {
+        public const int FloeVariantCount = 5;
+        public const int ArchipelagoFloeCount = 26;
+        public const float WatchtowerRingOffset = 13.8f;
+        public const float WatchtowerCapTopY = 33.40f;
+        public const float WatchtowerBaseY = 24.0f;
+        public const float CameraCorridorMinAzimuthDeg = 20.0f;
+        public const float CameraCorridorMaxAzimuthDeg = 65.0f;
+
+        public readonly struct GlacierFloeSpec
+        {
+            public readonly int Row;
+            public readonly int Col;
+            public readonly float RelX;
+            public readonly float RelZ;
+            public readonly float RelYOffset;
+            public readonly float YawDeg;
+            public readonly float Scale;
+            public readonly int VariantIndex;
+            public readonly float EffectiveRadius;
+
+            public GlacierFloeSpec(
+                int row,
+                int col,
+                float relX,
+                float relZ,
+                float relYOffset,
+                float yawDeg,
+                float scale,
+                int variantIndex,
+                float effectiveRadius)
+            {
+                Row = row;
+                Col = col;
+                RelX = relX;
+                RelZ = relZ;
+                RelYOffset = relYOffset;
+                YawDeg = yawDeg;
+                Scale = scale;
+                VariantIndex = variantIndex;
+                EffectiveRadius = effectiveRadius;
+            }
+        }
+
+        // Exact convex-hull verified 26-floe Voronoi archipelago:
+        //   - Center hero floe (5,5): scale 1.48x (~6.45m wide), Y offset 0.000m (exact 30.95m)
+        //   - Inner organic ring (8 floes): radius ~7.2..8.1m, skipping adjacent cartesian neighbors
+        //   - Outer organic ring (17 floes): radius ~13.5..15.8m, max archipelago radius 17.95m
+        //   - Min pairwise 2D polygon edge-to-edge water channel: 0.800m; min radial clearance: 0.488m
+        private static readonly GlacierFloeSpec[] FloeSpecs =
+        {
+            new GlacierFloeSpec( 5,  5,  +0.000f,  +0.000f, +0.000f,  18.0f, 1.480f, 2, 3.183f),
+            new GlacierFloeSpec( 5,  8,  +7.290f,  -0.382f, -0.022f,  62.0f, 1.000f, 0, 2.105f),
+            new GlacierFloeSpec( 7,  7,  +5.515f,  +5.515f, -0.011f, 126.0f, 1.035f, 4, 2.258f),
+            new GlacierFloeSpec( 8,  5,  -0.159f,  +7.359f, +0.000f, 190.0f, 1.070f, 3, 2.316f),
+            new GlacierFloeSpec( 7,  3,  -5.443f,  +5.728f, +0.011f, 254.0f, 1.105f, 2, 2.376f),
+            new GlacierFloeSpec( 5,  2,  -7.300f,  +0.000f, +0.022f, 318.0f, 1.000f, 0, 2.105f),
+            new GlacierFloeSpec( 3,  3,  -5.219f,  -5.797f, -0.022f,  22.0f, 1.035f, 4, 2.258f),
+            new GlacierFloeSpec( 2,  5,  -0.382f,  -7.290f, -0.011f,  86.0f, 1.070f, 3, 2.316f),
+            new GlacierFloeSpec( 3,  7,  +5.515f,  -5.515f, +0.000f, 150.0f, 0.960f, 1, 2.061f),
+            new GlacierFloeSpec( 5, 10, +13.471f,  +2.634f, -0.026f,  47.5f, 0.960f, 2, 2.064f),
+            new GlacierFloeSpec( 7, 10, +11.823f,  +7.379f, -0.013f,  97.7f, 1.056f, 3, 2.285f),
+            new GlacierFloeSpec( 8,  9,  +8.248f, +11.165f, +0.000f, 147.9f, 1.024f, 4, 2.234f),
+            new GlacierFloeSpec(10,  8,  +4.369f, +14.398f, +0.013f, 198.0f, 0.992f, 0, 2.088f),
+            new GlacierFloeSpec(10,  6,  -1.517f, +13.817f, +0.026f, 185.2f, 0.950f, 1, 2.040f),
+            new GlacierFloeSpec(10,  4,  -6.865f, +13.841f, -0.026f, 298.4f, 1.056f, 2, 2.271f),
+            new GlacierFloeSpec( 9,  2, -10.073f,  +9.211f, -0.013f, 348.6f, 1.024f, 4, 2.234f),
+            new GlacierFloeSpec( 8,  1, -14.165f,  +5.513f, +0.000f,  38.7f, 0.992f, 3, 2.147f),
+            new GlacierFloeSpec( 6,  0, -14.154f,  +0.120f, +0.013f,  88.9f, 0.960f, 0, 2.021f),
+            new GlacierFloeSpec( 4,  0, -13.951f,  -5.471f, +0.026f, 139.1f, 1.056f, 2, 2.271f),
+            new GlacierFloeSpec( 2,  1, -10.244f,  -9.321f, -0.026f, 189.3f, 1.024f, 4, 2.234f),
+            new GlacierFloeSpec( 1,  2,  -6.908f, -13.820f, -0.013f, 333.4f, 0.950f, 1, 2.040f),
+            new GlacierFloeSpec( 0,  4,  -1.280f, -13.590f, +0.000f, 289.6f, 0.960f, 3, 2.078f),
+            new GlacierFloeSpec( 0,  6,  +3.947f, -14.785f, +0.013f, 339.8f, 1.056f, 0, 2.223f),
+            new GlacierFloeSpec( 0,  8,  +8.165f, -11.278f, +0.026f,  30.0f, 1.024f, 2, 2.202f),
+            new GlacierFloeSpec( 2,  9, +11.886f,  -7.529f, -0.026f,  80.1f, 0.992f, 4, 2.164f),
+            new GlacierFloeSpec( 3, 10, +13.920f,  -2.361f, -0.013f, 130.3f, 0.960f, 3, 2.078f)
+        };
+
+        public static IReadOnlyList<GlacierFloeSpec> ArchipelagoFloes => FloeSpecs;
+
+        public static bool TryGetFloeSpec(int row, int col, out GlacierFloeSpec spec)
+        {
+            for (int i = 0; i < FloeSpecs.Length; i++)
+            {
+                if (FloeSpecs[i].Row == row && FloeSpecs[i].Col == col)
+                {
+                    spec = FloeSpecs[i];
+                    return true;
+                }
+            }
+
+            spec = default;
+            return false;
+        }
+
+        public static bool IsActiveArchipelagoCell(int tier, int row, int col)
+        {
+            return tier == 0 && TryGetFloeSpec(row, col, out _);
+        }
+
+        public static bool TryComputeGlacierFloePose(
+            int tier,
+            int row,
+            int col,
+            Vec3Data origin,
+            out Vec3Data worldPos,
+            out float yawDeg,
+            out Vec3Data scale,
+            out int variantIndex,
+            out float effectiveRadius)
+        {
+            if (tier == 0 && TryGetFloeSpec(row, col, out GlacierFloeSpec spec))
+            {
+                float topTierY = origin.Y + ((DerbyGridSimulation.DefaultTiers - 1) * DerbyGridSimulation.DefaultTierSpacingY);
+                worldPos = new Vec3Data(
+                    origin.X + spec.RelX,
+                    topTierY + spec.RelYOffset,
+                    origin.Z + spec.RelZ);
+                yawDeg = spec.YawDeg;
+                scale = new Vec3Data(spec.Scale, 1.0f, spec.Scale);
+                variantIndex = spec.VariantIndex;
+                effectiveRadius = spec.EffectiveRadius;
+                return true;
+            }
+
+            worldPos = Vec3Data.Zero;
+            yawDeg = 0f;
+            scale = new Vec3Data(1f, 1f, 1f);
+            variantIndex = 0;
+            effectiveRadius = DerbyGridSimulation.DefaultTileSpacing * 0.5f;
+            return false;
+        }
+
+        public static void ComputeGlacierFloePose(
+            int tier,
+            int row,
+            int col,
+            Vec3Data origin,
+            out Vec3Data worldPos,
+            out float yawDeg,
+            out Vec3Data scale,
+            out int variantIndex)
+        {
+            if (TryComputeGlacierFloePose(tier, row, col, origin, out worldPos, out yawDeg, out scale, out variantIndex, out _))
+            {
+                return;
+            }
+
+            // Deterministic organic fallback for non-archipelago cells (e.g., sky-level ShatterRink)
+            float halfRow = (DerbyGridSimulation.DefaultRows - 1) * 0.5f;
+            float halfCol = (DerbyGridSimulation.DefaultCols - 1) * 0.5f;
+            float baseY = origin.Y + ((DerbyGridSimulation.DefaultTiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY);
+
+            int hash = unchecked((tier * 73856093) ^ (row * 19349663) ^ (col * 83492791));
+            uint uhash = unchecked((uint)hash);
+            variantIndex = (int)(uhash % FloeVariantCount);
+            yawDeg = ((uhash >> 4) % 360u);
+            float jitterNormY = ((((uhash >> 13) & 0xFFu) / 255f) * 2f) - 1f;
+            float yOffset = (row == 5 && col == 5) ? 0f : (jitterNormY * 0.025f);
+            float scaleNorm = ((uhash >> 21) & 0x3Fu) / 63f;
+            float uniformScale = 0.95f + (scaleNorm * 0.18f);
+
+            worldPos = new Vec3Data(
+                origin.X + ((col - halfCol) * DerbyGridSimulation.DefaultTileSpacing),
+                baseY + yOffset,
+                origin.Z + ((row - halfRow) * DerbyGridSimulation.DefaultTileSpacing));
+            scale = new Vec3Data(uniformScale, 1.0f, uniformScale);
+        }
+
+#if !UNIT_TESTS
+        public static void ComputeGlacierFloePose(
+            int tier,
+            int row,
+            int col,
+            UnityEngine.Vector3 origin,
+            out UnityEngine.Vector3 worldPos,
+            out float yawDeg,
+            out UnityEngine.Vector3 scale,
+            out int variantIndex)
+        {
+            ComputeGlacierFloePose(
+                tier,
+                row,
+                col,
+                new Vec3Data(origin.x, origin.y, origin.z),
+                out Vec3Data purePos,
+                out yawDeg,
+                out Vec3Data pureScale,
+                out variantIndex);
+            worldPos = new UnityEngine.Vector3(purePos.X, purePos.Y, purePos.Z);
+            scale = new UnityEngine.Vector3(pureScale.X, pureScale.Y, pureScale.Z);
+        }
+#endif
+
+        public static float ComputeMinimumInterFloeChannelMeters()
+        {
+            float minGap = float.MaxValue;
+            for (int i = 0; i < FloeSpecs.Length; i++)
+            {
+                GlacierFloeSpec a = FloeSpecs[i];
+                for (int j = i + 1; j < FloeSpecs.Length; j++)
+                {
+                    GlacierFloeSpec b = FloeSpecs[j];
+                    float dx = a.RelX - b.RelX;
+                    float dz = a.RelZ - b.RelZ;
+                    float centerDist = (float)Math.Sqrt((dx * dx) + (dz * dz));
+                    float gap = centerDist - (a.EffectiveRadius + b.EffectiveRadius);
+                    if (gap < minGap)
+                    {
+                        minGap = gap;
+                    }
+                }
+            }
+
+            return minGap;
+        }
+    }
+
+    /// <summary>
     /// Pure-C# 3-tier x 11x11 multi-tier grid simulation for Ice-Skate &amp; Basalt Knockback Derby,
     /// Runic Spleef, and Hot Potato.
     /// Supports carved layout masks (preserving the exact 3x11x11 363-cell / 46-byte bitmask contract),
+    /// organic Voronoi sea-ice archipelago floes for water-level Glacier Spleef,
     /// cardinal cross-blast MelonBombs, instant chain detonation, Ice (1-hit) vs Ashstone (2-hit) tiles,
     /// powerup drops, and Sudden Death outer-ring crumbling. Never uses Queue&lt;T&gt;.
     /// </summary>
@@ -364,12 +597,16 @@ namespace ValheimDeathrun.Core
         private readonly List<DerbyGridCell> _allCells = new List<DerbyGridCell>();
         private readonly List<DerbyBombRecord> _activeBombs = new List<DerbyBombRecord>();
         private readonly Random _rng;
+        private readonly float _originX;
+        private readonly float _baseY;
+        private readonly float _originZ;
         private int _nextBombId = 1;
 
         public int Tiers { get; }
         public int Rows { get; }
         public int Cols { get; }
         public DerbyGridLayoutKind LayoutKind { get; private set; } = DerbyGridLayoutKind.Standard;
+        public bool IsGlacierArchipelago { get; private set; }
         public float PowerupDropChance { get; set; }
         public int CurrentSuddenDeathRing { get; private set; }
 
@@ -390,6 +627,9 @@ namespace ValheimDeathrun.Core
             Tiers = Math.Max(1, tiers);
             Rows = Math.Max(3, rows);
             Cols = Math.Max(3, cols);
+            _originX = originX;
+            _baseY = baseY;
+            _originZ = originZ;
             PowerupDropChance = Clamp01(powerupDropChance);
             _rng = new Random(randomSeed);
 
@@ -417,7 +657,11 @@ namespace ValheimDeathrun.Core
                             Powerup = null,
                             WorldX = originX + ((c - halfCol) * DefaultTileSpacing),
                             WorldY = worldY,
-                            WorldZ = originZ + ((r - halfRow) * DefaultTileSpacing)
+                            WorldZ = originZ + ((r - halfRow) * DefaultTileSpacing),
+                            FloeRadius = DefaultTileSpacing * 0.5f,
+                            FloeYawDeg = 0f,
+                            FloeScale = 1.0f,
+                            FloeVariantIndex = 0
                         };
                         _grid[t, r, c] = cell;
                         _allCells.Add(cell);
@@ -428,6 +672,10 @@ namespace ValheimDeathrun.Core
             if (layoutKind != DerbyGridLayoutKind.Standard)
             {
                 ApplyLayoutKind(layoutKind);
+            }
+            else if (DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(baseY))
+            {
+                ApplyGlacierArchipelagoLayout();
             }
         }
 
@@ -464,15 +712,30 @@ namespace ValheimDeathrun.Core
         /// <summary>
         /// Pre-carves the 3x11x11 grid to match a themed arena layout while strictly
         /// preserving the exact 363-cell / 46-byte bitmask contract.
+        /// For water-level Glacier Spleef (<see cref="DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY"/>),
+        /// <see cref="DerbyGridLayoutKind.ShatterRink"/> automatically activates the 26-floe Organic Voronoi
+        /// Sea-Ice Archipelago layout on Tier 0 with exact organic world coordinates and floe radii.
         /// </summary>
         public void ApplyLayoutKind(DerbyGridLayoutKind layoutKind)
         {
             LayoutKind = layoutKind;
+            IsGlacierArchipelago = false;
+
+            if (layoutKind == DerbyGridLayoutKind.ShatterRink &&
+                DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(_baseY))
+            {
+                ApplyGlacierArchipelagoLayout();
+                return;
+            }
+
             int midRow = Rows / 2;
             int midCol = Cols / 2;
+            float halfRow = (Rows - 1) * 0.5f;
+            float halfCol = (Cols - 1) * 0.5f;
 
             for (int t = 0; t < Tiers; t++)
             {
+                float worldY = _baseY + ((Tiers - 1 - t) * DefaultTierSpacingY);
                 for (int r = 0; r < Rows; r++)
                 {
                     for (int c = 0; c < Cols; c++)
@@ -483,6 +746,13 @@ namespace ValheimDeathrun.Core
                         cell.Hp = defaultAshstone ? 2 : 1;
                         cell.IsDestroyed = false;
                         cell.Powerup = null;
+                        cell.WorldX = _originX + ((c - halfCol) * DefaultTileSpacing);
+                        cell.WorldY = worldY;
+                        cell.WorldZ = _originZ + ((r - halfRow) * DefaultTileSpacing);
+                        cell.FloeRadius = DefaultTileSpacing * 0.5f;
+                        cell.FloeYawDeg = 0f;
+                        cell.FloeScale = 1.0f;
+                        cell.FloeVariantIndex = 0;
 
                         switch (layoutKind)
                         {
@@ -556,6 +826,156 @@ namespace ValheimDeathrun.Core
         }
 
         /// <summary>
+        /// Activates the 26-floe Organic Voronoi Sea-Ice Archipelago on Tier 0 while preserving the exact
+        /// 3x11x11 (363-cell / 46-byte bitmask) wire contract. Each active floe cell stores its exact organic
+        /// <see cref="DerbyGridCell.WorldX"/>, <see cref="DerbyGridCell.WorldY"/>, <see cref="DerbyGridCell.WorldZ"/>,
+        /// and <see cref="DerbyGridCell.FloeRadius"/> for 1:1 Frost-Pick Chisel &amp; bot navigation hit-testing.
+        /// </summary>
+        public void ApplyGlacierArchipelagoLayout()
+        {
+            LayoutKind = DerbyGridLayoutKind.ShatterRink;
+            IsGlacierArchipelago = true;
+
+            var origin = new Vec3Data(_originX, _baseY, _originZ);
+            float halfRow = (Rows - 1) * 0.5f;
+            float halfCol = (Cols - 1) * 0.5f;
+
+            for (int t = 0; t < Tiers; t++)
+            {
+                float tierY = _baseY + ((Tiers - 1 - t) * DefaultTierSpacingY);
+                for (int r = 0; r < Rows; r++)
+                {
+                    for (int c = 0; c < Cols; c++)
+                    {
+                        DerbyGridCell cell = _grid[t, r, c];
+                        cell.Powerup = null;
+                        cell.IsAshstone = false;
+
+                        if (t == 0 && GlacierArchipelagoMath.TryComputeGlacierFloePose(
+                                0,
+                                r,
+                                c,
+                                origin,
+                                out Vec3Data floePos,
+                                out float yawDeg,
+                                out Vec3Data floeScale,
+                                out int variantIdx,
+                                out float effectiveRadius))
+                        {
+                            cell.IsDestroyed = false;
+                            cell.Hp = 1;
+                            cell.WorldX = floePos.X;
+                            cell.WorldY = floePos.Y;
+                            cell.WorldZ = floePos.Z;
+                            cell.FloeRadius = effectiveRadius;
+                            cell.FloeYawDeg = yawDeg;
+                            cell.FloeScale = floeScale.X;
+                            cell.FloeVariantIndex = variantIdx;
+                        }
+                        else
+                        {
+                            cell.IsDestroyed = true;
+                            cell.Hp = 0;
+                            cell.WorldX = _originX + ((c - halfCol) * DefaultTileSpacing);
+                            cell.WorldY = tierY;
+                            cell.WorldZ = _originZ + ((r - halfRow) * DefaultTileSpacing);
+                            cell.FloeRadius = DefaultTileSpacing * 0.5f;
+                            cell.FloeYawDeg = 0f;
+                            cell.FloeScale = 1.0f;
+                            cell.FloeVariantIndex = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Resolves the Derby grid cell at a world position. In Glacier Archipelago mode, hit-tests against
+        /// each Tier-0 floe's exact organic <c>(WorldX, WorldZ)</c> center and <see cref="DerbyGridCell.FloeRadius"/>
+        /// so Frost-Pick Chisel hits, footstep decay, and bot steering match the visual Voronoi floes 1:1.
+        /// </summary>
+        public bool TryGetCellAtWorldPos(
+            float worldX,
+            float worldY,
+            float worldZ,
+            out DerbyGridCell cell,
+            bool intactOnly = false)
+        {
+            cell = null;
+            if (float.IsNaN(worldX) || float.IsNaN(worldY) || float.IsNaN(worldZ))
+            {
+                return false;
+            }
+
+            if (IsGlacierArchipelago)
+            {
+                DerbyGridCell best = null;
+                float bestDistSq = float.MaxValue;
+
+                for (int r = 0; r < Rows; r++)
+                {
+                    for (int c = 0; c < Cols; c++)
+                    {
+                        DerbyGridCell candidate = _grid[0, r, c];
+                        if (candidate == null || !GlacierArchipelagoMath.IsActiveArchipelagoCell(0, r, c))
+                        {
+                            continue;
+                        }
+
+                        if (intactOnly && candidate.IsDestroyed)
+                        {
+                            continue;
+                        }
+
+                        float dx = worldX - candidate.WorldX;
+                        float dz = worldZ - candidate.WorldZ;
+                        float distSq = (dx * dx) + (dz * dz);
+                        float hitRadius = candidate.FloeRadius * 1.15f;
+                        if (distSq <= (hitRadius * hitRadius) && distSq < bestDistSq)
+                        {
+                            bestDistSq = distSq;
+                            best = candidate;
+                        }
+                    }
+                }
+
+                cell = best;
+                return cell != null;
+            }
+
+            float relY = worldY - _baseY;
+            int fromBottom = (int)Math.Round(relY / DefaultTierSpacingY);
+            if (fromBottom < 0) fromBottom = 0;
+            if (fromBottom >= Tiers) fromBottom = Tiers - 1;
+            int tier = (Tiers - 1) - fromBottom;
+
+            float halfRow = (Rows - 1) * 0.5f;
+            float halfCol = (Cols - 1) * 0.5f;
+            int row = (int)Math.Round(((worldZ - _originZ) / DefaultTileSpacing) + halfRow);
+            int col = (int)Math.Round(((worldX - _originX) / DefaultTileSpacing) + halfCol);
+            if (!IsInBounds(tier, row, col))
+            {
+                return false;
+            }
+
+            DerbyGridCell found = _grid[tier, row, col];
+            if (found == null || (intactOnly && found.IsDestroyed))
+            {
+                return false;
+            }
+
+            cell = found;
+            return true;
+        }
+
+#if !UNIT_TESTS
+        public bool TryGetCellAtWorldPos(UnityEngine.Vector3 worldPos, out DerbyGridCell cell, bool intactOnly = false)
+        {
+            return TryGetCellAtWorldPos(worldPos.x, worldPos.y, worldPos.z, out cell, intactOnly);
+        }
+#endif
+
+        /// <summary>
         /// Deterministically collects intact Tier-0 spawn cells sorted angularly around grid center,
         /// preferring mid-ring cells (radius 2.5..4.2 tiles) so skaters never spawn over carved center pits
         /// or extreme perimeter cliff edges. Never uses Queue&lt;T&gt;.
@@ -612,6 +1032,14 @@ namespace ValheimDeathrun.Core
 
             int idx = SelectSpreadPoolIndex(slotIndex, pool.Count);
             DerbyGridCell chosen = pool[idx];
+
+            if (IsGlacierArchipelago &&
+                GlacierArchipelagoMath.TryComputeGlacierFloePose(0, chosen.Row, chosen.Col, origin, out Vec3Data floePos, out _, out _, out _, out _))
+            {
+                worldPos = new Vec3Data(floePos.X, floePos.Y + 0.8f, floePos.Z);
+                return true;
+            }
+
             float halfRow = (Rows - 1) * 0.5f;
             float halfCol = (Cols - 1) * 0.5f;
             worldPos = new Vec3Data(
@@ -651,12 +1079,23 @@ namespace ValheimDeathrun.Core
                     }
 
                     fallbackCells.Add(cell);
-                    float dr = r - halfRow;
-                    float dc = c - halfCol;
-                    float dist = (float)Math.Sqrt((dr * dr) + (dc * dc));
-                    if (dist >= 2.5f && dist <= 4.25f)
+                    if (IsGlacierArchipelago)
                     {
-                        ringCells.Add(cell);
+                        // Prefer the organic inner/outer floe rings for spread spawns; include center hero floe in fallback
+                        if (!(r == 5 && c == 5))
+                        {
+                            ringCells.Add(cell);
+                        }
+                    }
+                    else
+                    {
+                        float dr = r - halfRow;
+                        float dc = c - halfCol;
+                        float dist = (float)Math.Sqrt((dr * dr) + (dc * dc));
+                        if (dist >= 2.5f && dist <= 4.25f)
+                        {
+                            ringCells.Add(cell);
+                        }
                     }
                 }
             }
@@ -664,8 +1103,12 @@ namespace ValheimDeathrun.Core
             List<DerbyGridCell> pool = ringCells.Count > 0 ? ringCells : fallbackCells;
             pool.Sort((a, b) =>
             {
-                double angA = Math.Atan2(a.Row - halfRow, a.Col - halfCol);
-                double angB = Math.Atan2(b.Row - halfRow, b.Col - halfCol);
+                double angA = IsGlacierArchipelago
+                    ? Math.Atan2(a.WorldZ - _originZ, a.WorldX - _originX)
+                    : Math.Atan2(a.Row - halfRow, a.Col - halfCol);
+                double angB = IsGlacierArchipelago
+                    ? Math.Atan2(b.WorldZ - _originZ, b.WorldX - _originX)
+                    : Math.Atan2(b.Row - halfRow, b.Col - halfCol);
                 int cmp = angA.CompareTo(angB);
                 if (cmp != 0) return cmp;
                 cmp = a.Row.CompareTo(b.Row);

@@ -54,12 +54,13 @@ namespace ValheimDeathrun.Arena
     }
 
     /// <summary>
-    /// Zero-ZDO embedded OBJ + Valheim Custom/Piece PBR material loader for ValheimDeathrun's
-    /// 5 custom 3D arena models (<c>deathrun_loki_pedestal</c>, <c>deathrun_frost_obelisk</c>,
-    /// <c>deathrun_glacier_floe_tile</c>, <c>deathrun_pendulum_axe_arch</c>, and
-    /// <c>deathrun_siege_aegis_pyre</c>).
+    /// Zero-ZDO embedded OBJ + Valheim Custom/Piece &amp; native Valheim glacier ice material loader
+    /// for ValheimDeathrun's custom 3D arena models (<c>deathrun_loki_pedestal</c>,
+    /// <c>deathrun_frost_obelisk</c>, 5 distinct organic Voronoi sea-ice floes
+    /// <c>deathrun_glacier_floe_tile</c> / <c>_02</c>.. <c>_05</c>, <c>deathrun_pendulum_axe_arch</c>,
+    /// and <c>deathrun_siege_aegis_pyre</c>).
     /// Parses OBJ geometry verbatim in Unity Left-Handed space (no X-negation, no winding flip),
-    /// welds (v, vt, vn) tuples, clones live Valheim Custom/Piece materials, and tags every
+    /// welds (v, vt, vn) tuples, clones live Valheim native ice or Custom/Piece materials, and tags every
     /// created Mesh, Texture2D, Material, and GameObject with <see cref="HideFlags.HideAndDontSave"/>.
     /// </summary>
     public static class DeathrunCustomModelBuilder
@@ -67,8 +68,29 @@ namespace ValheimDeathrun.Arena
         public const string FrostObeliskModelId = "deathrun_frost_obelisk";
         public const string LokiPedestalModelId = "deathrun_loki_pedestal";
         public const string GlacierFloeTileModelId = "deathrun_glacier_floe_tile";
+        public const string GlacierFloe02ModelId = "deathrun_glacier_floe_02";
+        public const string GlacierFloe03ModelId = "deathrun_glacier_floe_03";
+        public const string GlacierFloe04ModelId = "deathrun_glacier_floe_04";
+        public const string GlacierFloe05ModelId = "deathrun_glacier_floe_05";
         public const string PendulumAxeArchModelId = "deathrun_pendulum_axe_arch";
         public const string SiegeAegisPyreModelId = "deathrun_siege_aegis_pyre";
+
+        public static readonly string[] GlacierFloeVariantModelIds =
+        {
+            GlacierFloeTileModelId,
+            GlacierFloe02ModelId,
+            GlacierFloe03ModelId,
+            GlacierFloe04ModelId,
+            GlacierFloe05ModelId
+        };
+
+        private static readonly string[] NativeValheimIceDonorPrefabs =
+        {
+            "ice1",
+            "ice_rock1",
+            "ice_rock2",
+            "mountainkit_int_ice"
+        };
 
         internal const string FrostObeliskTemplatePrefab = "stone_wall_2x1";
         internal const string LokiPedestalTemplatePrefab = "wood_pole_log_4";
@@ -85,14 +107,19 @@ namespace ValheimDeathrun.Arena
         private static readonly Color GlacierFloeTileEmissionColor =
             new Color(0.35f, 0.85f, 1.0f, 1f) * 0.45f;
 
+        private static readonly Color GlacierIceArcticTint =
+            new Color(0.86f, 0.96f, 1.0f, 1f);
+
+        private static readonly Color GlacierIceFrostTopTint =
+            new Color(0.92f, 0.97f, 1.0f, 1f);
+
         private static readonly Color PendulumAxeArchEmissionColor =
             new Color(0.22f, 1.0f, 0.48f, 1f) * 1.85f;
 
         private static readonly Color SiegeAegisPyreEmissionColor =
             new Color(0.95f, 0.82f, 0.72f, 1f) * 1.85f;
 
-        private static readonly Vector3 GlacierFloeColliderCenter = new Vector3(0f, -0.25f, 0f);
-        private static readonly Vector3 GlacierFloeColliderSize = new Vector3(3.30f, 0.56f, 3.30f);
+        private static readonly Vector4 IdentityMainTexSt = new Vector4(1f, 1f, 0f, 0f);
 
         private static readonly Dictionary<string, CachedCustomModel> ModelCache =
             new Dictionary<string, CachedCustomModel>(StringComparer.OrdinalIgnoreCase);
@@ -192,10 +219,29 @@ namespace ValheimDeathrun.Arena
                 parent);
         }
 
+        public static string GetGlacierFloeModelId(int variantIndex)
+        {
+            int count = GlacierFloeVariantModelIds.Length;
+            int idx = ((variantIndex % count) + count) % count;
+            return GlacierFloeVariantModelIds[idx];
+        }
+
+        private static bool IsGlacierFloeModelId(string modelId)
+        {
+            if (string.IsNullOrWhiteSpace(modelId))
+            {
+                return false;
+            }
+
+            return modelId.StartsWith("deathrun_glacier_floe", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static GameObject CreateGlacierFloeTileInstance(
             Transform parent,
             Vector3 worldPos,
             Quaternion worldRot,
+            int variantIndex = 0,
+            Vector3? localScale = null,
             bool addCollider = true)
         {
             if (GUIManager.IsHeadless())
@@ -203,14 +249,15 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
+            string modelId = GetGlacierFloeModelId(variantIndex);
             GameObject go = TryInstantiateModel(
-                GlacierFloeTileModelId,
+                modelId,
                 GlacierFloeTileTemplatePrefab,
                 GlacierFloeTileEmissionColor,
                 worldPos,
                 worldRot,
-                Vector3.one,
-                "Deathrun_GlacierFloeTile",
+                localScale ?? Vector3.one,
+                "Deathrun_GlacierFloe_" + (((variantIndex % 5) + 5) % 5),
                 parent);
 
             if (go == null)
@@ -226,10 +273,14 @@ namespace ValheimDeathrun.Arena
                     go.layer = pieceLayer;
                 }
 
-                BoxCollider col = go.AddComponent<BoxCollider>();
-                col.center = GlacierFloeColliderCenter;
-                col.size = GlacierFloeColliderSize;
-                col.isTrigger = false;
+                MeshFilter mf = go.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    MeshCollider mc = go.AddComponent<MeshCollider>();
+                    mc.sharedMesh = mf.sharedMesh;
+                    mc.convex = true;
+                    mc.isTrigger = false;
+                }
             }
 
             return go;
@@ -464,13 +515,9 @@ namespace ValheimDeathrun.Arena
             Texture2D normalTex = LoadEmbeddedTexture(modelId + "_normal.png", linear: true);
             Texture2D emissionTex = LoadEmbeddedTexture(modelId + "_emission.png", linear: false);
 
-            Material mat = BuildClonedPieceMaterial(
-                modelId,
-                templatePrefabName,
-                albedoTex,
-                normalTex,
-                emissionTex,
-                emissionColor);
+            Material mat = IsGlacierFloeModelId(modelId)
+                ? BuildGlacierIceMaterial(modelId, templatePrefabName, albedoTex, normalTex, emissionTex, emissionColor)
+                : BuildClonedPieceMaterial(modelId, templatePrefabName, albedoTex, normalTex, emissionTex, emissionColor);
 
             if (mat == null)
             {
@@ -569,6 +616,208 @@ namespace ValheimDeathrun.Arena
             return tex;
         }
 
+        private static Material BuildGlacierIceMaterial(
+            string modelId,
+            string fallbackTemplatePrefabName,
+            Texture2D albedoTex,
+            Texture2D normalTex,
+            Texture2D emissionTex,
+            Color emissionColor)
+        {
+            Material donorIceMat = FindLiveValheimIceDonorMaterial();
+            if (donorIceMat != null)
+            {
+                var iceMat = new Material(donorIceMat)
+                {
+                    name = modelId + "_NativeIceMat",
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+
+                string shaderName = iceMat.shader != null ? iceMat.shader.name : string.Empty;
+                bool isTriplanarOrNativeGlacierShader =
+                    shaderName.IndexOf("StaticRock", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    shaderName.IndexOf("Triplanar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    shaderName.IndexOf("Ice", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    iceMat.HasProperty("_MossTex") ||
+                    iceMat.HasProperty("_TopTex");
+
+                bool isStandardUvPieceShader =
+                    shaderName.IndexOf("Custom/Piece", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    !isTriplanarOrNativeGlacierShader;
+
+                if (isStandardUvPieceShader)
+                {
+                    ApplyGlacierUvPbrProperties(iceMat, albedoTex, normalTex, emissionTex, emissionColor);
+                }
+                else
+                {
+                    // Preserve Valheim's real native translucent / triplanar glacier shader while gently
+                    // tinting pale arctic cyan-white so the floes match Deep North icebergs.
+                    if (iceMat.HasProperty("_Color"))
+                    {
+                        iceMat.SetColor("_Color", GlacierIceArcticTint);
+                    }
+
+                    if (iceMat.HasProperty("_MossColor"))
+                    {
+                        iceMat.SetColor("_MossColor", GlacierIceFrostTopTint);
+                    }
+
+                    if (iceMat.HasProperty("_Glossiness"))
+                    {
+                        iceMat.SetFloat("_Glossiness", Mathf.Max(iceMat.GetFloat("_Glossiness"), 0.65f));
+                    }
+                }
+
+                return iceMat;
+            }
+
+            // Fallback to Custom/Piece with glossy frosty-top / turquoise-cliff Blender PBR textures
+            Material fallbackMat = BuildClonedPieceMaterial(
+                modelId,
+                fallbackTemplatePrefabName,
+                albedoTex,
+                normalTex,
+                emissionTex,
+                emissionColor);
+
+            if (fallbackMat != null)
+            {
+                ApplyGlacierUvPbrProperties(fallbackMat, albedoTex, normalTex, emissionTex, emissionColor);
+            }
+
+            return fallbackMat;
+        }
+
+        private static void ApplyGlacierUvPbrProperties(
+            Material mat,
+            Texture2D albedoTex,
+            Texture2D normalTex,
+            Texture2D emissionTex,
+            Color emissionColor)
+        {
+            if (mat == null)
+            {
+                return;
+            }
+
+            if (albedoTex != null && mat.HasProperty("_MainTex"))
+            {
+                mat.SetTexture("_MainTex", albedoTex);
+                mat.SetTextureScale("_MainTex", Vector2.one);
+                mat.SetTextureOffset("_MainTex", Vector2.zero);
+            }
+
+            if (mat.HasProperty("_MainTex_ST"))
+            {
+                mat.SetVector("_MainTex_ST", IdentityMainTexSt);
+            }
+
+            if (mat.HasProperty("_Color"))
+            {
+                mat.SetColor("_Color", GlacierIceArcticTint);
+            }
+
+            if (mat.HasProperty("_MetalTex"))
+            {
+                mat.SetTexture("_MetalTex", null);
+            }
+
+            if (mat.HasProperty("_MetallicGlossMap"))
+            {
+                mat.SetTexture("_MetallicGlossMap", null);
+            }
+
+            if (mat.HasProperty("_Metallic"))
+            {
+                mat.SetFloat("_Metallic", 0.08f);
+            }
+
+            if (mat.HasProperty("_Glossiness"))
+            {
+                mat.SetFloat("_Glossiness", 0.68f);
+            }
+
+            if (normalTex != null && mat.HasProperty("_BumpMap"))
+            {
+                mat.SetTexture("_BumpMap", normalTex);
+                mat.SetTextureScale("_BumpMap", Vector2.one);
+                mat.SetTextureOffset("_BumpMap", Vector2.zero);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+
+            if (mat.HasProperty("_BumpScale"))
+            {
+                mat.SetFloat("_BumpScale", 1.35f);
+            }
+
+            if (mat.HasProperty("_RippleDistance"))
+            {
+                mat.SetFloat("_RippleDistance", 0f);
+            }
+
+            if (mat.HasProperty("_ValueNoise"))
+            {
+                mat.SetFloat("_ValueNoise", 0f);
+            }
+
+            if (emissionTex != null && mat.HasProperty("_EmissionMap"))
+            {
+                mat.SetTexture("_EmissionMap", emissionTex);
+            }
+
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.SetColor("_EmissionColor", emissionColor);
+            }
+
+            mat.EnableKeyword("_EMISSION");
+        }
+
+        private static Material FindLiveValheimIceDonorMaterial()
+        {
+            if (ZNetScene.instance == null)
+            {
+                return null;
+            }
+
+            for (int i = 0; i < NativeValheimIceDonorPrefabs.Length; i++)
+            {
+                GameObject prefab = ZNetScene.instance.GetPrefab(NativeValheimIceDonorPrefabs[i]);
+                if (prefab == null)
+                {
+                    continue;
+                }
+
+                MeshRenderer[] renderers = prefab.GetComponentsInChildren<MeshRenderer>(true);
+                for (int r = 0; r < renderers.Length; r++)
+                {
+                    MeshRenderer mr = renderers[r];
+                    if (mr == null)
+                    {
+                        continue;
+                    }
+
+                    Material[] mats = mr.sharedMaterials;
+                    if (mats == null)
+                    {
+                        continue;
+                    }
+
+                    for (int m = 0; m < mats.Length; m++)
+                    {
+                        Material candidate = mats[m];
+                        if (candidate != null && candidate.shader != null)
+                        {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
         private static Material BuildClonedPieceMaterial(
             string modelId,
             string templatePrefabName,
@@ -603,6 +852,23 @@ namespace ValheimDeathrun.Arena
             if (albedoTex != null && mat.HasProperty("_MainTex"))
             {
                 mat.SetTexture("_MainTex", albedoTex);
+                mat.SetTextureScale("_MainTex", Vector2.one);
+                mat.SetTextureOffset("_MainTex", Vector2.zero);
+            }
+
+            if (mat.HasProperty("_MainTex_ST"))
+            {
+                mat.SetVector("_MainTex_ST", IdentityMainTexSt);
+            }
+
+            if (mat.HasProperty("_MetalTex"))
+            {
+                mat.SetTexture("_MetalTex", null);
+            }
+
+            if (mat.HasProperty("_MetallicGlossMap"))
+            {
+                mat.SetTexture("_MetallicGlossMap", null);
             }
 
             if (mat.HasProperty("_Color"))
@@ -613,6 +879,8 @@ namespace ValheimDeathrun.Arena
             if (normalTex != null && mat.HasProperty("_BumpMap"))
             {
                 mat.SetTexture("_BumpMap", normalTex);
+                mat.SetTextureScale("_BumpMap", Vector2.one);
+                mat.SetTextureOffset("_BumpMap", Vector2.zero);
                 mat.EnableKeyword("_NORMALMAP");
             }
 
