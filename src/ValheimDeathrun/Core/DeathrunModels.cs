@@ -2567,6 +2567,13 @@ namespace ValheimDeathrun.Core
         public const float DerbyColiseumOriginY = 36.0f;
         public const float DerbyCoastalKillFloorY = 30.8f;
 
+        // Water-level Glacier Ice-Floe Spleef: seats Tier 0 at Y = 30.95m (~0.95m above Valheim's 30.0m ocean)
+        // so polygonal glacier floes genuinely float on the arctic sea without triggering swimming on intact floes.
+        public const float SpleefTopTierWaterLevelY = 30.95f;
+        public const float SpleefWaterLevelOriginY =
+            SpleefTopTierWaterLevelY - ((DerbyGridSimulation.DefaultTiers - 1) * DerbyGridSimulation.DefaultTierSpacingY);
+        public const float SpleefWaterLevelKillFloorY = 29.85f;
+
         public const float GroundedSiegeKillFloorY = -1000f;
         public const float SiegeOriginClearanceY = 0.22f;
         public const float SiegeSkirtEmbedDepth = 2.5f;
@@ -2628,6 +2635,69 @@ namespace ValheimDeathrun.Core
         public static bool IsOpenWorldAnySiegeCourseName(string courseName)
         {
             return IsOpenWorldSiegeCourseName(courseName) || IsRealVillageSiegeCourseName(courseName);
+        }
+
+        public static bool IsGlacierSpleefCourseName(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            string trimmed = courseName.Trim();
+            return string.Equals(trimmed, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.IndexOf("ShatterRink", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool IsWaterLevelGlacierSpleefOriginY(float originY)
+        {
+            return !float.IsNaN(originY) && !float.IsInfinity(originY) && originY < 20.0f;
+        }
+
+        public static bool IsForbiddenCoastalBiomeName(string biomeName)
+        {
+            if (string.IsNullOrWhiteSpace(biomeName))
+            {
+                return false;
+            }
+
+            string trimmed = biomeName.Trim();
+            return string.Equals(trimmed, "Swamp", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "Mistlands", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static float ScoreCoastalBiomePreference(string biomeName, bool isGlacierSpleef)
+        {
+            if (IsForbiddenCoastalBiomeName(biomeName))
+            {
+                return -10000f;
+            }
+
+            if (string.IsNullOrWhiteSpace(biomeName))
+            {
+                return 0f;
+            }
+
+            string trimmed = biomeName.Trim();
+            if (isGlacierSpleef)
+            {
+                if (string.Equals(trimmed, "DeepNorth", StringComparison.OrdinalIgnoreCase)) return 480f;
+                if (string.Equals(trimmed, "Mountain", StringComparison.OrdinalIgnoreCase)) return 360f;
+                if (string.Equals(trimmed, "Ocean", StringComparison.OrdinalIgnoreCase)) return 260f;
+                if (string.Equals(trimmed, "BlackForest", StringComparison.OrdinalIgnoreCase)) return 180f;
+                if (string.Equals(trimmed, "Meadows", StringComparison.OrdinalIgnoreCase)) return 160f;
+                if (string.Equals(trimmed, "Plains", StringComparison.OrdinalIgnoreCase)) return 40f;
+                if (string.Equals(trimmed, "AshLands", StringComparison.OrdinalIgnoreCase)) return -250f;
+                return 0f;
+            }
+
+            if (string.Equals(trimmed, "Meadows", StringComparison.OrdinalIgnoreCase)) return 220f;
+            if (string.Equals(trimmed, "BlackForest", StringComparison.OrdinalIgnoreCase)) return 210f;
+            if (string.Equals(trimmed, "Mountain", StringComparison.OrdinalIgnoreCase)) return 200f;
+            if (string.Equals(trimmed, "DeepNorth", StringComparison.OrdinalIgnoreCase)) return 190f;
+            if (string.Equals(trimmed, "Ocean", StringComparison.OrdinalIgnoreCase)) return 150f;
+            if (string.Equals(trimmed, "Plains", StringComparison.OrdinalIgnoreCase)) return 110f;
+            return 0f;
         }
 
         public static int GetRealVillageLocationPriority(string locationName)
@@ -2747,6 +2817,13 @@ namespace ValheimDeathrun.Core
             }
 
             // KnockbackDerby / RunicSpleef / HotPotato coastal sea-coliseum
+            if (IsWaterLevelGlacierSpleefOriginY(originY))
+            {
+                killFloorY = SpleefWaterLevelKillFloorY;
+                derbyKillFloorY = SpleefWaterLevelKillFloorY;
+                return;
+            }
+
             killFloorY = DerbyCoastalKillFloorY;
             derbyKillFloorY = DerbyCoastalKillFloorY;
         }
@@ -3479,6 +3556,11 @@ namespace ValheimDeathrun.Core
         public static bool ShouldSuppressVanillaRaids(bool isMatchActive, bool isServer)
         {
             return isMatchActive && isServer;
+        }
+
+        public static bool ShouldSuppressUnlockPopups(bool isMatchActive)
+        {
+            return isMatchActive;
         }
 
         public static bool ShouldActivateDeathShield(

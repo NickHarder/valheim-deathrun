@@ -607,7 +607,7 @@ namespace ValheimDeathrun.Match
             DeathrunMythicTwistsController.DespawnAsksvinMountsSafeServer(DeathrunRpcBus.BroadcastForceDismount);
             DeathrunMythicTwistsController.ResetAll();
 
-            if (!DeathrunCourseManager.LoadAndSpawnCourseServer(resolvedCourse, out CourseSidecarData sidecar, hostAnchorPos))
+            if (!DeathrunCourseManager.LoadAndSpawnCourseServer(resolvedCourse, out CourseSidecarData sidecar, hostAnchorPos, mode))
             {
                 if ((GUIManager.IsHeadless() || Player.m_localPlayer == null) && ZNet.instance != null && ZNet.instance.IsServer())
                 {

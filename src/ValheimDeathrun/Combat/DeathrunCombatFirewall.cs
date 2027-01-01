@@ -1301,5 +1301,28 @@ namespace ValheimDeathrun.Combat
                 return true;
             }
         }
+
+        // -----------------------------------------------------------------
+        // 13. MessageHud.QueueUnlockMsg — Suppress vanilla "New item" unlock popups during matches
+        // -----------------------------------------------------------------
+
+        [HarmonyPatch(
+            typeof(MessageHud),
+            nameof(MessageHud.QueueUnlockMsg),
+            new[] { typeof(Sprite), typeof(string), typeof(string) })]
+        private static class MessageHudQueueUnlockMsgPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix()
+            {
+                bool matchActive = IsMatchActive || DeathrunStateMachine.IsMatchActive;
+                if (DeathrunSurvivalShieldPolicy.ShouldSuppressUnlockPopups(matchActive))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
     }
 }

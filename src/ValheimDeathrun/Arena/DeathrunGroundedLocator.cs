@@ -25,9 +25,10 @@ namespace ValheimDeathrun.Arena
         public static GroundedPlacementSpec ResolveCoursePlacement(
             CourseSidecarData sidecar,
             string configuredMode,
-            Vector3? hostAnchorPos = null)
+            Vector3? hostAnchorPos = null,
+            DeathrunGameMode? modeOverride = null)
         {
-            DeathrunGameMode mode = sidecar != null ? sidecar.Mode : DeathrunGameMode.LokisGauntlet;
+            DeathrunGameMode mode = modeOverride ?? (sidecar != null ? sidecar.Mode : DeathrunGameMode.LokisGauntlet);
             string courseName = sidecar != null ? (sidecar.CourseName ?? string.Empty) : string.Empty;
             string normalizedMode = DeathrunGroundedMath.NormalizePlacementMode(configuredMode);
 
@@ -87,6 +88,7 @@ namespace ValheimDeathrun.Arena
             {
                 if (TryFindCoastalFjordSite(
                         isDerbyColiseum: false,
+                        isGlacierSpleef: false,
                         courseName,
                         WardPositionsScratch,
                         out GroundedPlacementSpec fjordSpec))
@@ -97,8 +99,11 @@ namespace ValheimDeathrun.Arena
             else
             {
                 // KnockbackDerby / RunicSpleef / HotPotato coastal sea-coliseum
+                bool isGlacierSpleef = mode == DeathrunGameMode.RunicSpleef ||
+                                       DeathrunGroundedMath.IsGlacierSpleefCourseName(courseName);
                 if (TryFindCoastalFjordSite(
                         isDerbyColiseum: true,
+                        isGlacierSpleef: isGlacierSpleef,
                         courseName,
                         WardPositionsScratch,
                         out GroundedPlacementSpec baySpec))
@@ -969,8 +974,50 @@ namespace ValheimDeathrun.Arena
             return true;
         }
 
+        internal static bool IsForbiddenCoastalBiome(Heightmap.Biome biome)
+        {
+            return biome == Heightmap.Biome.Swamp ||
+                   biome == Heightmap.Biome.Mistlands ||
+                   DeathrunGroundedMath.IsForbiddenCoastalBiomeName(biome.ToString());
+        }
+
+        private static bool HasForbiddenCoastalBiomeInNeighborhood(WorldGenerator wg, float cx, float cz)
+        {
+            if (wg == null)
+            {
+                return false;
+            }
+
+            if (IsForbiddenCoastalBiome(wg.GetBiome(cx, cz)))
+            {
+                return true;
+            }
+
+            // Strictly check +/-40m and +/-80m neighborhood sample points so Swamp dead trees
+            // and Mistlands fog banks NEVER appear inside or behind the coastal arena horizon.
+            return HasForbiddenCoastalBiomeOnRing(wg, cx, cz, 40f) ||
+                   HasForbiddenCoastalBiomeOnRing(wg, cx, cz, 80f);
+        }
+
+        private static bool HasForbiddenCoastalBiomeOnRing(WorldGenerator wg, float cx, float cz, float radius)
+        {
+            for (int a = 0; a < 8; a++)
+            {
+                float rad = (a * 45f) * Mathf.Deg2Rad;
+                float sx = cx + (Mathf.Cos(rad) * radius);
+                float sz = cz + (Mathf.Sin(rad) * radius);
+                if (IsForbiddenCoastalBiome(wg.GetBiome(sx, sz)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static bool TryFindCoastalFjordSite(
             bool isDerbyColiseum,
+            bool isGlacierSpleef,
             string courseName,
             List<Vector2> wards,
             out GroundedPlacementSpec spec)
@@ -990,6 +1037,7 @@ namespace ValheimDeathrun.Arena
             float bestX = 0f;
             float bestZ = 0f;
             float bestSeabedY = DeathrunGroundedMath.ViaductSeabedAnchorY;
+            Heightmap.Biome bestBiome = Heightmap.Biome.Ocean;
 
             const float step = 200f;
             for (float wx = DeathrunGroundedMath.SeScanMinX; wx <= DeathrunGroundedMath.SeScanMaxX; wx += step)
@@ -997,6 +1045,12 @@ namespace ValheimDeathrun.Arena
                 for (float wz = DeathrunGroundedMath.SeScanMinZ; wz <= DeathrunGroundedMath.SeScanMaxZ; wz += step)
                 {
                     if (IsNearAnyWard(wx, wz, wards) || !Is3x3ZoneAreaFreeOfLocations(wx, wz))
+                    {
+                        continue;
+                    }
+
+                    // Strictly reject Swamp & Mistlands at center and +/-40m / +/-80m neighborhood
+                    if (HasForbiddenCoastalBiomeInNeighborhood(wg, wx, wz))
                     {
                         continue;
                     }
@@ -1019,12 +1073,46 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
-                    EvaluateCoastalRing(wg, wx, wz, out int scenicCount, out int totalSamples, out float avgShoreY);
-                    float score = DeathrunGroundedMath.ScoreCoastalFjordCandidate(
-                        maxWaterY,
-                        scenicCount,
-                        totalSamples,
-                        avgShoreY);
+                    EvaluateCoastalRing(
+                        wg,
+                        wx,
+                        wz,
+                        isGlacierSpleef,
+                        out int scenicCount,
+                        out int totalSamples,
+                        out float avgShoreY,
+                        out float ringBiomeBonus,
+                        out bool hasForbiddenShore);
+                    if (hasForbiddenShore)
+                    {
+                        continue;
+                    }
+
+                    float baseScore;
+                    if (isGlacierSpleef && scenicCount == 0)
+                    {
+                        // Open arctic Ocean water with zero Swamp/Mistlands is valid & scenic for Glacier Spleef
+                        baseScore = 760f + (Mathf.Min(12f, DeathrunGroundedMath.CoastalWaterMaxHeightY - maxWaterY) * 15f);
+                    }
+                    else
+                    {
+                        baseScore = DeathrunGroundedMath.ScoreCoastalFjordCandidate(
+                            maxWaterY,
+                            scenicCount,
+                            totalSamples,
+                            avgShoreY);
+                    }
+
+                    if (baseScore <= 0f)
+                    {
+                        continue;
+                    }
+
+                    Heightmap.Biome centerBiome = wg.GetBiome(wx, wz);
+                    float centerBiomeBonus = DeathrunGroundedMath.ScoreCoastalBiomePreference(
+                        centerBiome.ToString(),
+                        isGlacierSpleef);
+                    float score = baseScore + centerBiomeBonus + ringBiomeBonus;
 
                     if (score > bestScore)
                     {
@@ -1032,6 +1120,7 @@ namespace ValheimDeathrun.Arena
                         bestX = wx;
                         bestZ = wz;
                         bestSeabedY = Mathf.Clamp(minWaterY - 1.0f, 16f, DeathrunGroundedMath.ViaductSeabedAnchorY);
+                        bestBiome = centerBiome;
                     }
                 }
             }
@@ -1041,19 +1130,46 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
-            float originY = isDerbyColiseum
-                ? DeathrunGroundedMath.DerbyColiseumOriginY
-                : DeathrunGroundedMath.ViaductDeckAltitudeY;
+            float originY;
+            if (isDerbyColiseum)
+            {
+                originY = isGlacierSpleef
+                    ? DeathrunGroundedMath.SpleefWaterLevelOriginY
+                    : DeathrunGroundedMath.DerbyColiseumOriginY;
+            }
+            else
+            {
+                originY = DeathrunGroundedMath.ViaductDeckAltitudeY;
+            }
+
             DeathrunPlacementKind kind = isDerbyColiseum
                 ? DeathrunPlacementKind.CoastalBayColiseum
                 : DeathrunPlacementKind.CoastalFjordViaduct;
 
+            DeathrunGameMode resolvedMode = isDerbyColiseum
+                ? (isGlacierSpleef ? DeathrunGameMode.RunicSpleef : DeathrunGameMode.KnockbackDerby)
+                : DeathrunGameMode.LokisGauntlet;
+
             DeathrunGroundedMath.ResolveDynamicKillFloors(
-                isDerbyColiseum ? DeathrunGameMode.KnockbackDerby : DeathrunGameMode.LokisGauntlet,
+                resolvedMode,
                 originY,
                 kind,
                 out float killY,
                 out float derbyKillY);
+
+            string summary;
+            if (isDerbyColiseum && isGlacierSpleef)
+            {
+                summary = $"Water-Level Glacier Spleef Fjord ({bestBiome}) at ({bestX:0}, topTierY={DeathrunGroundedMath.SpleefTopTierWaterLevelY:0.00}, {bestZ:0}) over Y=30m arctic sea";
+            }
+            else if (isDerbyColiseum)
+            {
+                summary = $"Coastal Sea-Coliseum Bay ({bestBiome}) at ({bestX:0}, {originY:0.0}, {bestZ:0}) over Y=30m ocean";
+            }
+            else
+            {
+                summary = $"Coastal Fjord Viaduct ({bestBiome}) at ({bestX:0}, {originY:0.0}, {bestZ:0}) over Y=30m ocean";
+            }
 
             spec = new GroundedPlacementSpec
             {
@@ -1065,9 +1181,7 @@ namespace ValheimDeathrun.Arena
                 MinFootprintGroundY = bestSeabedY,
                 MaxFootprintGroundY = DeathrunGroundedMath.OceanWaterLevelY,
                 IsOpenWorldSiege = false,
-                SiteSummary = isDerbyColiseum
-                    ? $"Coastal Sea-Coliseum Bay at ({bestX:0}, {originY:0.0}, {bestZ:0}) over Y=30m ocean"
-                    : $"Coastal Fjord Viaduct at ({bestX:0}, {originY:0.0}, {bestZ:0}) over Y=30m ocean"
+                SiteSummary = summary
             };
             return true;
         }
@@ -1076,13 +1190,19 @@ namespace ValheimDeathrun.Arena
             WorldGenerator wg,
             float cx,
             float cz,
+            bool isGlacierSpleef,
             out int scenicCount,
             out int totalSamples,
-            out float avgShoreY)
+            out float avgShoreY,
+            out float ringBiomeBonus,
+            out bool hasForbiddenShore)
         {
             scenicCount = 0;
             totalSamples = 0;
             float shoreSum = 0f;
+            float biomeScoreSum = 0f;
+            int biomeSampleCount = 0;
+            hasForbiddenShore = false;
 
             float[] radii = { 80f, 140f, 195f };
             for (int rIdx = 0; rIdx < radii.Length; rIdx++)
@@ -1093,6 +1213,20 @@ namespace ValheimDeathrun.Arena
                     float rad = (a * 45f) * Mathf.Deg2Rad;
                     float sx = cx + (Mathf.Cos(rad) * radius);
                     float sz = cz + (Mathf.Sin(rad) * radius);
+                    Heightmap.Biome b = wg.GetBiome(sx, sz);
+
+                    // Strictly reject any Swamp or Mistlands along the scenic coastal backdrop
+                    if (IsForbiddenCoastalBiome(b))
+                    {
+                        hasForbiddenShore = true;
+                        ringBiomeBonus = -10000f;
+                        avgShoreY = 0f;
+                        return;
+                    }
+
+                    biomeScoreSum += DeathrunGroundedMath.ScoreCoastalBiomePreference(b.ToString(), isGlacierSpleef);
+                    biomeSampleCount++;
+
                     float h = wg.GetHeight(sx, sz);
                     totalSamples++;
                     if (h >= DeathrunGroundedMath.CoastalShoreMinHeightY)
@@ -1104,6 +1238,7 @@ namespace ValheimDeathrun.Arena
             }
 
             avgShoreY = scenicCount > 0 ? (shoreSum / scenicCount) : 0f;
+            ringBiomeBonus = biomeSampleCount > 0 ? (biomeScoreSum / biomeSampleCount) : 0f;
         }
 
         private static bool PassesQuickSiegeFlatnessScreen(

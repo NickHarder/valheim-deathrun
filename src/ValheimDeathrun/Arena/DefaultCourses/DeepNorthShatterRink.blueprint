@@ -22,6 +22,7 @@ stone_pillar;Building;-26;20;-26;0;0;0;1
 stone_pillar;Building;-26;22;-26;0;0;0;1
 stone_pillar;Building;-26;24;-26;0;0;0;1
 stone_pillar;Building;-26;26;-26;0;0;0;1
+stone_pillar;Building;-26;26.25;-26;0;0;0;1
 stone_pillar;Building;-26;0;26;0;0;0;1
 stone_pillar;Building;-26;2;26;0;0;0;1
 stone_pillar;Building;-26;4;26;0;0;0;1
@@ -36,6 +37,7 @@ stone_pillar;Building;-26;20;26;0;0;0;1
 stone_pillar;Building;-26;22;26;0;0;0;1
 stone_pillar;Building;-26;24;26;0;0;0;1
 stone_pillar;Building;-26;26;26;0;0;0;1
+stone_pillar;Building;-26;26.25;26;0;0;0;1
 stone_pillar;Building;26;0;-26;0;0;0;1
 stone_pillar;Building;26;2;-26;0;0;0;1
 stone_pillar;Building;26;4;-26;0;0;0;1
@@ -50,6 +52,7 @@ stone_pillar;Building;26;20;-26;0;0;0;1
 stone_pillar;Building;26;22;-26;0;0;0;1
 stone_pillar;Building;26;24;-26;0;0;0;1
 stone_pillar;Building;26;26;-26;0;0;0;1
+stone_pillar;Building;26;26.25;-26;0;0;0;1
 stone_pillar;Building;26;0;26;0;0;0;1
 stone_pillar;Building;26;2;26;0;0;0;1
 stone_pillar;Building;26;4;26;0;0;0;1
@@ -64,6 +67,7 @@ stone_pillar;Building;26;20;26;0;0;0;1
 stone_pillar;Building;26;22;26;0;0;0;1
 stone_pillar;Building;26;24;26;0;0;0;1
 stone_pillar;Building;26;26;26;0;0;0;1
+stone_pillar;Building;26;26.25;26;0;0;0;1
 // 4 Cardinal Buttress Towers (Y=0..16, flush stacked) (36 pieces)
 stone_pillar;Building;-26;0;0;0;0;0;1
 stone_pillar;Building;-26;2;0;0;0;0;1

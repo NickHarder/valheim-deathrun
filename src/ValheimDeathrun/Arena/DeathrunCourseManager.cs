@@ -367,7 +367,7 @@ namespace ValheimDeathrun.Arena
         public static Action<Player> OnSurvivorUsedArsenalCrate;
         public static Action<Player, DerbyPowerupType, int, int, int> OnDerbyPowerupCollected;
 
-        public const float GlacierFloeTileSpacing = 2.35f;
+        public const float GlacierFloeTileSpacing = 3.15f;
 
         private static readonly List<ZDOID> ActiveCourseZdoIds = new List<ZDOID>(256);
         private static readonly List<GameObject> ActiveLocalObjects = new List<GameObject>(128);
@@ -417,12 +417,14 @@ namespace ValheimDeathrun.Arena
                 : DerbyGridSimulation.DefaultTileSpacing;
         }
 
-        private static bool IsGlacierFloeSpleefActive(CourseSidecarData sidecarOverride = null)
+        private static bool IsGlacierFloeSpleefActive(
+            CourseSidecarData sidecarOverride = null,
+            DeathrunGameMode? modeOverride = null)
         {
             CourseSidecarData sidecar = sidecarOverride ?? ActiveCourse;
             bool isShatterRink = sidecar != null &&
-                                 string.Equals(sidecar.CourseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
-            bool isSpleefMode = DeathrunStateMachine.CurrentMode == DeathrunGameMode.RunicSpleef;
+                                 DeathrunGroundedMath.IsGlacierSpleefCourseName(sidecar.CourseName);
+            bool isSpleefMode = (modeOverride ?? DeathrunStateMachine.CurrentMode) == DeathrunGameMode.RunicSpleef;
             return isShatterRink || isSpleefMode;
         }
 
@@ -732,6 +734,15 @@ namespace ValheimDeathrun.Arena
             out CourseSidecarData loadedSidecar,
             Vector3? hostAnchorPos)
         {
+            return LoadAndSpawnCourseServer(courseName, out loadedSidecar, hostAnchorPos, modeOverride: null);
+        }
+
+        public static bool LoadAndSpawnCourseServer(
+            string courseName,
+            out CourseSidecarData loadedSidecar,
+            Vector3? hostAnchorPos,
+            DeathrunGameMode? modeOverride)
+        {
             loadedSidecar = null;
             if (ZNet.instance == null || !ZNet.instance.IsServer())
             {
@@ -756,7 +767,8 @@ namespace ValheimDeathrun.Arena
             GroundedPlacementSpec placement = DeathrunGroundedLocator.ResolveCoursePlacement(
                 sidecar,
                 placementMode,
-                hostAnchorPos);
+                hostAnchorPos,
+                modeOverride);
 
             Vector3 origin = new Vector3(placement.Origin.X, placement.Origin.Y, placement.Origin.Z);
             SetDynamicCourseOrigin(
@@ -892,7 +904,8 @@ namespace ValheimDeathrun.Arena
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
             {
                 Vector3 extractPos = origin + new Vector3(sidecar.ExtractionOffset.X, sidecar.ExtractionOffset.Y, sidecar.ExtractionOffset.Z);
-                Vector3 cratePos = origin + new Vector3(0f, 1.0f, 2.0f);
+                // Place Arsenal Resupply Crate off-axis left of defender spawn so the War Pyre centerpiece at (0,0,3.4) stays unobstructed
+                Vector3 cratePos = origin + new Vector3(-2.8f, 1.0f, 1.8f);
                 if (placement.IsOpenWorldSiege)
                 {
                     extractPos = SnapPropToSurfaceOrGround(extractPos, 0f);
@@ -920,7 +933,7 @@ namespace ValheimDeathrun.Arena
                         SpawnCoastalColiseumNorseArchBanners(sidecar, origin);
                     }
 
-                    if (IsGlacierFloeSpleefActive(sidecar))
+                    if (IsGlacierFloeSpleefActive(sidecar, modeOverride))
                     {
                         SpawnGlacierIcebergPerimeterRing(sidecar, origin);
                     }
@@ -1015,7 +1028,7 @@ namespace ValheimDeathrun.Arena
             else if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
             {
                 Vector3 extractPos = origin + new Vector3(sidecar.ExtractionOffset.X, sidecar.ExtractionOffset.Y, sidecar.ExtractionOffset.Z);
-                Vector3 cratePos = origin + new Vector3(0f, 1.0f, 2.0f);
+                Vector3 cratePos = origin + new Vector3(-2.8f, 1.0f, 1.8f);
                 if (DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName))
                 {
                     extractPos = SnapPropToSurfaceOrGround(extractPos, 0f);
@@ -1329,6 +1342,9 @@ namespace ValheimDeathrun.Arena
             _derbyGridRoot.transform.position = origin;
 
             bool isGlacierSpleef = IsGlacierFloeSpleefActive();
+            bool isWaterLevelGlacierSpleef = isGlacierSpleef &&
+                                             DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(origin.y);
+            bool useCustomGlacierFloes = isGlacierSpleef && !GUIManager.IsHeadless();
             float tileSpacing = isGlacierSpleef
                 ? GlacierFloeTileSpacing
                 : DerbyGridSimulation.DefaultTileSpacing;
@@ -1342,7 +1358,7 @@ namespace ValheimDeathrun.Arena
                 ?? ResolveCoursePrefab("stone_floor")
                 ?? ResolveCoursePrefab("wood_floor");
 
-            if (ashstonePrefab == null && icePrefab == null)
+            if (!useCustomGlacierFloes && ashstonePrefab == null && icePrefab == null)
             {
                 return;
             }
@@ -1364,12 +1380,9 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
-                    // For Runic Spleef / DeepNorthShatterRink, EVERY tile uses a uniform snow/ice
-                    // glacier floe visual (ZERO dark Piece_grausten mismatch blocks!).
-                    GameObject chosenPrefab = isGlacierSpleef
-                        ? icePrefab
-                        : (cell.IsAshstone ? (ashstonePrefab ?? icePrefab) : (icePrefab ?? ashstonePrefab));
-                    if (chosenPrefab == null)
+                    // In coastal water-level Glacier Spleef (topTierY = 30.95m), lower tiers sit deep underwater
+                    // beneath the arctic plunge kill floor — only spawn the playable Tier 0 ice floes!
+                    if (isWaterLevelGlacierSpleef && cell.Tier > 0)
                     {
                         continue;
                     }
@@ -1387,13 +1400,35 @@ namespace ValheimDeathrun.Arena
                         out Vector3 worldPos,
                         out Quaternion worldRot);
 
-                    GameObject tileObj = InstantiateZeroZdoTileCore(
-                        chosenPrefab,
-                        worldPos,
-                        worldRot,
-                        isGlacierSpleef,
-                        staging,
-                        _derbyGridRoot.transform);
+                    GameObject tileObj = null;
+                    if (useCustomGlacierFloes)
+                    {
+                        tileObj = DeathrunCustomModelBuilder.CreateGlacierFloeTileInstance(
+                            _derbyGridRoot.transform,
+                            worldPos,
+                            worldRot,
+                            addCollider: true);
+                    }
+
+                    if (tileObj == null)
+                    {
+                        GameObject chosenPrefab = isGlacierSpleef
+                            ? icePrefab
+                            : (cell.IsAshstone ? (ashstonePrefab ?? icePrefab) : (icePrefab ?? ashstonePrefab));
+                        if (chosenPrefab == null)
+                        {
+                            continue;
+                        }
+
+                        tileObj = InstantiateZeroZdoTileCore(
+                            chosenPrefab,
+                            worldPos,
+                            worldRot,
+                            isGlacierSpleef,
+                            staging,
+                            _derbyGridRoot.transform);
+                    }
+
                     if (tileObj != null)
                     {
                         int key = PackDerbyTileKey(cell.Tier, cell.Row, cell.Col);
@@ -2830,53 +2865,27 @@ namespace ValheimDeathrun.Arena
                     root);
             }
 
-            // 2. Village Hearth War-Banner & Anvil beside the Siege Hearth Dome Ward
+            // 2. Monumental Custom 3D Valkyrie Hearth-Aegis War Pyre centerpiece
+            //    Placed 3.4m forward of defender spawn (0, 1, 0) for dramatic night-siege focal framing
+            //    with safe clearance (zero spawn fire damage!) and roaring warm flame + azure shield shimmer.
             bool isGroundedSiege = placementKind == DeathrunPlacementKind.OpenWorldHere ||
                                    placementKind == DeathrunPlacementKind.GroundedLand ||
                                    DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName) ||
                                    origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
             Vector3 hearthCenter = isGroundedSiege ? SnapPropToSurfaceOrGround(origin, 0f) : origin;
 
-            Vector3 bannerPostPos = hearthCenter + new Vector3(-3.8f, 0f, -2.2f);
-            Vector3 anvilPos = hearthCenter + new Vector3(3.8f, 0f, -2.2f);
+            Vector3 pyrePos = hearthCenter + new Vector3(0f, 0.05f, 3.4f);
             if (isGroundedSiege)
             {
-                bannerPostPos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(bannerPostPos, 0f), hearthCenter, 0.55f);
-                anvilPos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(anvilPos, 0f), hearthCenter, 0.55f);
+                pyrePos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(pyrePos, 0.02f), hearthCenter, 0.65f);
             }
 
-            string[] hearthPolePrefabs = { "wood_pole2", "wood_pole" };
-            string[] warBannerPrefabs = { "piece_banner04", "piece_banner03", "piece_banner01" };
-            string[] anvilPrefabs = { "forge_ext2", "forge_ext4", "forge" };
-
-            SpawnZeroZdoDiegeticVisualCore(
-                hearthPolePrefabs,
-                bannerPostPos,
-                Quaternion.identity,
-                new Vector3(1.0f, 1.35f, 1.0f),
-                root);
-
-            SpawnZeroZdoDiegeticVisualCore(
-                warBannerPrefabs,
-                bannerPostPos + new Vector3(0f, 2.55f, 0.12f),
-                Quaternion.Euler(0f, 20f, 0f),
-                new Vector3(1.05f, 1.05f, 1.05f),
-                root);
-
-            SpawnZeroZdoDiegeticVisualCore(
-                anvilPrefabs,
-                anvilPos,
-                Quaternion.Euler(0f, -35f, 0f),
-                Vector3.one,
-                root);
-
-            AttachDiegeticPointLight(
-                "Deathrun_VillageHearthLight",
-                hearthCenter + new Vector3(0f, 2.4f, -1.0f),
-                new Color(1.0f, 0.68f, 0.28f),
-                range: 8.5f,
-                intensity: 1.35f,
-                root);
+            DeathrunCustomModelBuilder.CreateSiegeAegisPyreInstance(
+                root,
+                pyrePos,
+                Quaternion.Euler(0f, 180f, 0f),
+                new Vector3(1.15f, 1.15f, 1.15f),
+                "Deathrun_SiegeAegisPyre_Centerpiece");
         }
 
         private static void SpawnCoastalViaductNorseArchBanners(CourseSidecarData sidecar, Vector3 origin)
@@ -2888,6 +2897,46 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
             string courseName = sidecar.CourseName ?? string.Empty;
+            bool isBifrostViaduct = string.Equals(courseName, "BifrostRun", StringComparison.OrdinalIgnoreCase);
+
+            // BifrostRun: mount 3 monumental custom 3D Viking Guillotine Pendulum Axe Arches spanning the
+            // stone viaduct roadway cleanly (visual collider-free) and zero candy-cane banner / dragon clutter!
+            if (isBifrostViaduct)
+            {
+                float[] guillotineZs = { -34f, -14f, 6f };
+                for (int i = 0; i < guillotineZs.Length; i++)
+                {
+                    Vector3 archPos = origin + new Vector3(0f, 0.12f, guillotineZs[i]);
+                    DeathrunCustomModelBuilder.CreatePendulumAxeArchInstance(
+                        root,
+                        archPos,
+                        Quaternion.identity,
+                        new Vector3(1.22f, 1.25f, 1.22f),
+                        "Deathrun_PendulumAxeArch_" + i);
+                }
+
+                string[] bifrostTorches = { "piece_dvergr_lantern", "piece_groundtorch" };
+                float[] courtyardZs = { -44f, 44f };
+                for (int zIdx = 0; zIdx < courtyardZs.Length; zIdx++)
+                {
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        Vector3 sconcePos = SnapPropToSurfaceOrGround(
+                            origin + new Vector3(side * 2.65f, 0.85f, courtyardZs[zIdx]),
+                            0f,
+                            allowTerrainFallback: false);
+                        SpawnZeroZdoDiegeticVisualCore(
+                            bifrostTorches,
+                            sconcePos,
+                            Quaternion.identity,
+                            Vector3.one,
+                            root);
+                    }
+                }
+
+                return;
+            }
+
             ResolveThemeArchPrefabs(courseName, out string[] bannerPrefabs, out string[] torchPrefabs);
             string[] dragonPrefabs = { "wood_dragon1", "piece_banner01" };
 
@@ -3002,8 +3051,9 @@ namespace ValheimDeathrun.Arena
         }
 
         /// <summary>
-        /// Rings the outer fjord water perimeter (R = 26m..34m) of DeepNorthShatterRink / RunicSpleef
-        /// with 12 zero-ZDO stripped natural Valheim Deep North glacier icebergs.
+        /// Rings the outer fjord water perimeter (R = 30m..38m) of DeepNorthShatterRink / RunicSpleef
+        /// with zero-ZDO stripped natural Valheim Deep North glacier icebergs while guaranteeing strict
+        /// horizontal clearance from the 4 corner watchtower piers (+-26, +-26) so frost obelisks never intersect.
         /// </summary>
         private static void SpawnGlacierIcebergPerimeterRing(CourseSidecarData sidecar, Vector3 origin)
         {
@@ -3014,11 +3064,12 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
 
-            // 12 perimeter angles around the fjord ring (leaving the south spectator sightline at 270 deg clear)
+            // 11 perimeter angles strictly avoiding the 4 diagonal watchtower azimuths (45, 135, 225, 315 deg)
+            // and the South spectator gallery sightline (270 deg).
             float[] ringAnglesDeg =
             {
-                12f, 42f, 74f, 106f, 138f, 168f,
-                198f, 224f, 246f, 294f, 318f, 344f
+                0f, 18f, 72f, 90f, 108f, 162f,
+                180f, 198f, 244f, 296f, 342f
             };
 
             string[][] prefabSets =
@@ -3029,35 +3080,67 @@ namespace ValheimDeathrun.Arena
             };
 
             bool isCoastalWater = origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
-            float baseWaterY = isCoastalWater ? 29.2f : (origin.y - 3.5f);
+            float baseWaterY = isCoastalWater ? 29.35f : (origin.y + 20.5f);
+
+            const float minPierClearanceSq = 11.0f * 11.0f;
 
             for (int i = 0; i < ringAnglesDeg.Length; i++)
             {
                 float rad = ringAnglesDeg[i] * Mathf.Deg2Rad;
-                // Strictly within R = 26m..34m (27.5m..33.6m organic fjord perimeter)
-                float radius = 27.5f + ((i % 4) * 1.95f);
-                float worldX = origin.x + (Mathf.Cos(rad) * radius);
-                float worldZ = origin.z + (Mathf.Sin(rad) * radius);
-                float worldY = baseWaterY + (((i % 3) - 1) * 1.15f);
+                // Strictly within R = 30m..38m (31.0m..37.3m organic arctic fjord perimeter)
+                float radius = 31.0f + ((i % 4) * 2.1f);
+                float relX = Mathf.Cos(rad) * radius;
+                float relZ = Mathf.Sin(rad) * radius;
+
+                // Enforce clearance from all 4 corner watchtower piers (+-26, +-26)
+                bool tooCloseToPier = false;
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        float dx = relX - (sx * 26f);
+                        float dz = relZ - (sz * 26f);
+                        if (((dx * dx) + (dz * dz)) < minPierClearanceSq)
+                        {
+                            tooCloseToPier = true;
+                            break;
+                        }
+                    }
+
+                    if (tooCloseToPier)
+                    {
+                        break;
+                    }
+                }
+
+                if (tooCloseToPier)
+                {
+                    continue;
+                }
+
+                float worldX = origin.x + relX;
+                float worldZ = origin.z + relZ;
+                float worldY = baseWaterY + (((i % 3) - 1) * 0.85f);
 
                 float yaw = (ringAnglesDeg[i] + 90f + ((i * 29f) % 60f)) % 360f;
-                float pitch = ((i % 3) - 1) * 5.0f;
-                float roll = (((i + 1) % 3) - 1) * 4.5f;
-                float sx = 1.55f + ((i % 3) * 0.38f);
-                float sy = 1.85f + ((i % 4) * 0.42f);
-                float sz = 1.50f + (((i + 1) % 3) * 0.35f);
+                float pitch = ((i % 3) - 1) * 4.5f;
+                float roll = (((i + 1) % 3) - 1) * 4.0f;
+                float sxScale = 1.55f + ((i % 3) * 0.35f);
+                float syScale = 1.85f + ((i % 4) * 0.38f);
+                float szScale = 1.50f + (((i + 1) % 3) * 0.32f);
 
                 SpawnZeroZdoValheimProp(
                     prefabSets[i % prefabSets.Length],
                     new Vector3(worldX, worldY, worldZ),
                     Quaternion.Euler(pitch, yaw, roll),
-                    new Vector3(sx, sy, sz),
+                    new Vector3(sxScale, syScale, szScale),
                     "Deathrun_GlacierIceberg_" + i,
                     parent: root,
                     stripColliders: true);
             }
 
-            // Crown all 4 corner watchtowers and 4 cardinal buttress towers with zero-ZDO custom 3D frost obelisks
+            // Crown the 4 corner stone watchtower piers (+-26, +-26) rising cleanly 4.2m above ocean water
+            // with our sleek custom 3D deathrun_frost_obelisk spires!
             SpawnFrostObeliskWatchtowerCrowns(sidecar, origin);
         }
 
@@ -3070,8 +3153,13 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
             Color frostGlow = new Color(0.28f, 0.88f, 1.0f);
+            bool isWaterLevelSpleef = DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(origin.y);
+            // In water-level Glacier Spleef (origin.y = 6.95m), Y_rel = 27.25m seats obelisk right atop
+            // the 4.2m-above-ocean stone watchtower pier cap (worldY = 34.20m).
+            float cornerTopRelY = isWaterLevelSpleef ? 27.25f : 26.8f;
+            float cornerScale = isWaterLevelSpleef ? 1.85f : 1.65f;
 
-            // 4 Corner Watchtower Crowns at (+-26, 26.8f, +-26)
+            // 4 Corner Watchtower Crowns at (+-26, +-26)
             float[] signs = { -1f, 1f };
             int cornerIdx = 0;
             for (int ix = 0; ix < signs.Length; ix++)
@@ -3080,58 +3168,61 @@ namespace ValheimDeathrun.Arena
                 {
                     float cx = signs[ix] * 26f;
                     float cz = signs[iz] * 26f;
-                    Vector3 basePos = origin + new Vector3(cx, 26.8f, cz);
+                    Vector3 basePos = origin + new Vector3(cx, cornerTopRelY, cz);
                     Vector3 toArena = new Vector3(-cx, 0f, -cz).normalized;
                     Quaternion faceCenter = Quaternion.LookRotation(toArena, Vector3.up);
 
-                    DeathrunCustomModelBuilder.TryInstantiateFrostObelisk(
+                    DeathrunCustomModelBuilder.CreateFrostObeliskInstance(
+                        root,
                         basePos,
                         faceCenter,
-                        new Vector3(1.65f, 1.65f, 1.65f),
-                        "Deathrun_FrostObelisk_Corner_" + cornerIdx,
-                        root);
+                        new Vector3(cornerScale, cornerScale, cornerScale),
+                        "Deathrun_FrostObelisk_Corner_" + cornerIdx);
 
                     AttachDiegeticPointLight(
                         "Deathrun_FrostObeliskCornerLight_" + cornerIdx,
-                        basePos + new Vector3(0f, 2.4f, 0f),
+                        basePos + new Vector3(0f, 2.6f, 0f),
                         frostGlow,
-                        range: 12.0f,
-                        intensity: 1.75f,
+                        range: 13.0f,
+                        intensity: 1.85f,
                         root);
                     cornerIdx++;
                 }
             }
 
-            // 4 Cardinal Buttress Crowns at (+-26, 16.8f, 0) and (0, 16.8f, +-26)
-            Vector3[] cardinalTops =
+            // 4 Cardinal Buttress Crowns only when elevated above ocean water (skip when submerged in water-level Spleef)
+            if (origin.y + 16.8f > DeathrunGroundedMath.OceanWaterLevelY + 0.5f)
             {
-                new Vector3(-26f, 16.8f, 0f),
-                new Vector3(26f, 16.8f, 0f),
-                new Vector3(0f, 16.8f, 26f),
-                new Vector3(0f, 16.8f, -26f)
-            };
+                Vector3[] cardinalTops =
+                {
+                    new Vector3(-26f, 16.8f, 0f),
+                    new Vector3(26f, 16.8f, 0f),
+                    new Vector3(0f, 16.8f, 26f),
+                    new Vector3(0f, 16.8f, -26f)
+                };
 
-            for (int i = 0; i < cardinalTops.Length; i++)
-            {
-                Vector3 rel = cardinalTops[i];
-                Vector3 basePos = origin + rel;
-                Vector3 toCenter = new Vector3(-rel.x, 0f, -rel.z).normalized;
-                Quaternion faceCenter = Quaternion.LookRotation(toCenter, Vector3.up);
+                for (int i = 0; i < cardinalTops.Length; i++)
+                {
+                    Vector3 rel = cardinalTops[i];
+                    Vector3 basePos = origin + rel;
+                    Vector3 toCenter = new Vector3(-rel.x, 0f, -rel.z).normalized;
+                    Quaternion faceCenter = Quaternion.LookRotation(toCenter, Vector3.up);
 
-                DeathrunCustomModelBuilder.TryInstantiateFrostObelisk(
-                    basePos,
-                    faceCenter,
-                    new Vector3(1.35f, 1.35f, 1.35f),
-                    "Deathrun_FrostObelisk_Cardinal_" + i,
-                    root);
+                    DeathrunCustomModelBuilder.CreateFrostObeliskInstance(
+                        root,
+                        basePos,
+                        faceCenter,
+                        new Vector3(1.35f, 1.35f, 1.35f),
+                        "Deathrun_FrostObelisk_Cardinal_" + i);
 
-                AttachDiegeticPointLight(
-                    "Deathrun_FrostObeliskCardinalLight_" + i,
-                    basePos + new Vector3(0f, 2.0f, 0f),
-                    frostGlow,
-                    range: 10.0f,
-                    intensity: 1.45f,
-                    root);
+                    AttachDiegeticPointLight(
+                        "Deathrun_FrostObeliskCardinalLight_" + i,
+                        basePos + new Vector3(0f, 2.0f, 0f),
+                        frostGlow,
+                        range: 10.0f,
+                        intensity: 1.45f,
+                        root);
+                }
             }
         }
 
@@ -3144,16 +3235,17 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
             Color emeraldGlow = new Color(0.22f, 1.0f, 0.48f);
-            Quaternion faceViaduct = Quaternion.Euler(0f, -90f, 0f);
+            // Local +X lever arm rotated 180 deg around Y projects -X cleanly toward the viaduct bridge!
+            Quaternion faceViaduct = Quaternion.Euler(0f, 180f, 0f);
 
-            // Command overlook pedestal at Loki's spawn parapet facing across the coastal viaduct
-            Vector3 commandPos = origin + new Vector3(9.65f, 6.05f, sidecar.LokiSpawn.Z);
-            DeathrunCustomModelBuilder.TryInstantiateLokiPedestal(
+            // Command overlook pedestal forward of Loki's spawn on the stone-and-oak overlook facing the bridge
+            Vector3 commandPos = origin + new Vector3(9.85f, 6.22f, sidecar.LokiSpawn.Z + 1.85f);
+            DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
+                root,
                 commandPos,
                 faceViaduct,
                 new Vector3(1.15f, 1.15f, 1.15f),
-                "Deathrun_LokiPedestal_Command",
-                root);
+                "Deathrun_LokiPedestal_Command");
 
             AttachDiegeticPointLight(
                 "Deathrun_LokiPedestalCommandLight",
@@ -3163,7 +3255,7 @@ namespace ValheimDeathrun.Arena
                 intensity: 1.35f,
                 root);
 
-            // Sculpted Norse trickster pedestal flanking each trap control lever station along Loki's parapet
+            // Upgraded lever-arm barrel pedestal seated cleanly at each trap control station along Loki's parapet
             if (sidecar.Traps != null)
             {
                 for (int i = 0; i < sidecar.Traps.Count; i++)
@@ -3175,16 +3267,16 @@ namespace ValheimDeathrun.Arena
                     }
 
                     Vector3 pedestalPos = origin + new Vector3(
-                        trap.LeverOffset.X - 0.85f,
-                        trap.LeverOffset.Y - 0.75f,
+                        trap.LeverOffset.X,
+                        trap.LeverOffset.Y - 0.58f,
                         trap.LeverOffset.Z);
 
-                    DeathrunCustomModelBuilder.TryInstantiateLokiPedestal(
+                    DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
+                        root,
                         pedestalPos,
                         faceViaduct,
                         Vector3.one,
-                        "Deathrun_LokiPedestal_Trap_" + i,
-                        root);
+                        "Deathrun_LokiPedestal_Trap_" + i);
                 }
             }
         }
@@ -3196,9 +3288,15 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
+            // Glacier Spleef watchtowers stand cleanly crowned with sleek custom 3D frost obelisks (zero banner clutter!)
+            if (IsGlacierFloeSpleefActive(sidecar))
+            {
+                return;
+            }
+
             Transform root = EnsureDiegeticDecorRoot(origin);
             string courseName = sidecar.CourseName ?? string.Empty;
-            bool crownedWithFrostObelisk = IsGlacierFloeSpleefActive(sidecar);
+            bool crownedWithFrostObelisk = false;
             ResolveThemeArchPrefabs(courseName, out string[] bannerPrefabs, out string[] torchPrefabs);
             string[] dragonPrefabs = { "wood_dragon1", "piece_banner01" };
 
@@ -3353,8 +3451,10 @@ namespace ValheimDeathrun.Arena
             {
                 int hash = unchecked((tier * 73856093) ^ (row * 19349663) ^ (col * 83492791));
                 yawDeg = (hash & 3) * 90f;
+                // Checkerboard micro-offset guarantees adjacent polygonal floe lips never Z-fight
+                float checkerOffset = (((row + col) & 1) == 0) ? 0.015f : -0.015f;
                 float norm = (((hash >> 2) & 0xFF) / 255f) * 2f - 1f;
-                yJitter = norm * 0.06f;
+                yJitter = checkerOffset + (norm * 0.025f);
             }
 
             worldPos = new Vector3(
@@ -3426,9 +3526,45 @@ namespace ValheimDeathrun.Arena
             }
 
             bool isGlacierSpleef = IsGlacierFloeSpleefActive();
+            if (isGlacierSpleef &&
+                tier > 0 &&
+                DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(origin.y))
+            {
+                return;
+            }
+
             float tileSpacing = isGlacierSpleef
                 ? GlacierFloeTileSpacing
                 : DerbyGridSimulation.DefaultTileSpacing;
+
+            float halfRow = (DerbyGridSimulation.DefaultRows - 1) * 0.5f;
+            float halfCol = (DerbyGridSimulation.DefaultCols - 1) * 0.5f;
+            ComputeDerbyTileTransform(
+                tier,
+                row,
+                col,
+                DerbyGridSimulation.DefaultTiers,
+                halfRow,
+                halfCol,
+                origin,
+                tileSpacing,
+                isGlacierSpleef,
+                out Vector3 worldPos,
+                out Quaternion worldRot);
+
+            if (isGlacierSpleef && !GUIManager.IsHeadless())
+            {
+                GameObject floeObj = DeathrunCustomModelBuilder.CreateGlacierFloeTileInstance(
+                    _derbyGridRoot.transform,
+                    worldPos,
+                    worldRot,
+                    addCollider: true);
+                if (floeObj != null)
+                {
+                    DerbyTileObjects[PackDerbyTileKey(tier, row, col)] = floeObj;
+                    return;
+                }
+            }
 
             string prefabName;
             if (isGlacierSpleef)
@@ -3449,21 +3585,6 @@ namespace ValheimDeathrun.Arena
             {
                 return;
             }
-
-            float halfRow = (DerbyGridSimulation.DefaultRows - 1) * 0.5f;
-            float halfCol = (DerbyGridSimulation.DefaultCols - 1) * 0.5f;
-            ComputeDerbyTileTransform(
-                tier,
-                row,
-                col,
-                DerbyGridSimulation.DefaultTiers,
-                halfRow,
-                halfCol,
-                origin,
-                tileSpacing,
-                isGlacierSpleef,
-                out Vector3 worldPos,
-                out Quaternion worldRot);
 
             Transform staging = EnsureStagingHolder();
             bool prevForceDisable = ZNetView.m_forceDisableInit;

@@ -11,8 +11,53 @@ using UnityEngine.Rendering;
 namespace ValheimDeathrun.Arena
 {
     /// <summary>
+    /// Lightweight zero-ZDO client flicker driver for the Valkyrie Hearth-Aegis War Pyre.
+    /// Headless-gated and strictly allocation-free (no Queue&lt;T&gt;).
+    /// </summary>
+    public sealed class SiegePyreFlickerLight : MonoBehaviour
+    {
+        private Light _fireLight;
+        private Light _aegisLight;
+        private float _baseFireIntensity = 2.25f;
+        private float _baseAegisIntensity = 1.05f;
+        private float _phaseOffset;
+
+        public void Initialize(Light fireLight, Light aegisLight, float baseFireIntensity, float baseAegisIntensity)
+        {
+            _fireLight = fireLight;
+            _aegisLight = aegisLight;
+            _baseFireIntensity = baseFireIntensity;
+            _baseAegisIntensity = baseAegisIntensity;
+            _phaseOffset = (GetInstanceID() & 255) * 0.137f;
+        }
+
+        private void Update()
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            float t = Time.time + _phaseOffset;
+            if (_fireLight != null)
+            {
+                float wave = (Mathf.Sin(t * 7.3f) * 0.12f) + (Mathf.Sin(t * 17.9f) * 0.07f);
+                _fireLight.intensity = Mathf.Max(1.2f, _baseFireIntensity * (1f + wave));
+            }
+
+            if (_aegisLight != null)
+            {
+                float shimmer = Mathf.Sin(t * 3.1f) * 0.16f;
+                _aegisLight.intensity = Mathf.Max(0.45f, _baseAegisIntensity * (1f + shimmer));
+            }
+        }
+    }
+
+    /// <summary>
     /// Zero-ZDO embedded OBJ + Valheim Custom/Piece PBR material loader for ValheimDeathrun's
-    /// custom 3D arena monuments (<c>deathrun_frost_obelisk</c> and <c>deathrun_loki_pedestal</c>).
+    /// 5 custom 3D arena models (<c>deathrun_loki_pedestal</c>, <c>deathrun_frost_obelisk</c>,
+    /// <c>deathrun_glacier_floe_tile</c>, <c>deathrun_pendulum_axe_arch</c>, and
+    /// <c>deathrun_siege_aegis_pyre</c>).
     /// Parses OBJ geometry verbatim in Unity Left-Handed space (no X-negation, no winding flip),
     /// welds (v, vt, vn) tuples, clones live Valheim Custom/Piece materials, and tags every
     /// created Mesh, Texture2D, Material, and GameObject with <see cref="HideFlags.HideAndDontSave"/>.
@@ -21,15 +66,33 @@ namespace ValheimDeathrun.Arena
     {
         public const string FrostObeliskModelId = "deathrun_frost_obelisk";
         public const string LokiPedestalModelId = "deathrun_loki_pedestal";
+        public const string GlacierFloeTileModelId = "deathrun_glacier_floe_tile";
+        public const string PendulumAxeArchModelId = "deathrun_pendulum_axe_arch";
+        public const string SiegeAegisPyreModelId = "deathrun_siege_aegis_pyre";
 
         internal const string FrostObeliskTemplatePrefab = "stone_wall_2x1";
         internal const string LokiPedestalTemplatePrefab = "wood_pole_log_4";
+        internal const string GlacierFloeTileTemplatePrefab = "stone_wall_2x1";
+        internal const string PendulumAxeArchTemplatePrefab = "stone_wall_2x1";
+        internal const string SiegeAegisPyreTemplatePrefab = "stone_wall_2x1";
 
         private static readonly Color FrostObeliskEmissionColor =
-            new Color(0.28f, 0.88f, 1.0f, 1f) * 1.9f;
+            new Color(0.28f, 0.88f, 1.0f, 1f) * 1.95f;
 
         private static readonly Color LokiPedestalEmissionColor =
+            new Color(0.22f, 1.0f, 0.48f, 1f) * 1.9f;
+
+        private static readonly Color GlacierFloeTileEmissionColor =
+            new Color(0.35f, 0.85f, 1.0f, 1f) * 0.45f;
+
+        private static readonly Color PendulumAxeArchEmissionColor =
             new Color(0.22f, 1.0f, 0.48f, 1f) * 1.85f;
+
+        private static readonly Color SiegeAegisPyreEmissionColor =
+            new Color(0.95f, 0.82f, 0.72f, 1f) * 1.85f;
+
+        private static readonly Vector3 GlacierFloeColliderCenter = new Vector3(0f, -0.25f, 0f);
+        private static readonly Vector3 GlacierFloeColliderSize = new Vector3(3.30f, 0.56f, 3.30f);
 
         private static readonly Dictionary<string, CachedCustomModel> ModelCache =
             new Dictionary<string, CachedCustomModel>(StringComparer.OrdinalIgnoreCase);
@@ -83,12 +146,12 @@ namespace ValheimDeathrun.Arena
             public int TriangleCount => Triangles != null ? Triangles.Length / 3 : 0;
         }
 
-        public static GameObject TryInstantiateFrostObelisk(
+        public static GameObject CreateFrostObeliskInstance(
+            Transform parent,
             Vector3 worldPos,
             Quaternion worldRot,
-            Vector3 localScale,
-            string instanceName,
-            Transform parent)
+            Vector3? localScale = null,
+            string instanceName = null)
         {
             if (GUIManager.IsHeadless())
             {
@@ -101,17 +164,17 @@ namespace ValheimDeathrun.Arena
                 FrostObeliskEmissionColor,
                 worldPos,
                 worldRot,
-                localScale,
+                localScale ?? Vector3.one,
                 string.IsNullOrEmpty(instanceName) ? "Deathrun_FrostObelisk" : instanceName,
                 parent);
         }
 
-        public static GameObject TryInstantiateLokiPedestal(
+        public static GameObject CreateLokiPedestalInstance(
+            Transform parent,
             Vector3 worldPos,
             Quaternion worldRot,
-            Vector3 localScale,
-            string instanceName,
-            Transform parent)
+            Vector3? localScale = null,
+            string instanceName = null)
         {
             if (GUIManager.IsHeadless())
             {
@@ -124,9 +187,151 @@ namespace ValheimDeathrun.Arena
                 LokiPedestalEmissionColor,
                 worldPos,
                 worldRot,
-                localScale,
+                localScale ?? Vector3.one,
                 string.IsNullOrEmpty(instanceName) ? "Deathrun_LokiPedestal" : instanceName,
                 parent);
+        }
+
+        public static GameObject CreateGlacierFloeTileInstance(
+            Transform parent,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            bool addCollider = true)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return null;
+            }
+
+            GameObject go = TryInstantiateModel(
+                GlacierFloeTileModelId,
+                GlacierFloeTileTemplatePrefab,
+                GlacierFloeTileEmissionColor,
+                worldPos,
+                worldRot,
+                Vector3.one,
+                "Deathrun_GlacierFloeTile",
+                parent);
+
+            if (go == null)
+            {
+                return null;
+            }
+
+            if (addCollider)
+            {
+                int pieceLayer = LayerMask.NameToLayer("piece");
+                if (pieceLayer >= 0)
+                {
+                    go.layer = pieceLayer;
+                }
+
+                BoxCollider col = go.AddComponent<BoxCollider>();
+                col.center = GlacierFloeColliderCenter;
+                col.size = GlacierFloeColliderSize;
+                col.isTrigger = false;
+            }
+
+            return go;
+        }
+
+        public static GameObject CreatePendulumAxeArchInstance(
+            Transform parent,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            Vector3? localScale = null,
+            string instanceName = null)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return null;
+            }
+
+            // Strictly visual collider-free arch so runners sprint cleanly underneath with zero snagging.
+            return TryInstantiateModel(
+                PendulumAxeArchModelId,
+                PendulumAxeArchTemplatePrefab,
+                PendulumAxeArchEmissionColor,
+                worldPos,
+                worldRot,
+                localScale ?? Vector3.one,
+                string.IsNullOrEmpty(instanceName) ? "Deathrun_PendulumAxeArch" : instanceName,
+                parent);
+        }
+
+        public static GameObject CreateSiegeAegisPyreInstance(
+            Transform parent,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            Vector3? localScale = null,
+            string instanceName = null)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return null;
+            }
+
+            GameObject go = TryInstantiateModel(
+                SiegeAegisPyreModelId,
+                SiegeAegisPyreTemplatePrefab,
+                SiegeAegisPyreEmissionColor,
+                worldPos,
+                worldRot,
+                localScale ?? Vector3.one,
+                string.IsNullOrEmpty(instanceName) ? "Deathrun_SiegeAegisPyre" : instanceName,
+                parent);
+
+            if (go == null)
+            {
+                return null;
+            }
+
+            var fireLightObj = new GameObject("Deathrun_SiegeAegisPyre_FireLight");
+            fireLightObj.hideFlags = HideFlags.HideAndDontSave;
+            fireLightObj.transform.SetParent(go.transform, false);
+            fireLightObj.transform.localPosition = new Vector3(0f, 2.35f, 0f);
+            Light fireLight = fireLightObj.AddComponent<Light>();
+            fireLight.type = LightType.Point;
+            fireLight.color = new Color(1.0f, 0.56f, 0.18f);
+            fireLight.range = 14.0f;
+            fireLight.intensity = 2.25f;
+            fireLight.shadows = LightShadows.None;
+
+            var aegisLightObj = new GameObject("Deathrun_SiegeAegisPyre_AegisLight");
+            aegisLightObj.hideFlags = HideFlags.HideAndDontSave;
+            aegisLightObj.transform.SetParent(go.transform, false);
+            aegisLightObj.transform.localPosition = new Vector3(0f, 1.15f, 0f);
+            Light aegisLight = aegisLightObj.AddComponent<Light>();
+            aegisLight.type = LightType.Point;
+            aegisLight.color = new Color(0.28f, 0.84f, 1.0f);
+            aegisLight.range = 7.5f;
+            aegisLight.intensity = 1.05f;
+            aegisLight.shadows = LightShadows.None;
+
+            SiegePyreFlickerLight flicker = go.AddComponent<SiegePyreFlickerLight>();
+            flicker.Initialize(fireLight, aegisLight, 2.25f, 1.05f);
+
+            return go;
+        }
+
+        public static GameObject TryInstantiateFrostObelisk(
+            Vector3 worldPos,
+            Quaternion worldRot,
+            Vector3 localScale,
+            string instanceName,
+            Transform parent)
+        {
+            return CreateFrostObeliskInstance(parent, worldPos, worldRot, localScale, instanceName);
+        }
+
+        public static GameObject TryInstantiateLokiPedestal(
+            Vector3 worldPos,
+            Quaternion worldRot,
+            Vector3 localScale,
+            string instanceName,
+            Transform parent)
+        {
+            return CreateLokiPedestalInstance(parent, worldPos, worldRot, localScale, instanceName);
         }
 
         public static GameObject TryInstantiateModel(

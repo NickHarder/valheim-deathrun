@@ -22,12 +22,26 @@ namespace ValheimDeathrun.Tests
             "deathrun_loki_pedestal.obj",
             "deathrun_loki_pedestal_albedo.png",
             "deathrun_loki_pedestal_normal.png",
-            "deathrun_loki_pedestal_emission.png"
+            "deathrun_loki_pedestal_emission.png",
+            "deathrun_glacier_floe_tile.obj",
+            "deathrun_glacier_floe_tile_albedo.png",
+            "deathrun_glacier_floe_tile_normal.png",
+            "deathrun_glacier_floe_tile_emission.png",
+            "deathrun_pendulum_axe_arch.obj",
+            "deathrun_pendulum_axe_arch_albedo.png",
+            "deathrun_pendulum_axe_arch_normal.png",
+            "deathrun_pendulum_axe_arch_emission.png",
+            "deathrun_siege_aegis_pyre.obj",
+            "deathrun_siege_aegis_pyre_albedo.png",
+            "deathrun_siege_aegis_pyre_normal.png",
+            "deathrun_siege_aegis_pyre_emission.png"
         };
 
         [Fact]
-        public void CustomModels_AllEightFilesExistOnDisk_AndMatchEmbeddedResourcesInCompiledDll()
+        public void CustomModels_AllTwentyFilesExistOnDisk_AndMatchEmbeddedResourcesInCompiledDll()
         {
+            Assert.Equal(20, ExpectedCustomModelFiles.Length);
+
             string repoRoot = HookCheckTests.FindRepoRoot();
             string customModelsDir = Path.Combine(repoRoot, "src", "ValheimDeathrun", "Assets", "CustomModels");
             Assert.True(Directory.Exists(customModelsDir), $"Missing CustomModels directory: {customModelsDir}");
@@ -78,7 +92,14 @@ namespace ValheimDeathrun.Tests
             TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
             Assert.NotNull(builderType);
 
-            var allBuilderInstructions = builderType!.Methods
+            var builderMethodNames = builderType!.Methods.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("CreateFrostObeliskInstance", builderMethodNames);
+            Assert.Contains("CreateLokiPedestalInstance", builderMethodNames);
+            Assert.Contains("CreateGlacierFloeTileInstance", builderMethodNames);
+            Assert.Contains("CreatePendulumAxeArchInstance", builderMethodNames);
+            Assert.Contains("CreateSiegeAegisPyreInstance", builderMethodNames);
+
+            var allBuilderInstructions = builderType.Methods
                 .Where(m => m.HasBody)
                 .SelectMany(m => m.Body.Instructions)
                 .ToList();
@@ -100,11 +121,18 @@ namespace ValheimDeathrun.Tests
             Assert.Contains(builderMethodRefs, m => m.DeclaringType.Name == "Material" && m.Name == "HasProperty");
             Assert.Contains(builderMethodRefs, m => m.DeclaringType.Name == "Material" && m.Name == "EnableKeyword");
             Assert.Contains(builderMethodRefs, m => m.DeclaringType.Name == "ImageConversion" && m.Name == "LoadImage");
+            Assert.Contains(builderMethodRefs, m => m.DeclaringType.Name == "LayerMask" && m.Name == "NameToLayer");
 
             foreach (string requiredProp in new[]
             {
+                "deathrun_frost_obelisk",
+                "deathrun_loki_pedestal",
+                "deathrun_glacier_floe_tile",
+                "deathrun_pendulum_axe_arch",
+                "deathrun_siege_aegis_pyre",
                 "stone_wall_2x1",
                 "wood_pole_log_4",
+                "piece",
                 "_MainTex",
                 "_Color",
                 "_BumpMap",
@@ -119,7 +147,7 @@ namespace ValheimDeathrun.Tests
                 Assert.Contains(requiredProp, builderStrings);
             }
 
-            // Confirm DeathrunCourseManager mounts both frost obelisks and Loki pedestals
+            // Confirm DeathrunCourseManager mounts all 5 custom 3D models
             TypeDefinition? courseMgr = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCourseManager");
             Assert.NotNull(courseMgr);
 
@@ -132,10 +160,24 @@ namespace ValheimDeathrun.Tests
 
             Assert.Contains(courseMgrCalls, m =>
                 m.DeclaringType.Name == "DeathrunCustomModelBuilder" &&
-                m.Name == "TryInstantiateFrostObelisk");
+                m.Name == "CreateFrostObeliskInstance");
             Assert.Contains(courseMgrCalls, m =>
                 m.DeclaringType.Name == "DeathrunCustomModelBuilder" &&
-                m.Name == "TryInstantiateLokiPedestal");
+                m.Name == "CreateLokiPedestalInstance");
+            Assert.Contains(courseMgrCalls, m =>
+                m.DeclaringType.Name == "DeathrunCustomModelBuilder" &&
+                m.Name == "CreateGlacierFloeTileInstance");
+            Assert.Contains(courseMgrCalls, m =>
+                m.DeclaringType.Name == "DeathrunCustomModelBuilder" &&
+                m.Name == "CreatePendulumAxeArchInstance");
+            Assert.Contains(courseMgrCalls, m =>
+                m.DeclaringType.Name == "DeathrunCustomModelBuilder" &&
+                m.Name == "CreateSiegeAegisPyreInstance");
+
+            // Confirm DeathrunCombatFirewall suppresses vanilla MessageHud.QueueUnlockMsg during matches
+            TypeDefinition? firewallType = modAssembly.MainModule.GetType("ValheimDeathrun.Combat.DeathrunCombatFirewall");
+            Assert.NotNull(firewallType);
+            Assert.Contains(firewallType!.NestedTypes, nt => nt.Name == "MessageHudQueueUnlockMsgPatch");
 
             // Confirm ZERO Queue<T> and ZERO GameObject.CreatePrimitive anywhere in compiled mod
             foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
@@ -173,7 +215,76 @@ namespace ValheimDeathrun.Tests
         }
 
         [Fact]
-        public void AllBuiltInBlueprints_ContainZeroPieceIcecube_AndShatterRinkWatchtowersAreCleanlyCapped()
+        public void GlacierSpleefLocator_RejectsSwampAndMistlands_SeatsWaterLevelAt3095m_AndPrefersArcticWater()
+        {
+            // Pure-C# coastal biome filtering & water-level Spleef origin math
+            Assert.True(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("Swamp"));
+            Assert.True(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("Mistlands"));
+            Assert.False(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("DeepNorth"));
+            Assert.False(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("Mountain"));
+            Assert.False(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("Ocean"));
+            Assert.False(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("Meadows"));
+            Assert.False(DeathrunGroundedMath.IsForbiddenCoastalBiomeName("BlackForest"));
+
+            Assert.True(DeathrunGroundedMath.ScoreCoastalBiomePreference("Swamp", isGlacierSpleef: true) < 0f);
+            Assert.True(DeathrunGroundedMath.ScoreCoastalBiomePreference("Mistlands", isGlacierSpleef: true) < 0f);
+            Assert.True(
+                DeathrunGroundedMath.ScoreCoastalBiomePreference("DeepNorth", isGlacierSpleef: true) >
+                DeathrunGroundedMath.ScoreCoastalBiomePreference("Mountain", isGlacierSpleef: true));
+            Assert.True(
+                DeathrunGroundedMath.ScoreCoastalBiomePreference("Mountain", isGlacierSpleef: true) >
+                DeathrunGroundedMath.ScoreCoastalBiomePreference("Ocean", isGlacierSpleef: true));
+            Assert.True(
+                DeathrunGroundedMath.ScoreCoastalBiomePreference("Ocean", isGlacierSpleef: true) > 0f);
+
+            // Top playable tier sits at 30.95m (~0.95m above Valheim's 30.0m ocean surface)
+            Assert.Equal(30.95f, DeathrunGroundedMath.SpleefTopTierWaterLevelY, 2);
+            var waterLevelGrid = new DerbyGridSimulation(
+                originX: 3200f,
+                baseY: DeathrunGroundedMath.SpleefWaterLevelOriginY,
+                originZ: -3200f,
+                layoutKind: DerbyGridLayoutKind.ShatterRink);
+            Assert.Equal(30.95f, waterLevelGrid.GetCell(0, 5, 5).WorldY, 2);
+
+            DeathrunGroundedMath.ResolveDynamicKillFloors(
+                DeathrunGameMode.RunicSpleef,
+                DeathrunGroundedMath.SpleefWaterLevelOriginY,
+                DeathrunPlacementKind.CoastalBayColiseum,
+                out float killY,
+                out float derbyKillY);
+            Assert.Equal(DeathrunGroundedMath.SpleefWaterLevelKillFloorY, killY, 2);
+            Assert.Equal(DeathrunGroundedMath.SpleefWaterLevelKillFloorY, derbyKillY, 2);
+            Assert.True(derbyKillY < DeathrunGroundedMath.OceanWaterLevelY);
+
+            // Static CIL check: DeathrunGroundedLocator enforces neighborhood Swamp/Mistlands rejection
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+            TypeDefinition? locatorType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunGroundedLocator");
+            Assert.NotNull(locatorType);
+
+            MethodDefinition? neighborCheck = locatorType!.Methods.FirstOrDefault(m => m.Name == "HasForbiddenCoastalBiomeInNeighborhood");
+            Assert.NotNull(neighborCheck);
+            Assert.True(neighborCheck!.HasBody);
+
+            var neighborFloats = neighborCheck.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(40f, neighborFloats);
+
+            MethodDefinition? coastalMethod = locatorType.Methods.FirstOrDefault(m => m.Name == "TryFindCoastalFjordSite");
+            Assert.NotNull(coastalMethod);
+            var coastalCalls = coastalMethod!.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<MethodReference>()
+                .Select(m => m.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("HasForbiddenCoastalBiomeInNeighborhood", coastalCalls);
+            Assert.Contains("ScoreCoastalBiomePreference", coastalCalls);
+        }
+
+        [Fact]
+        public void AllBuiltInBlueprints_ContainZeroPieceIcecube_CleanBifrostViaduct_AndShatterRinkWatchtowersAreCleanlyCapped()
         {
             string coursesDir = GetDefaultCoursesDir();
             string[] blueprintFiles = Directory.GetFiles(coursesDir, "*.blueprint");
@@ -189,6 +300,18 @@ namespace ValheimDeathrun.Tests
                     string.Equals(p.PrefabName, "piece_icecube", StringComparison.OrdinalIgnoreCase));
                 Assert.Equal(0, iceCubeCount);
             }
+
+            // BifrostRun: zero detached floating blackmarble_arch, zero sideways woodwall parapet slabs,
+            // uses low stone crenellated stone_wall_1x1 parapet blocks instead
+            ParsedBlueprint bifrostBp = CourseValidationEngine.ParseBlueprint(
+                File.ReadAllText(Path.Combine(coursesDir, "BifrostRun.blueprint"), Encoding.UTF8),
+                "BifrostRun");
+            Assert.DoesNotContain(bifrostBp.Pieces, p =>
+                string.Equals(p.PrefabName, "blackmarble_arch", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(bifrostBp.Pieces, p =>
+                string.Equals(p.PrefabName, "woodwall", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(bifrostBp.Pieces, p =>
+                string.Equals(p.PrefabName, "stone_wall_1x1", StringComparison.OrdinalIgnoreCase));
 
             // DeepNorthShatterRink: all 4 corner watchtower tops and 4 cardinal buttress tops use stone_pillar,
             // with no clipping groundtorch perched on top of the obelisk mount points
