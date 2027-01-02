@@ -116,9 +116,11 @@ namespace ValheimDeathrun.Core
 
         // Monumental 2.04m Loki pedestal & Siege Aegis Pyre layout invariants (all 5 Gauntlets / all 4 Sieges)
         public const float UnifiedLokiPedestalX = 11.68f;
+        public const float LokiWalkwayLaneX = 9.85f;
         public const float LokiPedestalEastHalfWidth = 0.72f;
         public const float LokiPedestalLeverWestExtent = 1.2554f;
         public const float SiegeAegisPyreOffsetZ = 2.4f;
+        public const float SiegeAegisPyreMaxHp = 1200f;
 
         public static bool IsBuiltInGauntletCourse(string courseName)
         {
@@ -132,6 +134,32 @@ namespace ValheimDeathrun.Core
                    string.Equals(courseName, "DeepNorthGlacierRun", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(courseName, "MistlandsSpireRun", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(courseName, "SunkenCryptRun", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsBuiltInSiegeCourse(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            return string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "AshlandsCharredBastion", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "MistlandsDvergrKeep", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "DeepNorthFrosthold", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsBuiltInDerbyCourse(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            return string.Equals(courseName, "GlacierDerbyGrid", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "AshlandsMagmaDonut", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "BifrostIslandPads", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "DeepNorthShatterRink", StringComparison.OrdinalIgnoreCase);
         }
 
         public const string ChatCommandPrefix = "/dr";

@@ -90,28 +90,33 @@ namespace ValheimDeathrun.Core
 
         public static float ComputeLeadSeconds(float reactionDelaySec, float telegraphSec)
         {
-            float safeReaction = float.IsNaN(reactionDelaySec) || reactionDelaySec < 0f ? 0f : reactionDelaySec;
-            float safeTelegraph = float.IsNaN(telegraphSec) || telegraphSec < 0f ? 0f : telegraphSec;
+            float safeReaction = !IsFinite(reactionDelaySec) || reactionDelaySec < 0f ? 0f : reactionDelaySec;
+            float safeTelegraph = !IsFinite(telegraphSec) || telegraphSec < 0f ? 0f : telegraphSec;
             return safeReaction + (safeTelegraph * TelegraphLeadWeight);
         }
 
         public static Vec3Data PredictPosition(RunnerKinematicSample runner, float reactionDelaySec, float telegraphSec)
         {
-            if (runner == null)
+            if (runner == null ||
+                !IsFinite(runner.PosX) || !IsFinite(runner.PosY) || !IsFinite(runner.PosZ))
             {
                 return Vec3Data.Zero;
             }
 
+            float vx = IsFinite(runner.VelX) ? runner.VelX : 0f;
+            float vy = IsFinite(runner.VelY) ? runner.VelY : 0f;
+            float vz = IsFinite(runner.VelZ) ? runner.VelZ : 0f;
             float leadSec = ComputeLeadSeconds(reactionDelaySec, telegraphSec);
             return new Vec3Data(
-                runner.PosX + (runner.VelX * leadSec),
-                runner.PosY + (runner.VelY * leadSec),
-                runner.PosZ + (runner.VelZ * leadSec));
+                runner.PosX + (vx * leadSec),
+                runner.PosY + (vy * leadSec),
+                runner.PosZ + (vz * leadSec));
         }
 
         public static bool IsPointInsideHazard(Vec3Data point, TrapHazardCandidate trap)
         {
-            if (trap == null || trap.Radius <= 0f)
+            if (trap == null || !IsFinite(trap.Radius) || trap.Radius <= 0f || !point.IsFinite() ||
+                !IsFinite(trap.CenterX) || !IsFinite(trap.CenterY) || !IsFinite(trap.CenterZ))
             {
                 return false;
             }
@@ -125,7 +130,9 @@ namespace ValheimDeathrun.Core
 
         public static bool IsBaitDecelerating(RunnerKinematicSample runner, TrapHazardCandidate trap)
         {
-            if (runner == null || !runner.IsAlive || trap == null || trap.Radius <= 0f)
+            if (runner == null || !runner.IsAlive || trap == null || !IsFinite(trap.Radius) || trap.Radius <= 0f ||
+                !IsFinite(runner.PosX) || !IsFinite(runner.PosZ) ||
+                !IsFinite(runner.PrevSpeed) || !IsFinite(runner.CurrentSpeed))
             {
                 return false;
             }
@@ -152,7 +159,9 @@ namespace ValheimDeathrun.Core
             TrapHazardCandidate trap,
             float reactionDelaySec)
         {
-            if (runner == null || !runner.IsAlive || trap == null || trap.Radius <= 0f)
+            if (runner == null || !runner.IsAlive || trap == null || !IsFinite(trap.Radius) || trap.Radius <= 0f ||
+                !IsFinite(runner.PosX) || !IsFinite(runner.PosZ) ||
+                !IsFinite(runner.VelX) || !IsFinite(runner.VelZ))
             {
                 return false;
             }
@@ -171,6 +180,55 @@ namespace ValheimDeathrun.Core
             // Or after a short extra wait (0.35s) the predicted point would already leave the hazard
             Vec3Data delayedPos = PredictPosition(runner, reactionDelaySec + 0.35f, trap.TelegraphSec);
             return !IsPointInsideHazard(delayedPos, trap);
+        }
+
+        /// <summary>
+        /// Selects the optimal ready trap pedestal along Loki's viaduct for AI Loki to walk to
+        /// while staging for the leading runner. Prefers the first upcoming ready trap ahead of
+        /// (or currently enclosing) <paramref name="leadingRunnerZ"/>, falling back to the nearest
+        /// ready trap behind if the runner has already passed all ready stations.
+        /// </summary>
+        public static int SelectStagingTrapIndex(IReadOnlyList<TrapHazardCandidate> traps, float leadingRunnerZ)
+        {
+            if (traps == null || traps.Count == 0 || !IsFinite(leadingRunnerZ))
+            {
+                return -1;
+            }
+
+            int bestUpcomingIdx = -1;
+            float bestUpcomingZ = float.MaxValue;
+            int bestFallbackIdx = -1;
+            float bestFallbackDist = float.MaxValue;
+
+            for (int i = 0; i < traps.Count; i++)
+            {
+                TrapHazardCandidate trap = traps[i];
+                if (trap == null || !trap.CanTrigger || !IsFinite(trap.CenterZ))
+                {
+                    continue;
+                }
+
+                float radius = IsFinite(trap.Radius) && trap.Radius > 0f ? trap.Radius : 0f;
+                if (trap.CenterZ >= (leadingRunnerZ - radius))
+                {
+                    if (trap.CenterZ < bestUpcomingZ)
+                    {
+                        bestUpcomingZ = trap.CenterZ;
+                        bestUpcomingIdx = i;
+                    }
+                }
+                else
+                {
+                    float dist = Math.Abs(trap.CenterZ - leadingRunnerZ);
+                    if (dist < bestFallbackDist)
+                    {
+                        bestFallbackDist = dist;
+                        bestFallbackIdx = i;
+                    }
+                }
+            }
+
+            return bestUpcomingIdx >= 0 ? bestUpcomingIdx : bestFallbackIdx;
         }
 
         public LokiTriggerDecision Evaluate(
@@ -360,9 +418,14 @@ namespace ValheimDeathrun.Core
             return (float)Math.Sqrt((dx * dx) + (dz * dz));
         }
 
+        private static bool IsFinite(float v)
+        {
+            return !float.IsNaN(v) && !float.IsInfinity(v);
+        }
+
         private static float Clamp01(float v)
         {
-            if (float.IsNaN(v) || v < 0f) return 0f;
+            if (!IsFinite(v) || v < 0f) return 0f;
             return v > 1f ? 1f : v;
         }
     }

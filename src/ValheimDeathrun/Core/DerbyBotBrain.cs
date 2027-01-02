@@ -120,6 +120,7 @@ namespace ValheimDeathrun.Core
         public const float SpleefIslandSizeBonus = 12.0f;
         public const float HotPotatoPassEngageMeters = 3.9f;
         public const float HotPotatoJukeTriggerMeters = 5.5f;
+        public const float GlacierArchipelagoMaxJumpDistMeters = 9.5f;
 
         private static readonly int[] CardinalDRow = { -1, 1, 0, 0 };
         private static readonly int[] CardinalDCol = { 0, 0, -1, 1 };
@@ -248,6 +249,42 @@ namespace ValheimDeathrun.Core
             }
 
             int cursor = 0;
+            bool isVoronoi = IsVoronoiArchipelagoTier(grid, tier);
+            if (isVoronoi && (startCell == null || startCell.IsDestroyed))
+            {
+                // Bot over ocean gap / crumbled floe: seed BFS with intact Voronoi floes within 1-hop jump reach
+                float refX = startCell != null ? startCell.WorldX : 0f;
+                float refZ = startCell != null ? startCell.WorldZ : 0f;
+                float maxJumpSq = GlacierArchipelagoMaxJumpDistMeters * GlacierArchipelagoMaxJumpDistMeters;
+                IReadOnlyList<GlacierArchipelagoMath.GlacierFloeSpec> floes = GlacierArchipelagoMath.ArchipelagoFloes;
+                for (int i = 0; i < floes.Count; i++)
+                {
+                    int nr = floes[i].Row;
+                    int nc = floes[i].Col;
+                    if (!grid.IsInBounds(tier, nr, nc) || visited[nr, nc])
+                    {
+                        continue;
+                    }
+
+                    DerbyGridCell neighbor = grid.GetCell(tier, nr, nc);
+                    if (neighbor == null || neighbor.IsDestroyed)
+                    {
+                        continue;
+                    }
+
+                    float dx = neighbor.WorldX - refX;
+                    float dz = neighbor.WorldZ - refZ;
+                    if (((dx * dx) + (dz * dz)) <= maxJumpSq)
+                    {
+                        visited[nr, nc] = true;
+                        int nextEncoded = (nr * cols) + nc;
+                        frontierCoords.Add(nextEncoded);
+                        frontierSteps.Add(1);
+                        reachable.Add(nextEncoded);
+                    }
+                }
+            }
+
             while (cursor < frontierCoords.Count)
             {
                 int encoded = frontierCoords[cursor];
@@ -262,26 +299,60 @@ namespace ValheimDeathrun.Core
                 int r = encoded / cols;
                 int c = encoded % cols;
 
-                for (int dir = 0; dir < 4; dir++)
+                if (isVoronoi)
                 {
-                    int nr = r + CardinalDRow[dir];
-                    int nc = c + CardinalDCol[dir];
-                    if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || visited[nr, nc])
+                    DerbyGridCell curCell = grid.GetCell(tier, r, c);
+                    if (curCell == null)
                     {
                         continue;
                     }
 
-                    DerbyGridCell neighbor = grid.GetCell(tier, nr, nc);
-                    if (neighbor == null || neighbor.IsDestroyed)
+                    IReadOnlyList<GlacierArchipelagoMath.GlacierFloeSpec> floes = GlacierArchipelagoMath.ArchipelagoFloes;
+                    for (int i = 0; i < floes.Count; i++)
                     {
-                        continue;
-                    }
+                        int nr = floes[i].Row;
+                        int nc = floes[i].Col;
+                        if (!grid.IsInBounds(tier, nr, nc) || visited[nr, nc])
+                        {
+                            continue;
+                        }
 
-                    visited[nr, nc] = true;
-                    int nextEncoded = (nr * cols) + nc;
-                    frontierCoords.Add(nextEncoded);
-                    frontierSteps.Add(step + 1);
-                    reachable.Add(nextEncoded);
+                        DerbyGridCell neighbor = grid.GetCell(tier, nr, nc);
+                        if (neighbor == null || neighbor.IsDestroyed || !AreVoronoiFloesJumpConnected(curCell, neighbor))
+                        {
+                            continue;
+                        }
+
+                        visited[nr, nc] = true;
+                        int nextEncoded = (nr * cols) + nc;
+                        frontierCoords.Add(nextEncoded);
+                        frontierSteps.Add(step + 1);
+                        reachable.Add(nextEncoded);
+                    }
+                }
+                else
+                {
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        int nr = r + CardinalDRow[dir];
+                        int nc = c + CardinalDCol[dir];
+                        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || visited[nr, nc])
+                        {
+                            continue;
+                        }
+
+                        DerbyGridCell neighbor = grid.GetCell(tier, nr, nc);
+                        if (neighbor == null || neighbor.IsDestroyed)
+                        {
+                            continue;
+                        }
+
+                        visited[nr, nc] = true;
+                        int nextEncoded = (nr * cols) + nc;
+                        frontierCoords.Add(nextEncoded);
+                        frontierSteps.Add(step + 1);
+                        reachable.Add(nextEncoded);
+                    }
                 }
             }
 
@@ -506,6 +577,12 @@ namespace ValheimDeathrun.Core
             {
                 decision.BestTileScore = -VoidDangerPenalty;
             }
+            else if (IsVoronoiArchipelagoTier(grid, botTier) && currentIntact)
+            {
+                ResolveVoronoiFirstHopTarget(grid, safeRow, safeCol, decision.TargetRow, decision.TargetCol, out int hopR, out int hopC);
+                decision.TargetRow = hopR;
+                decision.TargetCol = hopC;
+            }
 
             // Evaluate sledge knockback swing and tactical bomb placement
             bool rivalInSledgeRange = false;
@@ -574,6 +651,7 @@ namespace ValheimDeathrun.Core
             var visited = new bool[rows, cols];
             var frontier = new List<int>(rows * cols);
             var component = new List<int>(rows * cols);
+            bool isVoronoi = IsVoronoiArchipelagoTier(grid, tier);
 
             for (int r = 0; r < rows; r++)
             {
@@ -598,24 +676,62 @@ namespace ValheimDeathrun.Core
                         int cr = cur / cols;
                         int cc = cur % cols;
 
-                        for (int dir = 0; dir < 4; dir++)
+                        if (isVoronoi)
                         {
-                            int nr = cr + CardinalDRow[dir];
-                            int nc = cc + CardinalDCol[dir];
-                            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || visited[nr, nc])
+                            DerbyGridCell curCell = grid.GetCell(tier, cr, cc);
+                            if (curCell == null)
                             {
                                 continue;
                             }
 
-                            if (!IsSafeSpleefTile(grid, tier, nr, nc, decayRemainingMap))
+                            IReadOnlyList<GlacierArchipelagoMath.GlacierFloeSpec> floes = GlacierArchipelagoMath.ArchipelagoFloes;
+                            for (int i = 0; i < floes.Count; i++)
                             {
-                                continue;
-                            }
+                                int nr = floes[i].Row;
+                                int nc = floes[i].Col;
+                                if (!grid.IsInBounds(tier, nr, nc) || visited[nr, nc])
+                                {
+                                    continue;
+                                }
 
-                            visited[nr, nc] = true;
-                            int nextEncoded = (nr * cols) + nc;
-                            frontier.Add(nextEncoded);
-                            component.Add(nextEncoded);
+                                if (!IsSafeSpleefTile(grid, tier, nr, nc, decayRemainingMap))
+                                {
+                                    continue;
+                                }
+
+                                DerbyGridCell nextCell = grid.GetCell(tier, nr, nc);
+                                if (!AreVoronoiFloesJumpConnected(curCell, nextCell))
+                                {
+                                    continue;
+                                }
+
+                                visited[nr, nc] = true;
+                                int nextEncoded = (nr * cols) + nc;
+                                frontier.Add(nextEncoded);
+                                component.Add(nextEncoded);
+                            }
+                        }
+                        else
+                        {
+                            for (int dir = 0; dir < 4; dir++)
+                            {
+                                int nr = cr + CardinalDRow[dir];
+                                int nc = cc + CardinalDCol[dir];
+                                if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || visited[nr, nc])
+                                {
+                                    continue;
+                                }
+
+                                if (!IsSafeSpleefTile(grid, tier, nr, nc, decayRemainingMap))
+                                {
+                                    continue;
+                                }
+
+                                visited[nr, nc] = true;
+                                int nextEncoded = (nr * cols) + nc;
+                                frontier.Add(nextEncoded);
+                                component.Add(nextEncoded);
+                            }
                         }
                     }
 
@@ -764,65 +880,117 @@ namespace ValheimDeathrun.Core
                 }
             }
 
+            bool isVoronoi = IsVoronoiArchipelagoTier(grid, botTier);
             if (float.IsNegativeInfinity(decision.BestTileScore))
             {
                 decision.BestTileScore = -VoidDangerPenalty;
             }
+            else if (isVoronoi && currentIntact)
+            {
+                // Step strictly 1 Voronoi hop at a time (<= 9.5m) so the bot never walks off its intact floe
+                // attempting a multi-hop ocean crossing.
+                ResolveVoronoiFirstHopTarget(grid, safeRow, safeCol, decision.TargetRow, decision.TargetCol, out int hopR, out int hopC);
+                decision.TargetRow = hopR;
+                decision.TargetCol = hopC;
+            }
 
             // Tactical bridge chisel near rivals (without isolating self onto <= 2 cells)
-            if (chiselReady && currentIntact && rivals != null && islandSizes[safeRow, safeCol] > 3)
+            int minSelfIslandForChisel = isVoronoi ? 2 : 3;
+            if (chiselReady && currentIntact && rivals != null && islandSizes[safeRow, safeCol] > minSelfIslandForChisel)
             {
                 int bestChiselRow = -1;
                 int bestChiselCol = -1;
                 int bestNeighborTightness = int.MaxValue;
 
-                for (int i = 0; i < rivals.Count; i++)
+                if (isVoronoi && currentCell != null)
                 {
-                    DerbyRivalSample rival = rivals[i];
-                    if (rival == null || rival.Tier != botTier)
+                    float maxChiselDistSq = GlacierArchipelagoMaxJumpDistMeters * GlacierArchipelagoMaxJumpDistMeters;
+                    for (int i = 0; i < rivals.Count; i++)
                     {
-                        continue;
-                    }
-
-                    int rivalDist = Math.Abs(rival.Row - safeRow) + Math.Abs(rival.Col - safeCol);
-                    if (rivalDist > 3)
-                    {
-                        continue;
-                    }
-
-                    // Candidate tiles: rival's own tile or adjacent tiles within 2 steps of bot
-                    for (int dir = -1; dir < 4; dir++)
-                    {
-                        int tr = dir < 0 ? rival.Row : rival.Row + CardinalDRow[dir];
-                        int tc = dir < 0 ? rival.Col : rival.Col + CardinalDCol[dir];
-                        if (!grid.IsInBounds(botTier, tr, tc))
+                        DerbyRivalSample rival = rivals[i];
+                        if (rival == null || rival.Tier != botTier || !grid.IsInBounds(botTier, rival.Row, rival.Col))
                         {
                             continue;
                         }
 
-                        if ((tr == safeRow && tc == safeCol) || (tr == decision.TargetRow && tc == decision.TargetCol))
+                        DerbyGridCell rivalCell = grid.GetCell(botTier, rival.Row, rival.Col);
+                        if (rivalCell == null || rivalCell.IsDestroyed)
                         {
                             continue;
                         }
 
-                        int botToTarget = Math.Abs(tr - safeRow) + Math.Abs(tc - safeCol);
-                        if (botToTarget > 2)
+                        if ((rival.Row == safeRow && rival.Col == safeCol) ||
+                            (rival.Row == decision.TargetRow && rival.Col == decision.TargetCol))
                         {
                             continue;
                         }
 
-                        DerbyGridCell targetCell = grid.GetCell(botTier, tr, tc);
-                        if (targetCell == null || targetCell.IsDestroyed)
+                        float dx = rivalCell.WorldX - currentCell.WorldX;
+                        float dz = rivalCell.WorldZ - currentCell.WorldZ;
+                        if (((dx * dx) + (dz * dz)) > maxChiselDistSq)
                         {
                             continue;
                         }
 
-                        int intactNeighbors = CountIntactNeighbors(grid, botTier, tr, tc);
+                        int intactNeighbors = CountIntactNeighbors(grid, botTier, rival.Row, rival.Col);
                         if (intactNeighbors < bestNeighborTightness)
                         {
                             bestNeighborTightness = intactNeighbors;
-                            bestChiselRow = tr;
-                            bestChiselCol = tc;
+                            bestChiselRow = rival.Row;
+                            bestChiselCol = rival.Col;
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < rivals.Count; i++)
+                    {
+                        DerbyRivalSample rival = rivals[i];
+                        if (rival == null || rival.Tier != botTier)
+                        {
+                            continue;
+                        }
+
+                        int rivalDist = Math.Abs(rival.Row - safeRow) + Math.Abs(rival.Col - safeCol);
+                        if (rivalDist > 3)
+                        {
+                            continue;
+                        }
+
+                        // Candidate tiles: rival's own tile or adjacent tiles within 2 steps of bot
+                        for (int dir = -1; dir < 4; dir++)
+                        {
+                            int tr = dir < 0 ? rival.Row : rival.Row + CardinalDRow[dir];
+                            int tc = dir < 0 ? rival.Col : rival.Col + CardinalDCol[dir];
+                            if (!grid.IsInBounds(botTier, tr, tc))
+                            {
+                                continue;
+                            }
+
+                            if ((tr == safeRow && tc == safeCol) || (tr == decision.TargetRow && tc == decision.TargetCol))
+                            {
+                                continue;
+                            }
+
+                            int botToTarget = Math.Abs(tr - safeRow) + Math.Abs(tc - safeCol);
+                            if (botToTarget > 2)
+                            {
+                                continue;
+                            }
+
+                            DerbyGridCell targetCell = grid.GetCell(botTier, tr, tc);
+                            if (targetCell == null || targetCell.IsDestroyed)
+                            {
+                                continue;
+                            }
+
+                            int intactNeighbors = CountIntactNeighbors(grid, botTier, tr, tc);
+                            if (intactNeighbors < bestNeighborTightness)
+                            {
+                                bestNeighborTightness = intactNeighbors;
+                                bestChiselRow = tr;
+                                bestChiselCol = tc;
+                            }
                         }
                     }
                 }
@@ -962,24 +1130,37 @@ namespace ValheimDeathrun.Core
                         }
                     }
 
-                    // Check if jumping a single carved void tile bridges directly toward prey
-                    int stepR = Math.Sign(chaseTarget.Row - safeRow);
-                    int stepC = Math.Sign(chaseTarget.Col - safeCol);
-                    if (stepR != 0 || stepC != 0)
+                    // Check if jumping a single carved void tile bridges directly toward prey (non-Voronoi grids)
+                    if (IsVoronoiArchipelagoTier(grid, botTier))
                     {
-                        int midR = safeRow + stepR;
-                        int midC = safeCol + stepC;
-                        int landR = safeRow + (stepR * 2);
-                        int landC = safeCol + (stepC * 2);
-                        if (grid.IsInBounds(botTier, midR, midC) && grid.IsInBounds(botTier, landR, landC))
+                        DerbyGridCell startCell = grid.GetCell(botTier, safeRow, safeCol);
+                        if (startCell != null && !startCell.IsDestroyed)
                         {
-                            DerbyGridCell midCell = grid.GetCell(botTier, midR, midC);
-                            DerbyGridCell landCell = grid.GetCell(botTier, landR, landC);
-                            if (midCell != null && midCell.IsDestroyed && landCell != null && !landCell.IsDestroyed)
+                            ResolveVoronoiFirstHopTarget(grid, safeRow, safeCol, decision.TargetRow, decision.TargetCol, out int hopR, out int hopC);
+                            decision.TargetRow = hopR;
+                            decision.TargetCol = hopC;
+                        }
+                    }
+                    else
+                    {
+                        int stepR = Math.Sign(chaseTarget.Row - safeRow);
+                        int stepC = Math.Sign(chaseTarget.Col - safeCol);
+                        if (stepR != 0 || stepC != 0)
+                        {
+                            int midR = safeRow + stepR;
+                            int midC = safeCol + stepC;
+                            int landR = safeRow + (stepR * 2);
+                            int landC = safeCol + (stepC * 2);
+                            if (grid.IsInBounds(botTier, midR, midC) && grid.IsInBounds(botTier, landR, landC))
                             {
-                                decision.ShouldJumpGap = true;
-                                decision.TargetRow = landR;
-                                decision.TargetCol = landC;
+                                DerbyGridCell midCell = grid.GetCell(botTier, midR, midC);
+                                DerbyGridCell landCell = grid.GetCell(botTier, landR, landC);
+                                if (midCell != null && midCell.IsDestroyed && landCell != null && !landCell.IsDestroyed)
+                                {
+                                    decision.ShouldJumpGap = true;
+                                    decision.TargetRow = landR;
+                                    decision.TargetCol = landC;
+                                }
                             }
                         }
                     }
@@ -1065,6 +1246,16 @@ namespace ValheimDeathrun.Core
             {
                 PickSafestFallbackTile(grid, botTier, candidates, cols, centerRow, centerCol, decision);
             }
+            else if (IsVoronoiArchipelagoTier(grid, botTier))
+            {
+                DerbyGridCell startCell = grid.GetCell(botTier, safeRow, safeCol);
+                if (startCell != null && !startCell.IsDestroyed)
+                {
+                    ResolveVoronoiFirstHopTarget(grid, safeRow, safeCol, decision.TargetRow, decision.TargetCol, out int hopR, out int hopC);
+                    decision.TargetRow = hopR;
+                    decision.TargetCol = hopC;
+                }
+            }
 
             // Trigger Smoke Juke when a holder closes within 5.5m AND landing cell ahead is intact
             if (smokeJukeAvailable &&
@@ -1078,10 +1269,27 @@ namespace ValheimDeathrun.Core
                 {
                     awayX /= mag;
                     awayZ /= mag;
-                    int landCol = ClampInt(safeCol + (int)Math.Round(awayX * 1.5f), 0, cols - 1);
-                    int landRow = ClampInt(safeRow + (int)Math.Round(awayZ * 1.5f), 0, rows - 1);
-                    DerbyGridCell landCell = grid.GetCell(botTier, landRow, landCol);
-                    if (landCell != null && !landCell.IsDestroyed)
+                    bool safeLanding;
+                    if (IsVoronoiArchipelagoTier(grid, botTier))
+                    {
+                        DerbyGridCell refCell = grid.GetCell(botTier, safeRow, safeCol);
+                        float refY = refCell != null ? refCell.WorldY : DeathrunGroundedMath.SpleefTopTierWaterLevelY;
+                        safeLanding = grid.TryGetCellAtWorldPos(
+                            botX + (awayX * 4.5f),
+                            refY,
+                            botZ + (awayZ * 4.5f),
+                            out DerbyGridCell landCell,
+                            intactOnly: true) && landCell != null;
+                    }
+                    else
+                    {
+                        int landCol = ClampInt(safeCol + (int)Math.Round(awayX * 1.5f), 0, cols - 1);
+                        int landRow = ClampInt(safeRow + (int)Math.Round(awayZ * 1.5f), 0, rows - 1);
+                        DerbyGridCell landCell = grid.GetCell(botTier, landRow, landCol);
+                        safeLanding = landCell != null && !landCell.IsDestroyed;
+                    }
+
+                    if (safeLanding)
                     {
                         decision.ShouldSmokeJuke = true;
                         decision.JukeDirX = awayX;
@@ -1149,12 +1357,162 @@ namespace ValheimDeathrun.Core
             return true;
         }
 
+        private static bool IsVoronoiArchipelagoTier(DerbyGridSimulation grid, int tier)
+        {
+            return grid != null && grid.IsGlacierArchipelago && tier == 0;
+        }
+
+        private static bool AreVoronoiFloesJumpConnected(DerbyGridCell a, DerbyGridCell b)
+        {
+            if (a == null || b == null || (a.Row == b.Row && a.Col == b.Col))
+            {
+                return false;
+            }
+
+            float dx = a.WorldX - b.WorldX;
+            float dz = a.WorldZ - b.WorldZ;
+            return ((dx * dx) + (dz * dz)) <= (GlacierArchipelagoMaxJumpDistMeters * GlacierArchipelagoMaxJumpDistMeters);
+        }
+
+        /// <summary>
+        /// Traces the shortest intact Voronoi jump path from (startRow, startCol) to (destRow, destCol)
+        /// using List&lt;int&gt; cursor BFS (ZERO Queue&lt;T&gt;) and returns the immediate 1-hop intact neighbor floe
+        /// within &lt;= 9.5m. Falls back to staying on (startRow, startCol) if dest is unreachable by safe hops.
+        /// </summary>
+        private static void ResolveVoronoiFirstHopTarget(
+            DerbyGridSimulation grid,
+            int startRow,
+            int startCol,
+            int destRow,
+            int destCol,
+            out int hopRow,
+            out int hopCol)
+        {
+            hopRow = startRow;
+            hopCol = startCol;
+            if (grid == null || (startRow == destRow && startCol == destCol))
+            {
+                return;
+            }
+
+            DerbyGridCell startCell = grid.GetCell(0, startRow, startCol);
+            DerbyGridCell destCell = grid.GetCell(0, destRow, destCol);
+            if (startCell == null || destCell == null || destCell.IsDestroyed)
+            {
+                return;
+            }
+
+            if (AreVoronoiFloesJumpConnected(startCell, destCell))
+            {
+                hopRow = destRow;
+                hopCol = destCol;
+                return;
+            }
+
+            int rows = grid.Rows;
+            int cols = grid.Cols;
+            int startEnc = (startRow * cols) + startCol;
+            int destEnc = (destRow * cols) + destCol;
+
+            var visited = new bool[rows, cols];
+            var parent = new int[rows * cols];
+            for (int i = 0; i < parent.Length; i++)
+            {
+                parent[i] = -1;
+            }
+
+            var frontier = new List<int>(32);
+            visited[startRow, startCol] = true;
+            frontier.Add(startEnc);
+
+            int cursor = 0;
+            bool found = false;
+            IReadOnlyList<GlacierArchipelagoMath.GlacierFloeSpec> floes = GlacierArchipelagoMath.ArchipelagoFloes;
+
+            while (cursor < frontier.Count)
+            {
+                int curEnc = frontier[cursor++];
+                if (curEnc == destEnc)
+                {
+                    found = true;
+                    break;
+                }
+
+                DerbyGridCell curCell = grid.GetCell(0, curEnc / cols, curEnc % cols);
+                if (curCell == null)
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < floes.Count; i++)
+                {
+                    int nr = floes[i].Row;
+                    int nc = floes[i].Col;
+                    if (!grid.IsInBounds(0, nr, nc) || visited[nr, nc])
+                    {
+                        continue;
+                    }
+
+                    DerbyGridCell nextCell = grid.GetCell(0, nr, nc);
+                    if (nextCell == null || nextCell.IsDestroyed || !AreVoronoiFloesJumpConnected(curCell, nextCell))
+                    {
+                        continue;
+                    }
+
+                    visited[nr, nc] = true;
+                    int nextEnc = (nr * cols) + nc;
+                    parent[nextEnc] = curEnc;
+                    frontier.Add(nextEnc);
+                }
+            }
+
+            if (!found)
+            {
+                return;
+            }
+
+            int walk = destEnc;
+            int safety = 0;
+            while (parent[walk] >= 0 && parent[walk] != startEnc && safety++ < 32)
+            {
+                walk = parent[walk];
+            }
+
+            if (parent[walk] == startEnc)
+            {
+                hopRow = walk / cols;
+                hopCol = walk % cols;
+            }
+        }
+
         private static int CountIntactNeighbors(
             DerbyGridSimulation grid,
             int tier,
             int row,
             int col)
         {
+            if (IsVoronoiArchipelagoTier(grid, tier))
+            {
+                DerbyGridCell originCell = grid.GetCell(tier, row, col);
+                if (originCell == null)
+                {
+                    return 0;
+                }
+
+                int voronoiCount = 0;
+                IReadOnlyList<GlacierArchipelagoMath.GlacierFloeSpec> floes = GlacierArchipelagoMath.ArchipelagoFloes;
+                for (int i = 0; i < floes.Count; i++)
+                {
+                    DerbyGridCell candidate = grid.GetCell(tier, floes[i].Row, floes[i].Col);
+                    if (candidate != null && !candidate.IsDestroyed && AreVoronoiFloesJumpConnected(originCell, candidate))
+                    {
+                        voronoiCount++;
+                    }
+                }
+
+                return voronoiCount;
+            }
+
             int count = 0;
             for (int dir = 0; dir < 4; dir++)
             {
@@ -1182,6 +1540,33 @@ namespace ValheimDeathrun.Core
             int col,
             float[,] dangerMap)
         {
+            if (IsVoronoiArchipelagoTier(grid, tier))
+            {
+                DerbyGridCell originCell = grid.GetCell(tier, row, col);
+                if (originCell == null)
+                {
+                    return 0;
+                }
+
+                int voronoiCount = 0;
+                IReadOnlyList<GlacierArchipelagoMath.GlacierFloeSpec> floes = GlacierArchipelagoMath.ArchipelagoFloes;
+                for (int i = 0; i < floes.Count; i++)
+                {
+                    int nr = floes[i].Row;
+                    int nc = floes[i].Col;
+                    DerbyGridCell candidate = grid.GetCell(tier, nr, nc);
+                    if (candidate != null &&
+                        !candidate.IsDestroyed &&
+                        dangerMap[nr, nc] <= 0.001f &&
+                        AreVoronoiFloesJumpConnected(originCell, candidate))
+                    {
+                        voronoiCount++;
+                    }
+                }
+
+                return voronoiCount;
+            }
+
             int count = 0;
             for (int dir = 0; dir < 4; dir++)
             {

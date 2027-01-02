@@ -458,6 +458,11 @@ namespace ValheimDeathrun.Match
                 if (_aiLokiEnabled && _course != null)
                 {
                     Vector3 lokiPos = ToWorld(_course.LokiSpawn);
+                    if (DeathrunConstants.IsBuiltInGauntletCourse(_course.CourseName))
+                    {
+                        lokiPos.x = _courseOrigin.x + DeathrunConstants.LokiWalkwayLaneX;
+                    }
+
                     _aiLokiBot = CreateBotState(
                         AiLokiBotId,
                         "bot_loki_ai",
@@ -985,21 +990,22 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            float totalDmg = hit.GetTotalDamage();
+            float rawDmg = hit.GetTotalDamage();
+            float totalDmg = (float.IsNaN(rawDmg) || float.IsInfinity(rawDmg) || rawDmg < 0f) ? 0f : rawDmg;
             bool isShoveMode = bot.IsFinaleDuelist && _activeFinaleMode == DeathrunFinaleMode.CrowbarShoveBridge;
             bool isDerbyMode = _mode == DeathrunGameMode.KnockbackDerby ||
                                _mode == DeathrunGameMode.RunicSpleef ||
                                _mode == DeathrunGameMode.HotPotato;
 
-            if (!isShoveMode)
+            if (!isShoveMode && totalDmg > 0f)
             {
                 if (isDerbyMode)
                 {
-                    bot.Hp = Mathf.Max(15f, bot.Hp - totalDmg);
+                    bot.Hp = Mathf.Clamp(bot.Hp - totalDmg, 15f, bot.MaxHp);
                 }
                 else
                 {
-                    bot.Hp = Mathf.Max(0f, bot.Hp - totalDmg);
+                    bot.Hp = Mathf.Clamp(bot.Hp - totalDmg, 0f, bot.MaxHp);
                 }
             }
 
@@ -1134,14 +1140,17 @@ namespace ValheimDeathrun.Match
                 }
             }
 
-            // Expressive catwalk Loki avatar walks along Loki's catwalk (X = 11.45f on BifrostRun, ground-snapped Y)
-            // directly to the target trap's pedestal lever, faces +X, and physically pulls the lever!
+            // Expressive catwalk Loki avatar walks along Loki's clear West walkway (X = 9.85f across all 5 built-in
+            // Gauntlets, facing the unified X = 11.68f pedestals) directly to the upcoming/target lever and pulls it!
             if (_aiLokiBot != null && _aiLokiBot.IsAlive)
             {
-                bool isBifrostRun = string.Equals(_course.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase);
-                float catwalkX = _courseOrigin.x + (isBifrostRun ? 11.45f : _course.LokiSpawn.X);
+                bool isBuiltInGauntlet = DeathrunConstants.IsBuiltInGauntletCourse(_course.CourseName);
+                float catwalkX = _courseOrigin.x + (isBuiltInGauntlet ? DeathrunConstants.LokiWalkwayLaneX : _course.LokiSpawn.X);
                 float targetZ = leadingRunner.z;
-                Vector3 leverTargetPos = new Vector3(_courseOrigin.x + (isBifrostRun ? 11.98f : _course.LokiSpawn.X), _courseOrigin.y + _course.LokiSpawn.Y, leadingRunner.z);
+                Vector3 leverTargetPos = new Vector3(
+                    _courseOrigin.x + (isBuiltInGauntlet ? DeathrunConstants.UnifiedLokiPedestalX : _course.LokiSpawn.X),
+                    _courseOrigin.y + _course.LokiSpawn.Y,
+                    leadingRunner.z);
 
                 if (hasDecisionTrap)
                 {
@@ -1150,22 +1159,12 @@ namespace ValheimDeathrun.Match
                 }
                 else
                 {
-                    float bestLeverDist = float.MaxValue;
-                    for (int i = 0; i < TrapInfoScratch.Count; i++)
+                    int stagingIdx = LokiTrapPredictor.SelectStagingTrapIndex(LokiCandidatesScratch, leadingRunner.z);
+                    if (stagingIdx >= 0 && stagingIdx < TrapInfoScratch.Count)
                     {
-                        TrapStationInfo info = TrapInfoScratch[i];
-                        if (!info.CanTrigger)
-                        {
-                            continue;
-                        }
-
-                        float dz = Mathf.Abs(info.Center.z - leadingRunner.z);
-                        if (dz < bestLeverDist)
-                        {
-                            bestLeverDist = dz;
-                            targetZ = info.LeverPos.z;
-                            leverTargetPos = info.LeverPos;
-                        }
+                        TrapStationInfo stageInfo = TrapInfoScratch[stagingIdx];
+                        targetZ = stageInfo.LeverPos.z;
+                        leverTargetPos = stageInfo.LeverPos;
                     }
                 }
 
@@ -1207,7 +1206,18 @@ namespace ValheimDeathrun.Match
                     if (_aiLokiBot != null)
                     {
                         _aiLokiBot.InteractFlagTimerSec = 0.65f;
-                        _aiLokiBot.YawDeg = 90f;
+                        if (hasDecisionTrap)
+                        {
+                            Vector3 toLever = decisionTrapInfo.LeverPos - _aiLokiBot.Position;
+                            toLever.y = 0f;
+                            _aiLokiBot.YawDeg = toLever.sqrMagnitude > 0.005f
+                                ? Quaternion.LookRotation(toLever.normalized, Vector3.up).eulerAngles.y
+                                : 90f;
+                        }
+                        else
+                        {
+                            _aiLokiBot.YawDeg = 90f;
+                        }
                     }
 
                     if (hasDecisionTrap)
@@ -1766,8 +1776,7 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
-            bool isMeadhallHoldout = _course != null &&
-                                     string.Equals(_course.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
+            bool isBuiltInSiege = _course != null && DeathrunConstants.IsBuiltInSiegeCourse(_course.CourseName);
 
             int spawnCount = Math.Min(desiredBatch, remainingCap);
             string[] pool = GetPrefabsForWave(wave);
@@ -1780,9 +1789,9 @@ namespace ValheimDeathrun.Match
                     (float)(BotRng.NextDouble() * 2.0 - 1.0));
 
                 Vector3 spawnPos;
-                if (isMeadhallHoldout && BotRng.NextDouble() < 0.78)
+                if (isBuiltInSiege && BotRng.NextDouble() < 0.78)
                 {
-                    // Bias MeadhallHoldout spawns strongly toward the south causeway approach (Z=-18..-30m, X=-4..+4m)
+                    // Bias all 4 built-in Siege arenas strongly toward the south causeway approach (Z=-18..-30m, X=-4..+4m)
                     // so Skeleton/Draugr/Troll swarms pour cleanly up the southern breach lane!
                     float southX = (float)((BotRng.NextDouble() * 8.0) - 4.0);
                     float southZ = (float)(-18.0 - (BotRng.NextDouble() * 12.0));
@@ -1829,9 +1838,10 @@ namespace ValheimDeathrun.Match
             }
 
             Vector3 pyrePos = DeathrunCourseManager.GetSiegeAegisPyreWorldPos();
-            Vector3 southBreachGate = new Vector3(_courseOrigin.x, _courseOrigin.y + 0.4f, _courseOrigin.z - 9.0f);
-            bool isMeadhall = _course != null &&
-                              string.Equals(_course.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
+            string courseName = _course != null ? _course.CourseName : string.Empty;
+            bool isBuiltInSiege = DeathrunConstants.IsBuiltInSiegeCourse(courseName);
+            float southGateOffsetZ = SiegeAegisPyreSimulation.ResolveSouthBreachGateOffsetZ(courseName);
+            Vector3 southBreachGate = new Vector3(_courseOrigin.x, _courseOrigin.y + 0.4f, _courseOrigin.z + southGateOffsetZ);
 
             List<Player> allPlayers = Player.GetAllPlayers();
 
@@ -1882,9 +1892,9 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                // Determine breach steering target: south breach gate first when outside MeadhallHoldout,
+                // Determine breach steering target: south breach gate first when outside any built-in Siege arena,
                 // then nearest living Defender or the Aegis Pyre centerpiece!
-                bool outsideSouthGate = isMeadhall && (mobPos.z - _courseOrigin.z) < -9.5f;
+                bool outsideSouthGate = isBuiltInSiege && (mobPos.z - _courseOrigin.z) < (southGateOffsetZ - 0.5f);
                 if (outsideSouthGate)
                 {
                     ai.m_lastKnownTargetPos = southBreachGate;
@@ -2208,7 +2218,7 @@ namespace ValheimDeathrun.Match
 
                     if (closeMeleeThreat)
                     {
-                        if (threatDist <= 2.8f)
+                        if (threatDist <= 2.8f && HasClearEinherjarLineOfSight(eyePos, targetCenter))
                         {
                             UpdateYawFromVector(guard, aim);
                             var meleeHit = new HitData();
@@ -2469,7 +2479,9 @@ namespace ValheimDeathrun.Match
                 bot.DerbyCol = curCol;
 
                 DerbyGridCell currentCell = grid.GetCell(curTier, curRow, curCol);
-                bool tileIntact = currentCell != null && !currentCell.IsDestroyed;
+                bool tileIntact = grid.IsGlacierArchipelago
+                    ? (bot.IsFloeJumping || grid.TryGetCellAtWorldPos(bot.Position.x, bot.Position.y, bot.Position.z, out _, intactOnly: true))
+                    : (currentCell != null && !currentCell.IsDestroyed);
 
                 // Execute pending 65% clutch Tier-2 Basalt pad save after human-like 0.20..0.45s reaction delay
                 if (bot.ClutchBasaltPending)
@@ -2519,7 +2531,15 @@ namespace ValheimDeathrun.Match
                     bot.DerbyTargetRow = decision.TargetRow;
                     bot.DerbyTargetCol = decision.TargetCol;
 
-                    if (decision.ShouldClutchBasaltSave && !bot.ClutchBasaltPending)
+                    bool triggerClutch = decision.ShouldClutchBasaltSave ||
+                                         (!tileIntact && !bot.IsFloeJumping &&
+                                          DerbyBotBrain.EvaluateClutchBasaltSave(
+                                              isCurrentTileIntact: false,
+                                              botTier: curTier,
+                                              basaltAvailable: basaltAvailable,
+                                              randomRoll01: BotRng.NextDouble(),
+                                              isGlacierArchipelago: grid.IsGlacierArchipelago));
+                    if (triggerClutch && !bot.ClutchBasaltPending)
                     {
                         bot.ClutchBasaltPending = true;
                         bot.ClutchBasaltDelaySec = 0.20f + ((float)BotRng.NextDouble() * 0.25f);
@@ -2604,7 +2624,9 @@ namespace ValheimDeathrun.Match
                 bot.DerbyCol = curCol;
 
                 DerbyGridCell currentCell = grid.GetCell(curTier, curRow, curCol);
-                bool tileIntact = currentCell != null && !currentCell.IsDestroyed;
+                bool tileIntact = grid.IsGlacierArchipelago
+                    ? (bot.IsFloeJumping || grid.TryGetCellAtWorldPos(bot.Position.x, bot.Position.y, bot.Position.z, out _, intactOnly: true))
+                    : (currentCell != null && !currentCell.IsDestroyed);
                 bool currentDecaying = spleefSim != null && spleefSim.IsCellDecaying(curTier, curRow, curCol);
 
                 if (bot.ClutchBasaltPending)
@@ -2650,7 +2672,15 @@ namespace ValheimDeathrun.Match
                     bot.DerbyTargetRow = decision.TargetRow;
                     bot.DerbyTargetCol = decision.TargetCol;
 
-                    if (decision.ShouldClutchBasaltSave && !bot.ClutchBasaltPending)
+                    bool triggerClutch = decision.ShouldClutchBasaltSave ||
+                                         (!tileIntact && !bot.IsFloeJumping &&
+                                          DerbyBotBrain.EvaluateClutchBasaltSave(
+                                              isCurrentTileIntact: false,
+                                              botTier: curTier,
+                                              basaltAvailable: basaltAvailable,
+                                              randomRoll01: BotRng.NextDouble(),
+                                              isGlacierArchipelago: grid.IsGlacierArchipelago));
+                    if (triggerClutch && !bot.ClutchBasaltPending)
                     {
                         bot.ClutchBasaltPending = true;
                         bot.ClutchBasaltDelaySec = 0.20f + ((float)BotRng.NextDouble() * 0.20f);
@@ -2675,6 +2705,15 @@ namespace ValheimDeathrun.Match
                 }
 
                 Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
+                if (grid.IsGlacierArchipelago && tileIntact && bot.IsGrounded && toTarget.sqrMagnitude > 0.04f)
+                {
+                    Vector3 stepProbe = bot.Position + (toTarget.normalized * 0.85f);
+                    if (!grid.TryGetCellAtWorldPos(stepProbe.x, stepProbe.y, stepProbe.z, out _, intactOnly: true))
+                    {
+                        // Never walk off an intact Voronoi floe into an unjumpable ocean gap
+                        toTarget = Vector3.zero;
+                    }
+                }
                 Vector3 desiredHoriz = toTarget.sqrMagnitude > 0.04f
                     ? toTarget.normalized * RunnerBotBaseSpeed
                     : Vector3.zero;
@@ -2786,6 +2825,15 @@ namespace ValheimDeathrun.Match
                 }
 
                 Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
+                if (grid.IsGlacierArchipelago && bot.IsGrounded && toTarget.sqrMagnitude > 0.04f &&
+                    grid.TryGetCellAtWorldPos(bot.Position.x, bot.Position.y, bot.Position.z, out _, intactOnly: true))
+                {
+                    Vector3 stepProbe = bot.Position + (toTarget.normalized * 0.85f);
+                    if (!grid.TryGetCellAtWorldPos(stepProbe.x, stepProbe.y, stepProbe.z, out _, intactOnly: true))
+                    {
+                        toTarget = Vector3.zero;
+                    }
+                }
                 Vector3 desiredHoriz = toTarget.sqrMagnitude > 0.04f
                     ? toTarget.normalized * moveSpeed
                     : Vector3.zero;
@@ -2836,7 +2884,13 @@ namespace ValheimDeathrun.Match
                     bot.IsFloeJumping = false;
                     bot.Position = bot.FloeJumpEndPos;
                     bot.Velocity.y = 0f;
-                    bot.IsGrounded = true;
+                    bool landingStillIntact = grid.TryGetCellAtWorldPos(
+                        bot.Position.x,
+                        bot.Position.y,
+                        bot.Position.z,
+                        out DerbyGridCell landedCell,
+                        intactOnly: true) && landedCell != null;
+                    bot.IsGrounded = landingStillIntact;
                 }
 
                 return true;

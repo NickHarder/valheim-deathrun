@@ -150,7 +150,7 @@ namespace ValheimDeathrun.Match
 
         public static DeathrunMatchAwardsData LatestMatchAwards { get; private set; }
 
-        public const float SiegeAegisPyreMaxHp = 1200f;
+        public const float SiegeAegisPyreMaxHp = DeathrunConstants.SiegeAegisPyreMaxHp;
         private static float _siegeAegisPyreHp = SiegeAegisPyreMaxHp;
         public static int SiegeAegisPyreIntegrityPct { get; private set; } = 100;
 
@@ -1314,11 +1314,23 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                MapWorldPosToDerbyCell(pos, out int tier, out int row, out int col);
-                float tierWorldY = origin.y + ((_derbyGrid.Tiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY);
-                if (Mathf.Abs(pos.y - tierWorldY) <= 1.45f)
+                if (_derbyGrid.IsGlacierArchipelago)
                 {
-                    _spleefSim.TriggerFootstepDecay(tier, row, col, out _);
+                    if (_derbyGrid.TryGetCellAtWorldPos(pos.x, pos.y, pos.z, out DerbyGridCell floeCell, intactOnly: true) &&
+                        floeCell != null &&
+                        Mathf.Abs(pos.y - floeCell.WorldY) <= 1.45f)
+                    {
+                        _spleefSim.TriggerFootstepDecay(floeCell.Tier, floeCell.Row, floeCell.Col, out _);
+                    }
+                }
+                else
+                {
+                    MapWorldPosToDerbyCell(pos, out int tier, out int row, out int col);
+                    float tierWorldY = origin.y + ((_derbyGrid.Tiers - 1 - tier) * DerbyGridSimulation.DefaultTierSpacingY);
+                    if (Mathf.Abs(pos.y - tierWorldY) <= 1.45f)
+                    {
+                        _spleefSim.TriggerFootstepDecay(tier, row, col, out _);
+                    }
                 }
             }
         }
@@ -1355,6 +1367,15 @@ namespace ValheimDeathrun.Match
                 HotPotatoTickResult hpRes = _hotPotatoSim.Tick(dt, AliveSkatersScratch);
                 if (hpRes.EliminatedPeerIds.Count > 0)
                 {
+                    // Mark all simultaneously detonated participants dead up-front so callbacks never see stale alive counts
+                    for (int i = 0; i < hpRes.EliminatedPeerIds.Count; i++)
+                    {
+                        if (ServerPlayers.TryGetValue(hpRes.EliminatedPeerIds[i], out PlayerRecord preDeadRec) && preDeadRec != null)
+                        {
+                            preDeadRec.IsAlive = false;
+                        }
+                    }
+
                     for (int i = 0; i < hpRes.EliminatedPeerIds.Count; i++)
                     {
                         string victimId = hpRes.EliminatedPeerIds[i];
@@ -1368,11 +1389,9 @@ namespace ValheimDeathrun.Match
                         if (vRec != null && vRec.IsBot)
                         {
                             DeathrunBotController.EliminateBotByPeerIdServer(victimId);
-                            vRec.IsAlive = false;
                         }
                         else if (vRec != null)
                         {
-                            vRec.IsAlive = false;
                             vRec.Role = DeathrunRole.Spectator;
                             if (_activeCourse != null)
                             {
@@ -3596,6 +3615,8 @@ namespace ValheimDeathrun.Match
             if ((ZNet.instance != null && !ZNet.instance.IsServer()) ||
                 CurrentMode != DeathrunGameMode.DraugrSiege ||
                 CurrentPhase != DeathrunPhase.Siege ||
+                float.IsNaN(damage) ||
+                float.IsInfinity(damage) ||
                 damage <= 0f ||
                 _siegeAegisPyreHp <= 0f)
             {
@@ -3667,6 +3688,7 @@ namespace ValheimDeathrun.Match
             if ((ZNet.instance != null && !ZNet.instance.IsServer()) ||
                 CurrentMode != DeathrunGameMode.DraugrSiege ||
                 (CurrentPhase != DeathrunPhase.Fortify && CurrentPhase != DeathrunPhase.Siege) ||
+                _siegeAegisPyreHp <= 0f ||
                 _siegeAegisPyreHp >= (SiegeAegisPyreMaxHp - 1f))
             {
                 return false;
@@ -4936,9 +4958,27 @@ namespace ValheimDeathrun.Match
             if (wave >= 4 && bal.EnableSiegeWave4ForsakenHerald)
             {
                 DeathrunCourseManager.SetArenaEnvironment("Eikthyr");
-                Vector3 heraldPos = _activeCourse != null && _activeCourse.SiegeSpawnPoints != null && _activeCourse.SiegeSpawnPoints.Count > 0
-                    ? DeathrunCourseManager.ToWorld(_activeCourse.SiegeSpawnPoints[0])
-                    : DeathrunCourseManager.CourseOrigin + new Vector3(0f, 1.5f, -24f);
+                Vector3 heraldPos;
+                if (_activeCourse != null && DeathrunConstants.IsBuiltInSiegeCourse(_activeCourse.CourseName))
+                {
+                    heraldPos = DeathrunCourseManager.CourseOrigin + new Vector3(0f, 1.0f, -24f);
+                }
+                else if (DeathrunCourseManager.SiegeApproachPortals != null && DeathrunCourseManager.SiegeApproachPortals.Count > 0)
+                {
+                    heraldPos = DeathrunCourseManager.SiegeApproachPortals[0] + new Vector3(0f, 0.5f, 0f);
+                }
+                else
+                {
+                    heraldPos = _activeCourse != null && _activeCourse.SiegeSpawnPoints != null && _activeCourse.SiegeSpawnPoints.Count > 0
+                        ? DeathrunCourseManager.ToWorld(_activeCourse.SiegeSpawnPoints[0])
+                        : DeathrunCourseManager.CourseOrigin + new Vector3(0f, 1.5f, -24f);
+                }
+
+                if (ZoneSystem.instance != null && ZoneSystem.instance.GetGroundHeight(heraldPos, out float groundY))
+                {
+                    heraldPos.y = Mathf.Max(groundY, DeathrunGroundedMath.SiegeApproachMinDryGroundY) + 0.5f;
+                }
+
                 DeathrunMythicTwistsController.TrySpawnWave4ForsakenHeraldServer(heraldPos, bal.SiegeWave4HeraldPrefab);
 
                 if (!GUIManager.IsHeadless() && bal.EnableValkyrieExtractionAndRavenCast)
@@ -6073,6 +6113,17 @@ namespace ValheimDeathrun.Match
 
         private static void MapWorldPosToDerbyCell(Vector3 worldPos, out int tier, out int row, out int col)
         {
+            if (_derbyGrid != null &&
+                _derbyGrid.IsGlacierArchipelago &&
+                _derbyGrid.TryGetCellAtWorldPos(worldPos.x, worldPos.y, worldPos.z, out DerbyGridCell floeHit, intactOnly: false) &&
+                floeHit != null)
+            {
+                tier = floeHit.Tier;
+                row = floeHit.Row;
+                col = floeHit.Col;
+                return;
+            }
+
             Vector3 origin = DeathrunCourseManager.CourseOrigin;
             float spacing = DeathrunCourseManager.GetActiveDerbyTileSpacing();
             float tierSpacing = DerbyGridSimulation.DefaultTierSpacingY;

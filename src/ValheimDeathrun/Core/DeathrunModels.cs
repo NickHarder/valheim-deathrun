@@ -1243,7 +1243,7 @@ namespace ValheimDeathrun.Core
         public DerbyDetonationResult TickBombs(float dt)
         {
             var result = new DerbyDetonationResult();
-            if (dt < 0f)
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f)
             {
                 dt = 0f;
             }
@@ -1708,7 +1708,7 @@ namespace ValheimDeathrun.Core
         public SpleefTickResult Tick(float dt)
         {
             var result = new SpleefTickResult();
-            float step = dt > 0f ? dt : 0f;
+            float step = (!float.IsNaN(dt) && !float.IsInfinity(dt) && dt > 0f) ? dt : 0f;
 
             // Emit warning-started cell indices queued since previous tick
             for (int i = 0; i < _pendingWarnIndices.Count; i++)
@@ -2113,6 +2113,11 @@ namespace ValheimDeathrun.Core
                 return false;
             }
 
+            if (!fromPos.IsFinite() || !toPos.IsFinite())
+            {
+                return false;
+            }
+
             float maxDist = PassRadiusMeters + Math.Max(0f, rangeToleranceMeters);
             if (Vec3Data.Distance(fromPos, toPos) > maxDist)
             {
@@ -2201,7 +2206,7 @@ namespace ValheimDeathrun.Core
         public HotPotatoTickResult Tick(float dt, IReadOnlyList<string> alivePeerIds)
         {
             var result = new HotPotatoTickResult();
-            float step = dt > 0f ? dt : 0f;
+            float step = (!float.IsNaN(dt) && !float.IsInfinity(dt) && dt > 0f) ? dt : 0f;
 
             if (step > 0f && _jukeCooldowns.Count > 0)
             {
@@ -2245,6 +2250,11 @@ namespace ValheimDeathrun.Core
 
             if (result.EliminatedPeerIds.Count > 0)
             {
+                for (int i = 0; i < result.EliminatedPeerIds.Count; i++)
+                {
+                    PurgeEliminatedPeerTransientState(result.EliminatedPeerIds[i]);
+                }
+
                 List<string> remaining = CollectNormalizedUniquePeers(alivePeerIds);
                 for (int i = remaining.Count - 1; i >= 0; i--)
                 {
@@ -2282,6 +2292,7 @@ namespace ValheimDeathrun.Core
             string norm = DeathrunPeerIdHelper.NormalizePeerId(peerId);
             bool removedHolder = false;
             float preservedFuse = 0f;
+            PurgeEliminatedPeerTransientState(norm);
 
             for (int i = _holders.Count - 1; i >= 0; i--)
             {
@@ -2347,6 +2358,25 @@ namespace ValheimDeathrun.Core
             }
 
             return true;
+        }
+
+        private void PurgeEliminatedPeerTransientState(string normPeerId)
+        {
+            if (string.IsNullOrEmpty(normPeerId))
+            {
+                return;
+            }
+
+            _usedJukePeers.Remove(normPeerId);
+            _jukeCooldowns.Remove(normPeerId);
+            for (int i = 0; i < _holders.Count; i++)
+            {
+                if (DeathrunPeerIdHelper.AreSamePeer(_holders[i].LastPasserPeerId, normPeerId))
+                {
+                    _holders[i].LastPasserPeerId = string.Empty;
+                    _holders[i].PassBackImmunitySec = 0f;
+                }
+            }
         }
 
         private static List<string> CollectNormalizedUniquePeers(IReadOnlyList<string> peerIds)
@@ -4634,6 +4664,207 @@ namespace ValheimDeathrun.Core
                 default:
                     return $"VIKING KNIFE PIT — Close-quarters steel duel to the finish! • {aliveCount} Duelists Alive";
             }
+        }
+    }
+
+    public enum SiegeMobTargetKind
+    {
+        SouthBreachGate = 0,
+        Defender = 1,
+        AegisPyre = 2
+    }
+
+    public enum SiegeEinherjarActionKind
+    {
+        Patrol = 0,
+        RepairBarricade = 1,
+        MeleeCleave = 2,
+        BowVolley = 3,
+        ChaseThreat = 4,
+        MoveToExtraction = 5
+    }
+
+    /// <summary>
+    /// Pure-C# deterministic Draugr Siege Waves 1-4, South-Causeway Gate-Breach, Valkyrie Aegis Pyre
+    /// (Z = 2.4f, MaxHp = 1200f), and LOS-validated Einherjar Hearth-Guard simulation. Never uses Queue&lt;T&gt;.
+    /// </summary>
+    public sealed class SiegeAegisPyreSimulation
+    {
+        public const float DefaultMaxHp = DeathrunConstants.SiegeAegisPyreMaxHp;
+        public const float DefaultPyreOffsetZ = DeathrunConstants.SiegeAegisPyreOffsetZ;
+        public const int DefaultStokeNailCost = 20;
+        public const float DefaultStokeHealFraction = 0.15f;
+        public const float PyreMeleeAttackRadiusMeters = 2.8f;
+        public const float DefenderAggroRadiusMeters = 16.0f;
+        public const float EinherjarMeleeEngageMeters = 6.0f;
+        public const float EinherjarMeleeHitMeters = 2.8f;
+        public const float EinherjarBowRangeMeters = 22.0f;
+
+        public float MaxHp { get; }
+        public float CurrentHp { get; private set; }
+        public int IntegrityPct => ClampPct((int)Math.Round((CurrentHp / MaxHp) * 100f));
+        public bool IsExtinguished => CurrentHp <= 0f;
+
+        public SiegeAegisPyreSimulation(float maxHp = DefaultMaxHp)
+        {
+            MaxHp = (!float.IsNaN(maxHp) && !float.IsInfinity(maxHp) && maxHp > 1f) ? maxHp : DefaultMaxHp;
+            CurrentHp = MaxHp;
+        }
+
+        public void Reset()
+        {
+            CurrentHp = MaxHp;
+        }
+
+        public static int ComputeWaveNumber(float phaseElapsedSec, float totalSiegeSec)
+        {
+            if (float.IsNaN(phaseElapsedSec) || float.IsInfinity(phaseElapsedSec) || phaseElapsedSec < 0f)
+            {
+                return 1;
+            }
+
+            float duration = (!float.IsNaN(totalSiegeSec) && !float.IsInfinity(totalSiegeSec) && totalSiegeSec >= 40f)
+                ? totalSiegeSec
+                : 40f;
+            float quarter = duration * 0.25f;
+            if (phaseElapsedSec < quarter) return 1;
+            if (phaseElapsedSec < quarter * 2f) return 2;
+            if (phaseElapsedSec < quarter * 3f) return 3;
+            return 4;
+        }
+
+        public static float ResolveSouthBreachGateOffsetZ(string courseName)
+        {
+            return string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase)
+                ? -9.0f
+                : -10.0f;
+        }
+
+        public static Vec3Data ResolveAegisPyreWorldPos(Vec3Data origin, string courseName)
+        {
+            float yOff = string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase)
+                ? 0.34f
+                : 0.05f;
+            return new Vec3Data(origin.X, origin.Y + yOff, origin.Z + DefaultPyreOffsetZ);
+        }
+
+        public static SiegeMobTargetKind ResolveMobBreachTarget(
+            string courseName,
+            Vec3Data origin,
+            Vec3Data mobPos,
+            bool hasDefenderWithin16m,
+            out Vec3Data targetPos)
+        {
+            Vec3Data pyrePos = ResolveAegisPyreWorldPos(origin, courseName);
+            if (!mobPos.IsFinite())
+            {
+                targetPos = pyrePos;
+                return SiegeMobTargetKind.AegisPyre;
+            }
+
+            if (Vec3Data.Distance(mobPos, pyrePos) <= PyreMeleeAttackRadiusMeters)
+            {
+                targetPos = pyrePos;
+                return SiegeMobTargetKind.AegisPyre;
+            }
+
+            if (DeathrunConstants.IsBuiltInSiegeCourse(courseName))
+            {
+                float gateZ = ResolveSouthBreachGateOffsetZ(courseName);
+                if ((mobPos.Z - origin.Z) < (gateZ - 0.5f))
+                {
+                    targetPos = new Vec3Data(origin.X, origin.Y + 0.4f, origin.Z + gateZ);
+                    return SiegeMobTargetKind.SouthBreachGate;
+                }
+            }
+
+            if (hasDefenderWithin16m)
+            {
+                targetPos = mobPos;
+                return SiegeMobTargetKind.Defender;
+            }
+
+            targetPos = pyrePos;
+            return SiegeMobTargetKind.AegisPyre;
+        }
+
+        public bool ApplyDamage(float damage)
+        {
+            if (float.IsNaN(damage) || float.IsInfinity(damage) || damage <= 0f || CurrentHp <= 0f)
+            {
+                return false;
+            }
+
+            CurrentHp = Math.Max(0f, CurrentHp - damage);
+            return true;
+        }
+
+        public bool TryStoke(SiegeNailBudgetTracker nailTracker, string peerId, int nailCost = DefaultStokeNailCost)
+        {
+            if (nailTracker == null || string.IsNullOrWhiteSpace(peerId) || CurrentHp <= 0f || CurrentHp >= (MaxHp - 1f))
+            {
+                return false;
+            }
+
+            int cost = Math.Max(1, nailCost);
+            int available = nailTracker.GetNails(peerId);
+            if (available < cost)
+            {
+                return false;
+            }
+
+            nailTracker.InitializePlayer(peerId, available - cost);
+            CurrentHp = Math.Min(MaxHp, CurrentHp + (MaxHp * DefaultStokeHealFraction));
+            return true;
+        }
+
+        public static SiegeEinherjarActionKind EvaluateEinherjarAction(
+            bool isExtractionPhase,
+            bool hasThreatInBowRange,
+            float threatDistanceMeters,
+            bool hasClearLineOfSight,
+            bool hasDamagedBarricade,
+            bool attackReady)
+        {
+            if (isExtractionPhase)
+            {
+                return SiegeEinherjarActionKind.MoveToExtraction;
+            }
+
+            if (hasThreatInBowRange &&
+                !float.IsNaN(threatDistanceMeters) &&
+                threatDistanceMeters >= 0f &&
+                threatDistanceMeters <= EinherjarBowRangeMeters)
+            {
+                if (threatDistanceMeters <= EinherjarMeleeEngageMeters)
+                {
+                    if (threatDistanceMeters <= EinherjarMeleeHitMeters && hasClearLineOfSight && attackReady)
+                    {
+                        return SiegeEinherjarActionKind.MeleeCleave;
+                    }
+
+                    return SiegeEinherjarActionKind.ChaseThreat;
+                }
+
+                if (hasClearLineOfSight && attackReady)
+                {
+                    return SiegeEinherjarActionKind.BowVolley;
+                }
+            }
+
+            if (hasDamagedBarricade)
+            {
+                return SiegeEinherjarActionKind.RepairBarricade;
+            }
+
+            return SiegeEinherjarActionKind.Patrol;
+        }
+
+        private static int ClampPct(int pct)
+        {
+            if (pct < 0) return 0;
+            if (pct > 100) return 100;
+            return pct;
         }
     }
 }

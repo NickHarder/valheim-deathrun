@@ -1177,7 +1177,7 @@ namespace ValheimDeathrun.Arena
 
         public static void TickServer(float dt, DeathrunBalanceData balance)
         {
-            if (ZNet.instance == null || !ZNet.instance.IsServer() || dt <= 0f)
+            if (ZNet.instance == null || !ZNet.instance.IsServer() || float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f)
             {
                 return;
             }

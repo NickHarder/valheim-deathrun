@@ -458,7 +458,9 @@ namespace ValheimDeathrun.Arena
 
             bool isMeadhall = ActiveCourse != null &&
                               string.Equals(ActiveCourse.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
-            return CourseOrigin + (isMeadhall ? new Vector3(0f, 0.34f, 2.6f) : new Vector3(0f, 0.05f, 3.4f));
+            return CourseOrigin + (isMeadhall
+                ? new Vector3(0f, 0.34f, DeathrunConstants.SiegeAegisPyreOffsetZ)
+                : new Vector3(0f, 0.05f, DeathrunConstants.SiegeAegisPyreOffsetZ));
         }
 
         public static float GetActiveDerbyTileSpacing()
