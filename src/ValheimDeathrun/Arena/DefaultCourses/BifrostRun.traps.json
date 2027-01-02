@@ -7,7 +7,7 @@
     "Z": -46.0
   },
   "LokiSpawn": {
-    "X": 12.0,
+    "X": 10.95,
     "Y": 7.0,
     "Z": -44.0
   },
@@ -32,7 +32,7 @@
       "DisplayName": "Bifrost Drawbridge Drop",
       "Archetype": "DrawbridgeDrop",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": -34.0
       },
@@ -53,7 +53,7 @@
       "DisplayName": "Troll Jaw Snap Cluster",
       "Archetype": "TrollSpringTrap",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": -14.0
       },
@@ -74,7 +74,7 @@
       "DisplayName": "Dvergr Ballista Crossfire",
       "Archetype": "DvergrBallistaVolley",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 4.0
       },
@@ -95,7 +95,7 @@
       "DisplayName": "Rolling Timber Avalanche",
       "Archetype": "RollingCrushers",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 22.0
       },
@@ -116,7 +116,7 @@
       "DisplayName": "Thor Obliterator Strike",
       "Archetype": "ThorObliteratorStrike",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 36.0
       },

@@ -7,7 +7,7 @@
     "Z": -46.0
   },
   "LokiSpawn": {
-    "X": 12.0,
+    "X": 10.95,
     "Y": 7.0,
     "Z": -44.0
   },
@@ -32,7 +32,7 @@
       "DisplayName": "Frostbite Troll Snare",
       "Archetype": "TrollSpringTrap",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": -30.0
       },
@@ -53,7 +53,7 @@
       "DisplayName": "Deep North SnowRoller Avalanche",
       "Archetype": "RollingCrushers",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 2.0
       },
@@ -74,7 +74,7 @@
       "DisplayName": "Glacier Bridge Ballistas",
       "Archetype": "DvergrBallistaVolley",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 18.0
       },
@@ -95,7 +95,7 @@
       "DisplayName": "Twin SnowRoller Summit Drop",
       "Archetype": "RollingCrushers",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 36.0
       },

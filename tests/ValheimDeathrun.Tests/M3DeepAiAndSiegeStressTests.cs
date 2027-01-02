@@ -132,7 +132,7 @@ namespace ValheimDeathrun.Tests
             int totalTriggers = 0;
             int stagingMoves = 0;
 
-            // Walkway clearance invariant: X = 9.85 sits cleanly between west rail (9.20) and lever tip (10.4246)
+            // Walkway clearance invariant: X = 10.95 sits cleanly between west rail (9.20) and lever tip (12.1946)
             float leverWestTip = DeathrunConstants.UnifiedLokiPedestalX - DeathrunConstants.LokiPedestalLeverWestExtent;
             Assert.True(lokiX > 9.20f && lokiX < leverWestTip, $"AI Loki lane X={lokiX} must stay clear of west rail and pedestal lever.");
 
@@ -212,7 +212,7 @@ namespace ValheimDeathrun.Tests
 
                 LokiTriggerDecision dec = predictor.Evaluate(candidates, runners, reactionDelaySec: 0.22f, nowSec: nowSec);
 
-                // Determine Loki's walk target Z along unified X = 9.85f walkway
+                // Determine Loki's walk target Z along unified X = 10.95f widened walkway
                 float targetZ = leadingZ;
                 if (dec.ShouldTrigger)
                 {
@@ -1486,8 +1486,8 @@ namespace ValheimDeathrun.Tests
         [Fact]
         public void SourceGuardrail_DeathrunConstants_UnifiedLayoutValuesMatchM2M3Contracts()
         {
-            Assert.Equal(11.68f, DeathrunConstants.UnifiedLokiPedestalX, 3);
-            Assert.Equal(9.85f, DeathrunConstants.LokiWalkwayLaneX, 3);
+            Assert.Equal(13.45f, DeathrunConstants.UnifiedLokiPedestalX, 3);
+            Assert.Equal(10.95f, DeathrunConstants.LokiWalkwayLaneX, 3);
             Assert.Equal(2.4f, DeathrunConstants.SiegeAegisPyreOffsetZ, 3);
             Assert.Equal(1200f, DeathrunConstants.SiegeAegisPyreMaxHp, 3);
             Assert.True(DeathrunConstants.LokiWalkwayLaneX < DeathrunConstants.UnifiedLokiPedestalX - DeathrunConstants.LokiPedestalLeverWestExtent);

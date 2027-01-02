@@ -110,20 +110,27 @@ namespace ValheimDeathrun.Arena
             return nearest;
         }
 
-        public void Initialize(Transform leverPivot, Light rimLight, Color baseEmissionColor, Renderer excludedSlotRecessRenderer = null)
+        public void Initialize(
+            Transform leverPivot,
+            Light rimLight,
+            Color baseEmissionColor,
+            Renderer excludedSlotRecessRenderer = null,
+            Renderer excludedHousingRenderer = null)
         {
             _leverPivot = leverPivot;
             _rimLight = rimLight;
             _baseEmissionColor = baseEmissionColor;
 
             Renderer[] allRenderers = GetComponentsInChildren<Renderer>(true);
-            if (excludedSlotRecessRenderer != null && allRenderers != null && allRenderers.Length > 0)
+            if ((excludedSlotRecessRenderer != null || excludedHousingRenderer != null) &&
+                allRenderers != null &&
+                allRenderers.Length > 0)
             {
                 var filtered = new List<Renderer>(allRenderers.Length);
                 for (int i = 0; i < allRenderers.Length; i++)
                 {
                     Renderer r = allRenderers[i];
-                    if (r != null && r != excludedSlotRecessRenderer)
+                    if (r != null && r != excludedSlotRecessRenderer && r != excludedHousingRenderer)
                     {
                         filtered.Add(r);
                     }
@@ -683,9 +690,11 @@ namespace ValheimDeathrun.Arena
             new Dictionary<string, CachedCustomModel>(StringComparer.OrdinalIgnoreCase);
 
         private static Mesh _lokiPedestalBodyMesh;
+        private static Mesh _lokiPedestalHousingMesh;
         private static Mesh _lokiPedestalLeverArmMesh;
         private static Mesh _lokiPedestalSlotRecessMesh;
         private static Material _lokiPedestalSlotRecessMat;
+        private static Material _lokiPedestalHousingIronMat;
         private static Vector3 _lokiPedestalLeverPivotOffset = new Vector3(0.580f, 1.440f, 0f);
         private static bool _lokiPedestalSplitAttempted;
 
@@ -799,6 +808,7 @@ namespace ValheimDeathrun.Arena
 
                 Transform leverPivotTransform = null;
                 Renderer slotRecessRenderer = null;
+                Renderer housingRenderer = null;
                 if (ModelCache.TryGetValue(LokiPedestalModelId, out CachedCustomModel cached) &&
                     cached != null &&
                     cached.Material != null)
@@ -812,8 +822,37 @@ namespace ValheimDeathrun.Arena
                             rootMf.sharedMesh = _lokiPedestalBodyMesh;
                         }
 
-                        // Dark recessed mechanical lever slot liner seated flush inside the iron housing bevel
-                        // so the pivot channel retains crisp dark contrast against emerald/gold rune emission.
+                        // Dark blackened forged-iron lever pivot housing (backplate + twin cheeks) shaded
+                        // separately so it matches the charred-timber/slate value range without pale sky glare,
+                        // while preserving the warm hammered-bronze pivot bosses on the primary body mesh.
+                        if (_lokiPedestalHousingMesh != null)
+                        {
+                            EnsureLokiPedestalHousingIronMaterial(cached);
+                            Material housingMat = _lokiPedestalHousingIronMat != null
+                                ? _lokiPedestalHousingIronMat
+                                : cached.Material;
+
+                            var housingObj = new GameObject("Deathrun_LokiPedestal_LeverHousing");
+                            housingObj.hideFlags = HideFlags.HideAndDontSave;
+                            housingObj.transform.SetParent(go.transform, false);
+                            housingObj.transform.localPosition = Vector3.zero;
+                            housingObj.transform.localRotation = Quaternion.identity;
+                            housingObj.transform.localScale = Vector3.one;
+
+                            MeshFilter housingMf = housingObj.AddComponent<MeshFilter>();
+                            housingMf.sharedMesh = _lokiPedestalHousingMesh;
+
+                            MeshRenderer housingMr = housingObj.AddComponent<MeshRenderer>();
+                            housingMr.sharedMaterial = housingMat;
+                            housingMr.shadowCastingMode = ShadowCastingMode.On;
+                            housingMr.receiveShadows = true;
+                            housingMr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                            housingRenderer = housingMr;
+                        }
+
+                        // Deep matte dark-iron/charred-stone recessed lever slot socket seated cleanly inside
+                        // the housing cavity (X[0.502..0.646], Y[1.322..1.638], Z[-0.102..+0.102]) with
+                        // 3.9cm recess behind the outer iron bezel and zero Z-fighting against cheeks/backplate.
                         EnsureLokiPedestalSlotRecessAssets();
                         if (_lokiPedestalSlotRecessMesh != null && _lokiPedestalSlotRecessMat != null)
                         {
@@ -822,8 +861,8 @@ namespace ValheimDeathrun.Arena
                             slotObj.hideFlags = HideFlags.HideAndDontSave;
                             slotObj.transform.SetParent(go.transform, false);
                             slotObj.transform.localPosition = isMonumental
-                                ? new Vector3(0.662f, 1.480f, 0f)
-                                : new Vector3(0.425f, 0.895f, 0f);
+                                ? new Vector3(0.574f, 1.480f, 0f)
+                                : new Vector3(0.373f, 0.895f, 0f);
                             slotObj.transform.localRotation = Quaternion.identity;
                             slotObj.transform.localScale = isMonumental
                                 ? Vector3.one
@@ -836,6 +875,7 @@ namespace ValheimDeathrun.Arena
                             slotMr.sharedMaterial = _lokiPedestalSlotRecessMat;
                             slotMr.shadowCastingMode = ShadowCastingMode.Off;
                             slotMr.receiveShadows = true;
+                            slotMr.reflectionProbeUsage = ReflectionProbeUsage.Off;
                             slotRecessRenderer = slotMr;
                         }
 
@@ -872,7 +912,7 @@ namespace ValheimDeathrun.Arena
                 rimLight.shadows = LightShadows.None;
 
                 LokiPedestalVisualAnimator animator = go.AddComponent<LokiPedestalVisualAnimator>();
-                animator.Initialize(leverPivotTransform, rimLight, LokiPedestalEmissionColor, slotRecessRenderer);
+                animator.Initialize(leverPivotTransform, rimLight, LokiPedestalEmissionColor, slotRecessRenderer, housingRenderer);
             }
 
             return go;
@@ -1178,6 +1218,12 @@ namespace ValheimDeathrun.Arena
                 _lokiPedestalBodyMesh = null;
             }
 
+            if (_lokiPedestalHousingMesh != null)
+            {
+                UnityEngine.Object.Destroy(_lokiPedestalHousingMesh);
+                _lokiPedestalHousingMesh = null;
+            }
+
             if (_lokiPedestalLeverArmMesh != null)
             {
                 UnityEngine.Object.Destroy(_lokiPedestalLeverArmMesh);
@@ -1194,6 +1240,12 @@ namespace ValheimDeathrun.Arena
             {
                 UnityEngine.Object.Destroy(_lokiPedestalSlotRecessMat);
                 _lokiPedestalSlotRecessMat = null;
+            }
+
+            if (_lokiPedestalHousingIronMat != null)
+            {
+                UnityEngine.Object.Destroy(_lokiPedestalHousingIronMat);
+                _lokiPedestalHousingIronMat = null;
             }
 
             _lokiPedestalSplitAttempted = false;
@@ -1230,14 +1282,221 @@ namespace ValheimDeathrun.Arena
                 ? (Func<float, float, float, bool>)((cx, cy, cz) => cx > 0.595f && Mathf.Abs(cz) < 0.095f && cy > 1.38f)
                 : (Func<float, float, float, bool>)((cx, cy, cz) => cx > 0.385f && Mathf.Abs(cz) < 0.065f && cy > 0.84f);
 
-            BuildPartitionedMeshes(
-                cached.Parsed,
-                predicate,
-                _lokiPedestalLeverPivotOffset,
-                LokiPedestalModelId + "_BodyMesh",
-                LokiPedestalModelId + "_LeverArmMesh",
-                out _lokiPedestalBodyMesh,
-                out _lokiPedestalLeverArmMesh);
+            if (isMonumental)
+            {
+                BuildLokiPedestalThreeWayMeshes(
+                    cached.Parsed,
+                    predicate,
+                    _lokiPedestalLeverPivotOffset,
+                    out _lokiPedestalBodyMesh,
+                    out _lokiPedestalHousingMesh,
+                    out _lokiPedestalLeverArmMesh);
+            }
+            else
+            {
+                BuildPartitionedMeshes(
+                    cached.Parsed,
+                    predicate,
+                    _lokiPedestalLeverPivotOffset,
+                    LokiPedestalModelId + "_BodyMesh",
+                    LokiPedestalModelId + "_LeverArmMesh",
+                    out _lokiPedestalBodyMesh,
+                    out _lokiPedestalLeverArmMesh);
+            }
+        }
+
+        private static bool IsLokiPedestalPivotHousingVertex(float x, float y, float z)
+        {
+            return x >= 0.355f && x <= 0.695f &&
+                   y >= 1.235f && y <= 1.725f &&
+                   Mathf.Abs(z) <= 0.195f;
+        }
+
+        private static bool IsLokiPedestalPivotBossOrAxleVertex(float x, float y)
+        {
+            float dxBoss = x - 0.580f;
+            float dyBoss = y - 1.440f;
+            if ((dxBoss * dxBoss) + (dyBoss * dyBoss) <= (0.052f * 0.052f))
+            {
+                return true;
+            }
+
+            float dxAxle = x - 0.556f;
+            float dyAxle = y - 1.440f;
+            return (dxAxle * dxAxle) + (dyAxle * dyAxle) <= (0.045f * 0.045f);
+        }
+
+        private static bool IsLokiPedestalPivotHousingTriangle(float[] pos, int p0, int p1, int p2)
+        {
+            if (!IsLokiPedestalPivotHousingVertex(pos[p0], pos[p0 + 1], pos[p0 + 2]) ||
+                !IsLokiPedestalPivotHousingVertex(pos[p1], pos[p1 + 1], pos[p1 + 2]) ||
+                !IsLokiPedestalPivotHousingVertex(pos[p2], pos[p2 + 1], pos[p2 + 2]))
+            {
+                return false;
+            }
+
+            // Keep the circular antique-bronze pivot axle bosses and axle on the primary body mesh
+            // so warm bronze hardware contrasts cleanly against the blackened forged-iron cheeks.
+            bool allOnBossOrAxle =
+                IsLokiPedestalPivotBossOrAxleVertex(pos[p0], pos[p0 + 1]) &&
+                IsLokiPedestalPivotBossOrAxleVertex(pos[p1], pos[p1 + 1]) &&
+                IsLokiPedestalPivotBossOrAxleVertex(pos[p2], pos[p2 + 1]);
+            return !allOnBossOrAxle;
+        }
+
+        private static void BuildLokiPedestalThreeWayMeshes(
+            ParsedObjMeshData parsed,
+            Func<float, float, float, bool> isLeverTri,
+            Vector3 leverPivotOffset,
+            out Mesh bodyMesh,
+            out Mesh housingMesh,
+            out Mesh leverMesh)
+        {
+            bodyMesh = null;
+            housingMesh = null;
+            leverMesh = null;
+            if (parsed == null || parsed.Positions == null || parsed.Triangles == null || isLeverTri == null)
+            {
+                return;
+            }
+
+            int triCount = parsed.TriangleCount;
+            if (triCount <= 0)
+            {
+                return;
+            }
+
+            var bodyPos = new List<Vector3>(parsed.VertexCount);
+            var bodyUv = new List<Vector2>(parsed.VertexCount);
+            var bodyNorm = parsed.HasNormals ? new List<Vector3>(parsed.VertexCount) : null;
+            var bodyTris = new List<int>(parsed.Triangles.Length);
+            var bodyMap = new Dictionary<int, int>(parsed.VertexCount);
+
+            var housePos = new List<Vector3>(128);
+            var houseUv = new List<Vector2>(128);
+            var houseNorm = parsed.HasNormals ? new List<Vector3>(128) : null;
+            var houseTris = new List<int>(512);
+            var houseMap = new Dictionary<int, int>(128);
+
+            var leverPos = new List<Vector3>(256);
+            var leverUv = new List<Vector2>(256);
+            var leverNorm = parsed.HasNormals ? new List<Vector3>(256) : null;
+            var leverTris = new List<int>(512);
+            var leverMap = new Dictionary<int, int>(256);
+
+            int[] tris = parsed.Triangles;
+            float[] pos = parsed.Positions;
+            float[] uvs = parsed.Uvs;
+            float[] norms = parsed.Normals;
+
+            for (int t = 0; t < triCount; t++)
+            {
+                int baseIdx = t * 3;
+                int i0 = tris[baseIdx];
+                int i1 = tris[baseIdx + 1];
+                int i2 = tris[baseIdx + 2];
+
+                int p0 = i0 * 3;
+                int p1 = i1 * 3;
+                int p2 = i2 * 3;
+
+                float cx = (pos[p0] + pos[p1] + pos[p2]) * (1f / 3f);
+                float cy = (pos[p0 + 1] + pos[p1 + 1] + pos[p2 + 1]) * (1f / 3f);
+                float cz = (pos[p0 + 2] + pos[p1 + 2] + pos[p2 + 2]) * (1f / 3f);
+
+                if (isLeverTri(cx, cy, cz))
+                {
+                    AppendRemappedVertex(i0, pos, uvs, norms, leverPos, leverUv, leverNorm, leverTris, leverMap, leverPivotOffset);
+                    AppendRemappedVertex(i1, pos, uvs, norms, leverPos, leverUv, leverNorm, leverTris, leverMap, leverPivotOffset);
+                    AppendRemappedVertex(i2, pos, uvs, norms, leverPos, leverUv, leverNorm, leverTris, leverMap, leverPivotOffset);
+                }
+                else if (IsLokiPedestalPivotHousingTriangle(pos, p0, p1, p2))
+                {
+                    AppendRemappedVertex(i0, pos, uvs, norms, housePos, houseUv, houseNorm, houseTris, houseMap, Vector3.zero);
+                    AppendRemappedVertex(i1, pos, uvs, norms, housePos, houseUv, houseNorm, houseTris, houseMap, Vector3.zero);
+                    AppendRemappedVertex(i2, pos, uvs, norms, housePos, houseUv, houseNorm, houseTris, houseMap, Vector3.zero);
+                }
+                else
+                {
+                    AppendRemappedVertex(i0, pos, uvs, norms, bodyPos, bodyUv, bodyNorm, bodyTris, bodyMap, Vector3.zero);
+                    AppendRemappedVertex(i1, pos, uvs, norms, bodyPos, bodyUv, bodyNorm, bodyTris, bodyMap, Vector3.zero);
+                    AppendRemappedVertex(i2, pos, uvs, norms, bodyPos, bodyUv, bodyNorm, bodyTris, bodyMap, Vector3.zero);
+                }
+            }
+
+            if (leverTris.Count == 0 || bodyTris.Count == 0)
+            {
+                return;
+            }
+
+            bodyMesh = FinalizePartitionedMesh(LokiPedestalModelId + "_BodyMesh", bodyPos, bodyUv, bodyNorm, bodyTris);
+            leverMesh = FinalizePartitionedMesh(LokiPedestalModelId + "_LeverArmMesh", leverPos, leverUv, leverNorm, leverTris);
+            if (houseTris.Count > 0)
+            {
+                housingMesh = FinalizePartitionedMesh(LokiPedestalModelId + "_HousingMesh", housePos, houseUv, houseNorm, houseTris);
+            }
+        }
+
+        private static void EnsureLokiPedestalHousingIronMaterial(CachedCustomModel cached)
+        {
+            if (_lokiPedestalHousingIronMat != null || cached == null || cached.Material == null)
+            {
+                return;
+            }
+
+            var mat = new Material(cached.Material)
+            {
+                name = LokiPedestalModelId + "_HousingIronMat",
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            // Bring the pale-grey lever housing UVs down to cool blackened forged iron matching the
+            // pedestal's charred-timber/slate value range, eliminating coastal sky specular glare.
+            if (mat.HasProperty("_Color"))
+            {
+                mat.SetColor("_Color", new Color(0.28f, 0.32f, 0.38f, 1f));
+            }
+
+            if (mat.HasProperty("_Metallic"))
+            {
+                mat.SetFloat("_Metallic", 0.05f);
+            }
+
+            if (mat.HasProperty("_Glossiness"))
+            {
+                mat.SetFloat("_Glossiness", 0.08f);
+            }
+
+            if (mat.HasProperty("_Smoothness"))
+            {
+                mat.SetFloat("_Smoothness", 0.08f);
+            }
+
+            if (mat.HasProperty("_SpecularHighlights"))
+            {
+                mat.SetFloat("_SpecularHighlights", 0f);
+            }
+
+            if (mat.HasProperty("_GlossyReflections"))
+            {
+                mat.SetFloat("_GlossyReflections", 0f);
+            }
+
+            mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            mat.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+
+            if (mat.HasProperty("_EmissionMap"))
+            {
+                mat.SetTexture("_EmissionMap", null);
+            }
+
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.SetColor("_EmissionColor", Color.black);
+            }
+
+            mat.DisableKeyword("_EMISSION");
+            _lokiPedestalHousingIronMat = mat;
         }
 
         private static void EnsureLokiPedestalSlotRecessAssets()
@@ -1246,15 +1505,16 @@ namespace ValheimDeathrun.Arena
             {
                 _lokiPedestalSlotRecessMesh = BuildProceduralBoxMesh(
                     LokiPedestalModelId + "_SlotRecessMesh",
-                    0.028f,
-                    0.310f,
-                    0.096f);
+                    0.144f,
+                    0.316f,
+                    0.204f);
             }
 
             if (_lokiPedestalSlotRecessMat == null)
             {
                 Shader shader =
                     Shader.Find("Standard") ??
+                    Shader.Find("Unlit/Color") ??
                     Shader.Find("Custom/Piece") ??
                     Shader.Find("Sprites/Default");
                 if (shader != null)
@@ -1265,7 +1525,7 @@ namespace ValheimDeathrun.Arena
                         hideFlags = HideFlags.HideAndDontSave
                     };
 
-                    Color darkRecess = new Color(0.022f, 0.026f, 0.032f, 1f);
+                    Color darkRecess = new Color(0.04f, 0.045f, 0.055f, 1f);
                     if (mat.HasProperty("_Color"))
                     {
                         mat.SetColor("_Color", darkRecess);
@@ -1273,13 +1533,31 @@ namespace ValheimDeathrun.Arena
 
                     if (mat.HasProperty("_Metallic"))
                     {
-                        mat.SetFloat("_Metallic", 0.15f);
+                        mat.SetFloat("_Metallic", 0.05f);
                     }
 
                     if (mat.HasProperty("_Glossiness"))
                     {
-                        mat.SetFloat("_Glossiness", 0.12f);
+                        mat.SetFloat("_Glossiness", 0.05f);
                     }
+
+                    if (mat.HasProperty("_Smoothness"))
+                    {
+                        mat.SetFloat("_Smoothness", 0.05f);
+                    }
+
+                    if (mat.HasProperty("_SpecularHighlights"))
+                    {
+                        mat.SetFloat("_SpecularHighlights", 0f);
+                    }
+
+                    if (mat.HasProperty("_GlossyReflections"))
+                    {
+                        mat.SetFloat("_GlossyReflections", 0f);
+                    }
+
+                    mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                    mat.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
 
                     if (mat.HasProperty("_EmissionColor"))
                     {

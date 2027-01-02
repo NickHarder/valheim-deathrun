@@ -442,7 +442,8 @@ namespace ValheimDeathrun.Core
             bool basaltAvailable,
             IReadOnlyList<DerbyActiveBombSample> activeBombs,
             IReadOnlyList<DerbyPowerupSample> powerups,
-            IReadOnlyList<DerbyRivalSample> rivals)
+            IReadOnlyList<DerbyRivalSample> rivals,
+            int botPersonalitySeed = 0)
         {
             return DecideWithClutchRoll(
                 grid,
@@ -457,7 +458,8 @@ namespace ValheimDeathrun.Core
                 activeBombs,
                 powerups,
                 rivals,
-                _rng.NextDouble());
+                _rng.NextDouble(),
+                botPersonalitySeed);
         }
 
         public DerbyBotDecision DecideWithClutchRoll(
@@ -473,7 +475,8 @@ namespace ValheimDeathrun.Core
             IReadOnlyList<DerbyActiveBombSample> activeBombs,
             IReadOnlyList<DerbyPowerupSample> powerups,
             IReadOnlyList<DerbyRivalSample> rivals,
-            double clutchRoll01)
+            double clutchRoll01,
+            int botPersonalitySeed = 0)
         {
             int rows = grid != null ? grid.Rows : GridSize;
             int cols = grid != null ? grid.Cols : GridSize;
@@ -563,7 +566,30 @@ namespace ValheimDeathrun.Core
                 float score = -dangerMap[r, c]
                     + (powerupGrid[r, c] ? PowerupTileBonus : 0f)
                     + (OpenSafeNeighborBonus * openSafeNeighbors)
-                    - (CenterDistancePenalty * distFromCenter);
+                    - (CenterDistancePenalty * distFromCenter)
+                    + ComputePersonalityTileBias(botPersonalitySeed, r, c);
+
+                // Anti-stacking rival occupancy & crowding penalty so Derby skaters spread across safe tiles
+                if (rivals != null)
+                {
+                    for (int rv = 0; rv < rivals.Count; rv++)
+                    {
+                        DerbyRivalSample rival = rivals[rv];
+                        if (rival == null || rival.Tier != botTier)
+                        {
+                            continue;
+                        }
+
+                        if (rival.Row == r && rival.Col == c)
+                        {
+                            score -= 22.0f;
+                        }
+                        else if (Math.Abs(rival.Row - r) + Math.Abs(rival.Col - c) == 1)
+                        {
+                            score -= 9.0f;
+                        }
+                    }
+                }
 
                 if (score > decision.BestTileScore)
                 {
@@ -755,7 +781,8 @@ namespace ValheimDeathrun.Core
             bool chiselReady,
             bool basaltAvailable,
             float[,] decayRemainingMap,
-            IReadOnlyList<DerbyRivalSample> rivals)
+            IReadOnlyList<DerbyRivalSample> rivals,
+            int botPersonalitySeed = 0)
         {
             return DecideRunicSpleefWithClutchRoll(
                 grid,
@@ -766,7 +793,8 @@ namespace ValheimDeathrun.Core
                 basaltAvailable,
                 decayRemainingMap,
                 rivals,
-                _rng.NextDouble());
+                _rng.NextDouble(),
+                botPersonalitySeed);
         }
 
         public SpleefBotDecision DecideRunicSpleefWithClutchRoll(
@@ -778,7 +806,8 @@ namespace ValheimDeathrun.Core
             bool basaltAvailable,
             float[,] decayRemainingMap,
             IReadOnlyList<DerbyRivalSample> rivals,
-            double clutchRoll01)
+            double clutchRoll01,
+            int botPersonalitySeed = 0)
         {
             int rows = grid != null ? grid.Rows : GridSize;
             int cols = grid != null ? grid.Cols : GridSize;
@@ -849,6 +878,7 @@ namespace ValheimDeathrun.Core
 
             float centerRow = (rows - 1) * 0.5f;
             float centerCol = (cols - 1) * 0.5f;
+            bool isVoronoi = IsVoronoiArchipelagoTier(grid, botTier);
 
             for (int i = 0; i < candidates.Count; i++)
             {
@@ -864,7 +894,39 @@ namespace ValheimDeathrun.Core
                 float score = -dangerMap[r, c]
                     + (SpleefIslandSizeBonus * islandCap)
                     + (OpenSafeNeighborBonus * openSafeNeighbors)
-                    - (2.0f * distFromCenter);
+                    - (2.0f * distFromCenter)
+                    + ComputePersonalityTileBias(botPersonalitySeed, r, c);
+
+                // Strong rival anti-stacking penalty so Spleef bots never co-land and decay each other's floes
+                if (rivals != null)
+                {
+                    DerbyGridCell candCell = isVoronoi ? grid.GetCell(botTier, r, c) : null;
+                    for (int rv = 0; rv < rivals.Count; rv++)
+                    {
+                        DerbyRivalSample rival = rivals[rv];
+                        if (rival == null || rival.Tier != botTier)
+                        {
+                            continue;
+                        }
+
+                        if (rival.Row == r && rival.Col == c)
+                        {
+                            score -= 48.0f;
+                        }
+                        else if (Math.Abs(rival.Row - r) + Math.Abs(rival.Col - c) == 1)
+                        {
+                            score -= 16.0f;
+                        }
+                        else if (isVoronoi && candCell != null && grid.IsInBounds(botTier, rival.Row, rival.Col))
+                        {
+                            DerbyGridCell rivalCell = grid.GetCell(botTier, rival.Row, rival.Col);
+                            if (AreVoronoiFloesJumpConnected(candCell, rivalCell))
+                            {
+                                score -= 16.0f;
+                            }
+                        }
+                    }
+                }
 
                 // Prefer moving off current tile when another safe tile is equally good (prevents camping decay)
                 if (r == safeRow && c == safeCol)
@@ -880,7 +942,6 @@ namespace ValheimDeathrun.Core
                 }
             }
 
-            bool isVoronoi = IsVoronoiArchipelagoTier(grid, botTier);
             if (float.IsNegativeInfinity(decision.BestTileScore))
             {
                 decision.BestTileScore = -VoidDangerPenalty;
@@ -1023,7 +1084,8 @@ namespace ValheimDeathrun.Core
             string lastPasserPeerId,
             float passBackImmunitySec,
             bool smokeJukeAvailable,
-            IReadOnlyList<HotPotatoRivalSample> participants)
+            IReadOnlyList<HotPotatoRivalSample> participants,
+            int botPersonalitySeed = 0)
         {
             int rows = grid != null ? grid.Rows : GridSize;
             int cols = grid != null ? grid.Cols : GridSize;
@@ -1120,7 +1182,41 @@ namespace ValheimDeathrun.Core
                         float dc = c - chaseTarget.Col;
                         float distToPrey = (float)Math.Sqrt((dr * dr) + (dc * dc));
                         int intactNeighbors = CountIntactNeighbors(grid, botTier, r, c);
-                        float score = (-distToPrey * 14.0f) + (intactNeighbors * 2.0f);
+                        float score = (-distToPrey * 14.0f) + (intactNeighbors * 2.0f)
+                            + ComputePersonalityTileBias(botPersonalitySeed, r, c);
+
+                        // Multi-holder pincer/flanking penalty: avoid chasing along another holder's exact vector
+                        if (participants != null)
+                        {
+                            for (int h = 0; h < participants.Count; h++)
+                            {
+                                HotPotatoRivalSample otherHolder = participants[h];
+                                if (otherHolder == null || !otherHolder.IsHolder || otherHolder.Tier != botTier)
+                                {
+                                    continue;
+                                }
+
+                                float ohR = otherHolder.Row - chaseTarget.Row;
+                                float ohC = otherHolder.Col - chaseTarget.Col;
+                                float ohLen = (float)Math.Sqrt((ohR * ohR) + (ohC * ohC));
+                                if (ohLen > 0.1f && distToPrey > 0.1f)
+                                {
+                                    float alignDot = ((ohR * dr) + (ohC * dc)) / (ohLen * distToPrey);
+                                    if (alignDot > 0.35f)
+                                    {
+                                        score -= alignDot * 16.0f;
+                                    }
+                                }
+
+                                float drH = r - otherHolder.Row;
+                                float dcH = c - otherHolder.Col;
+                                float distToOtherHolder = (float)Math.Sqrt((drH * drH) + (dcH * dcH));
+                                if (distToOtherHolder < 2.0f)
+                                {
+                                    score -= (2.0f - distToOtherHolder) * 7.0f;
+                                }
+                            }
+                        }
 
                         if (score > decision.BestTileScore)
                         {
@@ -1232,7 +1328,26 @@ namespace ValheimDeathrun.Core
                 float cr = r - centerRow;
                 float cc = c - centerCol;
                 float centerDist = (float)Math.Sqrt((cr * cr) + (cc * cc));
-                float score = (minHolderTileDist * 14.0f) + (openNeighbors * 6.0f) - (centerDist * 1.5f);
+                float score = (minHolderTileDist * 14.0f) + (openNeighbors * 6.0f) - (centerDist * 1.5f)
+                    + ComputePersonalityTileBias(botPersonalitySeed, r, c);
+
+                // Clean-runner anti-stacking: scatter across distinct corners/islands instead of clumping
+                if (participants != null)
+                {
+                    for (int rv = 0; rv < participants.Count; rv++)
+                    {
+                        HotPotatoRivalSample other = participants[rv];
+                        if (other == null || other.IsHolder || other.Tier != botTier)
+                        {
+                            continue;
+                        }
+
+                        float ndr = r - other.Row;
+                        float ndc = c - other.Col;
+                        float nonHolderDist = (float)Math.Sqrt((ndr * ndr) + (ndc * ndc));
+                        score -= 24.0f / (1.0f + nonHolderDist);
+                    }
+                }
 
                 if (score > decision.BestTileScore)
                 {
@@ -1585,6 +1700,22 @@ namespace ValheimDeathrun.Core
             }
 
             return count;
+        }
+
+        private static float ComputePersonalityTileBias(int botPersonalitySeed, int row, int col)
+        {
+            if (botPersonalitySeed == 0)
+            {
+                return 0f;
+            }
+
+            unchecked
+            {
+                uint h = (uint)((botPersonalitySeed * 374761393) ^ (row * 668265263) ^ (col * 2147483647));
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= (h >> 16);
+                return (((h & 0xFFFFu) / 65535f) * 3.6f) - 1.8f;
+            }
         }
 
         private static int ClampInt(int value, int min, int max)

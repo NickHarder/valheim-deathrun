@@ -43,16 +43,16 @@ namespace ValheimDeathrun.Tests
         // =========================================================================
 
         [Theory]
-        [InlineData("BifrostRun", 0.39f)]
-        [InlineData("AshlandsForgeRun", 0.55f)]
-        [InlineData("DeepNorthGlacierRun", 0.55f)]
-        [InlineData("MistlandsSpireRun", 0.55f)]
-        [InlineData("SunkenCryptRun", 0.55f)]
+        [InlineData("BifrostRun", 0.60f)]
+        [InlineData("AshlandsForgeRun", 0.80f)]
+        [InlineData("DeepNorthGlacierRun", 0.80f)]
+        [InlineData("MistlandsSpireRun", 0.80f)]
+        [InlineData("SunkenCryptRun", 0.80f)]
         public void AllFiveGauntlets_MonumentalPedestals_HaveCleanEastClearance_WalkwayWidth_ZeroWestBalcony_AndUnoccludedGrapples(
             string courseName,
             float minExpectedClearanceMeters)
         {
-            Assert.Equal(11.68f, DeathrunConstants.UnifiedLokiPedestalX, 3);
+            Assert.Equal(13.45f, DeathrunConstants.UnifiedLokiPedestalX, 3);
 
             string coursesDir = GetDefaultCoursesDir();
             ParsedBlueprint bp = CourseValidationEngine.ParseBlueprint(
@@ -62,14 +62,14 @@ namespace ValheimDeathrun.Tests
                 File.ReadAllText(Path.Combine(coursesDir, courseName + ".traps.json"), Encoding.UTF8));
             Assert.NotNull(sidecar);
 
-            // Unified lever X alignment across all 5 Gauntlets
+            // Unified lever X alignment across all 5 widened 6.0m Gauntlets
             Assert.NotEmpty(sidecar!.Traps);
             foreach (TrapStationDef trap in sidecar.Traps)
             {
                 Assert.Equal(DeathrunConstants.UnifiedLokiPedestalX, trap.LeverOffset.X, 2);
             }
 
-            // Pedestal +X outer plinth edge: 11.68 + 0.72 = 12.40m
+            // Pedestal +X outer plinth edge: 13.45 + 0.72 = 14.17m
             float pedestalEastEdge = DeathrunConstants.UnifiedLokiPedestalX + DeathrunConstants.LokiPedestalEastHalfWidth;
             float minEastClearance = float.MaxValue;
 
@@ -93,15 +93,22 @@ namespace ValheimDeathrun.Tests
                 minEastClearance >= 0.35f && minEastClearance >= minExpectedClearanceMeters,
                 $"Gauntlet '{courseName}' monumental pedestal East clearance is {minEastClearance:0.00}m (expected >= {minExpectedClearanceMeters:0.00}m and >= 0.35m).");
 
-            // Pedestal -X lever tip at 11.68 - 1.2554 = 10.4246m leaves >= 1.20m clear walkway
-            float leverWestTip = DeathrunConstants.UnifiedLokiPedestalX - DeathrunConstants.LokiPedestalLeverWestExtent;
+            // Widened 6.0m bridge: pedestal west plinth edge at 13.45 - 0.72 = 12.73m leaves >= 3.40m clear sprint lane,
+            // and pedestal -X lever tip at 13.45 - 1.2554 = 12.1946m leaves >= 2.95m unobstructed walkway.
             float westRailInnerFace = string.Equals(courseName, "BifrostRun", StringComparison.OrdinalIgnoreCase)
                 ? 9.20f
                 : 9.00f;
+            float pedestalWestEdge = DeathrunConstants.UnifiedLokiPedestalX - DeathrunConstants.LokiPedestalEastHalfWidth;
+            float clearSprintLane = pedestalWestEdge - westRailInnerFace;
+            Assert.True(
+                clearSprintLane >= 3.40f,
+                $"Gauntlet '{courseName}' widened Loki sprint lane is {clearSprintLane:0.00}m (expected >= 3.40m).");
+
+            float leverWestTip = DeathrunConstants.UnifiedLokiPedestalX - DeathrunConstants.LokiPedestalLeverWestExtent;
             float walkwayClearance = leverWestTip - westRailInnerFace;
             Assert.True(
-                walkwayClearance >= 1.20f,
-                $"Gauntlet '{courseName}' Loki catwalk walkway clearance is {walkwayClearance:0.00}m (expected >= 1.20m).");
+                walkwayClearance >= 2.95f,
+                $"Gauntlet '{courseName}' Loki catwalk walkway clearance to lever tip is {walkwayClearance:0.00}m (expected >= 2.95m).");
 
             // Zero legacy floating West Spectator Balcony clutter (X <= -10)
             Assert.DoesNotContain(bp.Pieces, p => p.PosX <= -10.0f);
@@ -504,8 +511,30 @@ namespace ValheimDeathrun.Tests
                 .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
                 .Select(i => (float)i.Operand)
                 .ToList();
-            Assert.Contains(11.68f, pedestalFloats);
+            Assert.Contains(13.45f, pedestalFloats);
+            Assert.DoesNotContain(11.68f, pedestalFloats);
             Assert.DoesNotContain(11.98f, pedestalFloats);
+            Assert.Contains(0.18f, pedestalFloats);
+            Assert.Contains(1.08f, pedestalFloats);
+            Assert.Contains(2.10f, pedestalFloats);
+            Assert.Contains(0.96f, pedestalFloats);
+            Assert.DoesNotContain(-0.20f, pedestalFloats);
+            Assert.DoesNotContain(1.65f, pedestalFloats);
+
+            TypeDefinition? trapCtrl = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.TrapController");
+            Assert.NotNull(trapCtrl);
+            MethodDefinition? spawnLeverMethod = trapCtrl!.Methods.FirstOrDefault(m => m.Name == "SpawnLeverObject");
+            Assert.NotNull(spawnLeverMethod);
+            var leverFloats = spawnLeverMethod!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(0.18f, leverFloats);
+            Assert.Contains(1.08f, leverFloats);
+            Assert.Contains(2.10f, leverFloats);
+            Assert.Contains(0.96f, leverFloats);
+            Assert.DoesNotContain(-0.32f, leverFloats);
+            Assert.DoesNotContain(1.65f, leverFloats);
         }
 
         // =========================================================================
@@ -576,7 +605,7 @@ namespace ValheimDeathrun.Tests
                 IsRendererType(mr.DeclaringType) &&
                 (mr.Name == "get_material" || mr.Name == "get_materials" || mr.Name == "set_material" || mr.Name == "set_materials"));
 
-            // 3. Shot 10: LokiPedestal dark lever pivot slot recess + X = 11.68f alignment
+            // 3. Shot 10: LokiPedestal dark forged-iron pivot housing + matte recessed lever slot + X = 13.45f alignment
             TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
             Assert.NotNull(builderType);
             MethodDefinition? createLoki = builderType!.Methods.FirstOrDefault(m => m.Name == "CreateLokiPedestalInstance");
@@ -586,6 +615,47 @@ namespace ValheimDeathrun.Tests
                 .Select(i => (string)i.Operand)
                 .ToHashSet(StringComparer.Ordinal);
             Assert.Contains("Deathrun_LokiPedestal_LeverSlotRecess", lokiStrings);
+            Assert.Contains("Deathrun_LokiPedestal_LeverHousing", lokiStrings);
+
+            var createLokiCalls = createLoki.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<MethodReference>()
+                .ToList();
+            Assert.Contains(createLokiCalls, mr => mr.Name == "set_reflectionProbeUsage");
+
+            MethodDefinition? slotRecessMethod = builderType.Methods.FirstOrDefault(m => m.Name == "EnsureLokiPedestalSlotRecessAssets");
+            Assert.NotNull(slotRecessMethod);
+            var slotRecessStrings = slotRecessMethod!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("_SpecularHighlights", slotRecessStrings);
+            Assert.Contains("_GlossyReflections", slotRecessStrings);
+            Assert.Contains("_SPECULARHIGHLIGHTS_OFF", slotRecessStrings);
+            Assert.Contains("_GLOSSYREFLECTIONS_OFF", slotRecessStrings);
+
+            var slotRecessFloats = slotRecessMethod.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(0.144f, slotRecessFloats);
+            Assert.Contains(0.316f, slotRecessFloats);
+            Assert.Contains(0.204f, slotRecessFloats);
+            Assert.Contains(0.04f, slotRecessFloats);
+            Assert.Contains(0.045f, slotRecessFloats);
+            Assert.Contains(0.055f, slotRecessFloats);
+            Assert.Contains(0.05f, slotRecessFloats);
+
+            MethodDefinition? housingMatMethod = builderType.Methods.FirstOrDefault(m => m.Name == "EnsureLokiPedestalHousingIronMaterial");
+            Assert.NotNull(housingMatMethod);
+            var housingMatStrings = housingMatMethod!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("_Color", housingMatStrings);
+            Assert.Contains("_SpecularHighlights", housingMatStrings);
+            Assert.Contains("_GlossyReflections", housingMatStrings);
+            Assert.Contains("_EMISSION", housingMatStrings);
 
             // 4. Shot 12: Einherjar Hearth-Guard equips Viking melee weapon (AxeBlackMetal/SwordBlackmetal + ShieldBlackmetal)
             //    and DeathrunHudOverlay.ResolveActiveSiegeWave matches server wave (Wave 1/4..4/4)
@@ -612,7 +682,9 @@ namespace ValheimDeathrun.Tests
             Assert.Contains("AxeBlackMetal", guardStrings);
             Assert.Contains("SwordBlackmetal", guardStrings);
             Assert.Contains("ShieldBlackmetal", guardStrings);
-            Assert.DoesNotContain("BowHuntsman", guardStrings);
+            // Dynamic range-aware weapon swap: melee+shield <= 6m, BowHuntsman for > 6m volleys, Hammer while repairing
+            Assert.Contains("BowHuntsman", guardStrings);
+            Assert.Contains("Hammer", guardStrings);
 
             TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
             Assert.NotNull(hudType);
@@ -645,6 +717,110 @@ namespace ValheimDeathrun.Tests
             }
 
             return 0.25f;
+        }
+
+        // =========================================================================
+        // 8. Widened 6.0m Loki Bridge (X=14.0 slabs & shifted rails) + Inward-Facing Lever Yaw
+        // =========================================================================
+
+        [Theory]
+        [InlineData("BifrostRun", 14.90f)]
+        [InlineData("AshlandsForgeRun", 15.50f)]
+        [InlineData("DeepNorthGlacierRun", 15.50f)]
+        [InlineData("MistlandsSpireRun", 16.00f)]
+        [InlineData("SunkenCryptRun", 15.50f)]
+        public void AllFiveGauntlets_WidenedSixMeterLokiBridge_HasOuterFloorSlabs_ShiftedEastRails_AndWideSprintLane(
+            string courseName,
+            float minExpectedEastRailOrWallX)
+        {
+            Assert.Equal(13.45f, DeathrunConstants.UnifiedLokiPedestalX, 3);
+            Assert.Equal(10.95f, DeathrunConstants.LokiWalkwayLaneX, 3);
+
+            string coursesDir = GetDefaultCoursesDir();
+            ParsedBlueprint bp = CourseValidationEngine.ParseBlueprint(
+                File.ReadAllText(Path.Combine(coursesDir, courseName + ".blueprint"), Encoding.UTF8),
+                courseName);
+            CourseSidecarData? sidecar = CourseValidationEngine.ParseSidecarJson(
+                File.ReadAllText(Path.Combine(coursesDir, courseName + ".traps.json"), Encoding.UTF8));
+            Assert.NotNull(sidecar);
+
+            // 1. Widened 3rd outer catwalk floor slab row at X = 14.0, Y = 6.0 matching X = 12.0, Y = 6.0
+            var x12Floors = bp.Pieces
+                .Where(p => Math.Abs(p.PosX - 12.0f) < 0.05f && Math.Abs(p.PosY - 6.0f) < 0.05f)
+                .ToList();
+            var x14Floors = bp.Pieces
+                .Where(p => Math.Abs(p.PosX - 14.0f) < 0.05f && Math.Abs(p.PosY - 6.0f) < 0.05f)
+                .ToList();
+            Assert.NotEmpty(x12Floors);
+            Assert.Equal(x12Floors.Count, x14Floors.Count);
+
+            // 2. Outer support pillars/columns at X = 14.0 (Y = 0, 2, 4) matching X = 12.0
+            var x12Pillars = bp.Pieces
+                .Where(p => Math.Abs(p.PosX - 12.0f) < 0.05f && (Math.Abs(p.PosY) < 0.05f || Math.Abs(p.PosY - 2.0f) < 0.05f || Math.Abs(p.PosY - 4.0f) < 0.05f))
+                .ToList();
+            var x14Pillars = bp.Pieces
+                .Where(p => Math.Abs(p.PosX - 14.0f) < 0.05f && (Math.Abs(p.PosY) < 0.05f || Math.Abs(p.PosY - 2.0f) < 0.05f || Math.Abs(p.PosY - 4.0f) < 0.05f))
+                .ToList();
+            Assert.NotEmpty(x12Pillars);
+            Assert.Equal(x12Pillars.Count, x14Pillars.Count);
+
+            // 3. All outer east rails/walls/torches shifted outward to >= 14.9m (zero legacy 12.8..14.5m east rail obstructions)
+            var eastWallsAndRails = bp.Pieces
+                .Where(p => p.PosX > DeathrunConstants.UnifiedLokiPedestalX &&
+                            p.PosY > 6.0f &&
+                            p.PrefabName.IndexOf("floor", StringComparison.OrdinalIgnoreCase) < 0)
+                .ToList();
+            Assert.NotEmpty(eastWallsAndRails);
+            Assert.All(eastWallsAndRails, p =>
+            {
+                Assert.True(
+                    p.PosX >= 14.90f - 0.01f && p.PosX >= minExpectedEastRailOrWallX - 0.01f,
+                    $"Gauntlet '{courseName}' outer east piece '{p.PrefabName}' at X={p.PosX:0.00} was not shifted to >= {minExpectedEastRailOrWallX:0.00}m.");
+            });
+
+            // 4. >= 3.40m unobstructed sprint highway beside UnifiedLokiPedestalX = 13.45f
+            float westRailInnerFace = string.Equals(courseName, "BifrostRun", StringComparison.OrdinalIgnoreCase)
+                ? 9.20f
+                : 9.00f;
+            float pedestalWestPlinth = DeathrunConstants.UnifiedLokiPedestalX - DeathrunConstants.LokiPedestalEastHalfWidth;
+            Assert.True(
+                pedestalWestPlinth - westRailInnerFace >= 3.40f,
+                $"Gauntlet '{courseName}' sprint lane width {pedestalWestPlinth - westRailInnerFace:0.00}m must be >= 3.40m.");
+
+            // 5. LokiSpawn sits cleanly in the widened walkable sprint lane (never inside a 13.45m pedestal)
+            Assert.InRange(sidecar!.LokiSpawn.X, 10.50f, 11.50f);
+        }
+
+        [Theory]
+        [InlineData(13.45f, 0f, 10.95f, 0f, 180f, -1f, 0f)]     // East catwalk (+X) -> faces West (-X, 180 deg)
+        [InlineData(-13.45f, 0f, -10.95f, 0f, 0f, 1f, 0f)]      // West catwalk (-X) -> faces East (+X, 0 deg)
+        [InlineData(0f, 10f, 0f, 0f, 90f, 0f, -1f)]             // North overlook (+Z) -> faces South (-Z, 90 deg)
+        [InlineData(0f, -10f, 0f, 0f, 270f, 0f, 1f)]            // South overlook (-Z) -> faces North (+Z, 270 deg)
+        [InlineData(5f, 5f, 5f, 5f, 180f, -1f, 0f)]             // Degenerate zero-delta fallback -> faces West (-X, 180 deg)
+        public void DeathrunGroundedMath_ComputePedestalYawFacingWalkway_PointsLocalPlusXDirectlyTowardWalkway(
+            float pedestalX,
+            float pedestalZ,
+            float walkwayX,
+            float walkwayZ,
+            float expectedYawDeg,
+            float expectedDirX,
+            float expectedDirZ)
+        {
+            float yawDeg = DeathrunGroundedMath.ComputePedestalYawFacingWalkway(
+                pedestalX,
+                pedestalZ,
+                walkwayX,
+                walkwayZ);
+
+            Assert.Equal(expectedYawDeg, yawDeg, 2);
+
+            // In Unity left-handed Y-up rotation, R_y(yaw) * local +X (1, 0, 0) = (cos(yaw), 0, -sin(yaw))
+            double rad = yawDeg * (Math.PI / 180.0);
+            float rotatedX = (float)Math.Cos(rad);
+            float rotatedZ = (float)(-Math.Sin(rad));
+
+            Assert.Equal(expectedDirX, rotatedX, 3);
+            Assert.Equal(expectedDirZ, rotatedZ, 3);
         }
 
         private static bool IsPillarLike(string prefabName)

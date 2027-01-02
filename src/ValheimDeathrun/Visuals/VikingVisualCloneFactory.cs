@@ -164,12 +164,52 @@ namespace ValheimDeathrun.Visuals
 
             private bool _hasPose;
             private Vector3 _smoothedPos;
+            private Vector3 _prevSmoothedPos;
             private float _smoothedYaw;
+            private float _smoothedForwardSpeed;
+            private float _smoothedSidewaySpeed;
+            private float _smoothedTurnSpeed;
             private float _animPhase;
+            private float _cycleOffset01;
+            private float _strideCadence = 1.0f;
+            private float _actionCooldownDuration = 0.55f;
+            private float _repairCadenceSec = 0.65f;
+            private bool _wasMoving;
+            private int _swingJitterCounter;
             private float _actionCooldown;
             private float _repairSwingTimer;
             private float _emoteCooldown;
             private byte _prevActionFlags;
+
+            internal void InitializeDesyncProfile(int botId)
+            {
+                DeathrunBotNavMath.ComputeBotAnimDesyncProfile(
+                    botId,
+                    out _cycleOffset01,
+                    out _strideCadence,
+                    out _actionCooldownDuration,
+                    out _repairCadenceSec);
+
+                _animPhase = _cycleOffset01 * (Mathf.PI * 2f);
+
+                if (IsRealPlayerMesh && Animator != null && Animator.isActiveAndEnabled)
+                {
+                    Animator.speed = _strideCadence;
+                    AnimatorStateInfo st = Animator.GetCurrentAnimatorStateInfo(0);
+                    if (st.fullPathHash != 0)
+                    {
+                        Animator.Play(st.fullPathHash, 0, _cycleOffset01);
+                        Animator.Update(0f);
+                    }
+                }
+            }
+
+            private float NextSwingJitterFactor()
+            {
+                _swingJitterCounter++;
+                double frac = (((unchecked((uint)((BotId * 31) + _swingJitterCounter)) + 1.0) * 0.6180339887498949) % 1.0);
+                return 0.88f + ((float)frac * 0.24f);
+            }
 
             private LineRenderer _grappleRope;
             private Vector3? _grappleAnchorOverride;
@@ -224,19 +264,45 @@ namespace ValheimDeathrun.Visuals
                 if (!_hasPose || (pos - _smoothedPos).sqrMagnitude > 225f)
                 {
                     _smoothedPos = pos;
+                    _prevSmoothedPos = pos;
                     _smoothedYaw = yawDeg;
                     prevYaw = yawDeg;
+                    _smoothedForwardSpeed = 0f;
+                    _smoothedSidewaySpeed = 0f;
+                    _smoothedTurnSpeed = 0f;
                     _hasPose = true;
                 }
                 else
                 {
+                    _prevSmoothedPos = _smoothedPos;
                     float blend = Mathf.Clamp01(safeDt * 14f);
                     _smoothedPos = Vector3.Lerp(_smoothedPos, pos, blend);
                     _smoothedYaw = Mathf.LerpAngle(_smoothedYaw, yawDeg, blend);
                 }
 
                 float yawDeltaRad = Mathf.DeltaAngle(prevYaw, _smoothedYaw) * Mathf.Deg2Rad;
-                float turnSpeed = safeDt > 0.0001f ? Mathf.Clamp(yawDeltaRad / safeDt, -4f, 4f) : 0f;
+                float rawTurnSpeed = safeDt > 0.0001f ? Mathf.Clamp(yawDeltaRad / safeDt, -4f, 4f) : 0f;
+
+                float safeSpeed = float.IsNaN(speed) || float.IsInfinity(speed)
+                    ? 0f
+                    : Mathf.Clamp(speed, -10f, 10f);
+
+                Vector3 horizDisp = _smoothedPos - _prevSmoothedPos;
+                horizDisp.y = 0f;
+                Vector3 worldVel = safeDt > 0.0001f ? (horizDisp / safeDt) : Vector3.zero;
+                Vector3 localVel = Quaternion.Euler(0f, -_smoothedYaw, 0f) * worldVel;
+                float targetForward = localVel.z;
+                float targetSideway = localVel.x;
+                if (worldVel.sqrMagnitude < 0.04f && Mathf.Abs(safeSpeed) > 0.35f)
+                {
+                    targetForward = safeSpeed;
+                    targetSideway = 0f;
+                }
+
+                float damp = 1f - Mathf.Exp(-12f * safeDt);
+                _smoothedForwardSpeed = Mathf.Lerp(_smoothedForwardSpeed, Mathf.Clamp(targetForward, -10f, 10f), damp);
+                _smoothedSidewaySpeed = Mathf.Lerp(_smoothedSidewaySpeed, Mathf.Clamp(targetSideway, -10f, 10f), damp);
+                _smoothedTurnSpeed = Mathf.Lerp(_smoothedTurnSpeed, rawTurnSpeed, damp);
 
                 bool jumping = (actionFlags & ActionFlagJumping) != 0;
                 bool attacking = (actionFlags & ActionFlagAttacking) != 0;
@@ -246,6 +312,7 @@ namespace ValheimDeathrun.Visuals
                 bool emoteChallenge = (actionFlags & ActionFlagEmoteChallenge) != 0;
                 bool bombThrow = (actionFlags & ActionFlagBombThrow) != 0;
                 bool interacting = (actionFlags & ActionFlagInteracting) != 0;
+                bool inWater = !grappling && _smoothedPos.y <= DeathrunBotNavMath.ShallowWaterTriggerY;
 
                 bool wasJumping = (_prevActionFlags & ActionFlagJumping) != 0;
                 bool wasAttacking = (_prevActionFlags & ActionFlagAttacking) != 0;
@@ -255,7 +322,7 @@ namespace ValheimDeathrun.Visuals
                 bool wasLaugh = (_prevActionFlags & ActionFlagEmoteLaugh) != 0;
                 bool wasChallenge = (_prevActionFlags & ActionFlagEmoteChallenge) != 0;
 
-                _animPhase += safeDt * (grappling ? 4.2f : 3.0f);
+                _animPhase += safeDt * (grappling ? 4.2f : (3.0f * _strideCadence));
                 float grapplePitch = grappling ? 16f : 0f;
 
                 Root.transform.position = _smoothedPos;
@@ -278,29 +345,41 @@ namespace ValheimDeathrun.Visuals
                         Animator.fireEvents = false;
                     }
 
+                    Animator.speed = _strideCadence;
+
+                    bool isMovingNow = (Mathf.Abs(_smoothedForwardSpeed) + Mathf.Abs(_smoothedSidewaySpeed)) > 0.35f;
+                    if (isMovingNow && !_wasMoving)
+                    {
+                        AnimatorStateInfo st = Animator.GetCurrentAnimatorStateInfo(0);
+                        if (st.fullPathHash != 0)
+                        {
+                            Animator.Play(st.fullPathHash, 0, _cycleOffset01);
+                            Animator.Update(0f);
+                        }
+                    }
+
+                    _wasMoving = isMovingNow;
+
                     HashSet<int> valid = EnsureAnimatorParams(this);
-                    float safeSpeed = float.IsNaN(speed) || float.IsInfinity(speed)
-                        ? 0f
-                        : Mathf.Clamp(speed, -10f, 10f);
 
                     if (valid.Contains(HashForwardSpeed))
                     {
-                        Animator.SetFloat(HashForwardSpeed, safeSpeed);
+                        Animator.SetFloat(HashForwardSpeed, _smoothedForwardSpeed);
                     }
 
                     if (valid.Contains(HashSidewaySpeed))
                     {
-                        Animator.SetFloat(HashSidewaySpeed, 0f);
+                        Animator.SetFloat(HashSidewaySpeed, _smoothedSidewaySpeed);
                     }
 
                     if (valid.Contains(HashTurnSpeed))
                     {
-                        Animator.SetFloat(HashTurnSpeed, turnSpeed);
+                        Animator.SetFloat(HashTurnSpeed, _smoothedTurnSpeed);
                     }
 
                     if (valid.Contains(HashOnGround))
                     {
-                        Animator.SetBool(HashOnGround, !jumping && !grappling);
+                        Animator.SetBool(HashOnGround, !jumping && !grappling && !inWater);
                     }
 
                     if (valid.Contains(HashGrappling))
@@ -310,7 +389,7 @@ namespace ValheimDeathrun.Visuals
 
                     if (valid.Contains(HashInWater))
                     {
-                        Animator.SetBool(HashInWater, false);
+                        Animator.SetBool(HashInWater, inWater);
                     }
 
                     if (valid.Contains(HashCrouching))
@@ -330,14 +409,14 @@ namespace ValheimDeathrun.Visuals
                         Animator.SetFloat(HashStateF, _smoothedStateF);
                     }
 
-                    if (jumping && !wasJumping && !grappling && valid.Contains(HashJump))
+                    if (jumping && !wasJumping && !grappling && !inWater && valid.Contains(HashJump))
                     {
                         Animator.SetTrigger(HashJump);
                     }
 
                     if (attacking && (!wasAttacking || _actionCooldown <= 0f))
                     {
-                        _actionCooldown = 0.55f;
+                        _actionCooldown = _actionCooldownDuration * NextSwingJitterFactor();
                         int trigger = ResolveAttackTrigger(valid);
                         if (trigger != 0 && valid.Contains(trigger))
                         {
@@ -364,7 +443,7 @@ namespace ValheimDeathrun.Visuals
                         _repairSwingTimer -= safeDt;
                         if (_repairSwingTimer <= 0f)
                         {
-                            _repairSwingTimer = 0.65f;
+                            _repairSwingTimer = _repairCadenceSec * NextSwingJitterFactor();
                             int repairTrigger = valid.Contains(HashSwingHammer) ? HashSwingHammer : HashSwingLongsword0;
                             if (valid.Contains(repairTrigger))
                             {
@@ -1118,6 +1197,8 @@ namespace ValheimDeathrun.Visuals
                     EnsureAnimatorParams(proxy);
                 }
 
+                proxy.InitializeDesyncProfile(botId);
+
                 if (visEq != null)
                 {
                     if (initial != null)
@@ -1429,6 +1510,7 @@ namespace ValheimDeathrun.Visuals
                 DisplayName = displayName ?? string.Empty
             };
 
+            proxy.InitializeDesyncProfile(botId);
             ActiveProxies.Add(proxy);
             return proxy;
         }

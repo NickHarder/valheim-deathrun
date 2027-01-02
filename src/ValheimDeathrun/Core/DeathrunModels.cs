@@ -3127,6 +3127,84 @@ namespace ValheimDeathrun.Core
             return !float.IsNaN(originY) && !float.IsInfinity(originY) && originY < 20.0f;
         }
 
+        /// <summary>
+        /// Computes the Y-axis yaw (degrees in [0, 360)) so that a <c>deathrun_loki_pedestal</c>
+        /// (whose wrought-iron pull lever extends along local <c>+X</c>) rotates its local <c>+X</c>
+        /// vector directly toward the player interaction walkway at (<paramref name="walkwayX"/>, <paramref name="walkwayZ"/>).
+        /// Pure C# (no UnityEngine dependency) using <see cref="Math.Atan2"/>.
+        /// </summary>
+        public static float ComputePedestalYawFacingWalkway(
+            float pedestalX,
+            float pedestalZ,
+            float walkwayX,
+            float walkwayZ)
+        {
+            float dx = walkwayX - pedestalX;
+            float dz = walkwayZ - pedestalZ;
+            if (((dx * dx) + (dz * dz)) < 0.0001f)
+            {
+                dx = -1f;
+                dz = 0f;
+            }
+
+            double deg = Math.Atan2(-dz, dx) * (180.0 / Math.PI);
+            double wrapped = deg % 360.0;
+            if (wrapped < 0.0)
+            {
+                wrapped += 360.0;
+            }
+
+            if (wrapped == 0.0 || wrapped >= 360.0)
+            {
+                wrapped = 0.0;
+            }
+
+            return (float)wrapped;
+        }
+
+        /// <summary>
+        /// Resolves the canonical walkway target point for a Loki pedestal or lever and returns
+        /// the exact inward-facing Y-axis yaw in degrees [0, 360).
+        /// </summary>
+        public static float ComputePedestalYawForCourse(
+            bool isBuiltInGauntlet,
+            float pedestalLocalX,
+            float pedestalLocalZ,
+            Vec3Data lokiSpawn)
+        {
+            float walkwayLocalX;
+            float walkwayLocalZ;
+
+            if (isBuiltInGauntlet)
+            {
+                walkwayLocalX = DeathrunConstants.LokiWalkwayLaneX;
+                walkwayLocalZ = pedestalLocalZ;
+            }
+            else if (Math.Abs(pedestalLocalX) > 2.5f)
+            {
+                float signX = pedestalLocalX >= 0f ? 1f : -1f;
+                walkwayLocalX = pedestalLocalX - (signX * 2.5f);
+                walkwayLocalZ = pedestalLocalZ;
+            }
+            else
+            {
+                float spawnDx = lokiSpawn.X - pedestalLocalX;
+                float spawnDz = lokiSpawn.Z - pedestalLocalZ;
+                if (((spawnDx * spawnDx) + (spawnDz * spawnDz)) > 0.25f)
+                {
+                    walkwayLocalX = lokiSpawn.X;
+                    walkwayLocalZ = lokiSpawn.Z;
+                }
+                else
+                {
+                    walkwayLocalX = 0f;
+                    walkwayLocalZ = 0f;
+                }
+            }
+
+            return ComputePedestalYawFacingWalkway(pedestalLocalX, pedestalLocalZ, walkwayLocalX, walkwayLocalZ);
+        }
+
         public static bool IsForbiddenCoastalBiomeName(string biomeName)
         {
             if (string.IsNullOrWhiteSpace(biomeName))
@@ -4143,6 +4221,216 @@ namespace ValheimDeathrun.Core
 
         public const float ShallowWaterTriggerY = 29.8f;
         public const float ShallowWaterSwimSurfaceY = 29.6f;
+
+        private static readonly float[] ViaductLanePattern = { -1.10f, +1.10f, 0.0f, -0.62f, +0.62f, -1.22f };
+
+        /// <summary>
+        /// Distributes bots cleanly across distinct lateral viaduct lanes clamped safely inside deck guardrails.
+        /// Narrow 4m spans (deckHalfWidth = 2.0m) stay within +/-1.22m (clear of +/-1.95m guardrails),
+        /// while wider 6m decks (deckHalfWidth = 3.0m) expand proportionally up to +/-1.70m.
+        /// </summary>
+        public static float ComputeViaductLaneOffsetX(int botIndex, int totalBots, float deckHalfWidthMeters)
+        {
+            if (totalBots <= 1)
+            {
+                return 0f;
+            }
+
+            float halfWidth = (float.IsNaN(deckHalfWidthMeters) || float.IsInfinity(deckHalfWidthMeters) || deckHalfWidthMeters <= 0f)
+                ? 2.0f
+                : deckHalfWidthMeters;
+
+            float safeHalf = Math.Max(0.4f, halfWidth - 0.68f);
+            float maxLaneLimit = halfWidth <= 2.15f
+                ? Math.Min(safeHalf, 1.22f)
+                : Math.Min(safeHalf, 1.70f);
+
+            int safeIndex = botIndex < 0 ? Math.Abs(botIndex) : botIndex;
+            int slot = safeIndex % ViaductLanePattern.Length;
+            int cycle = safeIndex / ViaductLanePattern.Length;
+
+            float baseLane = ViaductLanePattern[slot];
+            if (cycle > 0)
+            {
+                float subShift = ((cycle % 2 == 1) ? 1f : -1f) * Math.Min(0.18f, 0.09f * cycle);
+                baseLane += subShift;
+            }
+
+            float scale = maxLaneLimit / 1.22f;
+            float scaled = baseLane * scale;
+
+            if (scaled < -maxLaneLimit) return -maxLaneLimit;
+            if (scaled > maxLaneLimit) return maxLaneLimit;
+            return scaled;
+        }
+
+        /// <summary>
+        /// Computes combined personal-space repulsion (&gt;= minSeparationMeters) and predictive overtaking steer
+        /// when a slower or halted neighbor lies ahead within overtakeConeMeters. Zero UnityEngine, zero Queue&lt;T&gt;.
+        /// </summary>
+        public static void ComputePersonalSeparationAndOvertakeSteer(
+            float selfX,
+            float selfZ,
+            float selfVx,
+            float selfVz,
+            float desiredDirX,
+            float desiredDirZ,
+            int selfBotId,
+            IReadOnlyList<(float X, float Z, float Vx, float Vz)> neighbors,
+            out float outDirX,
+            out float outDirZ,
+            float minSeparationMeters = 1.25f,
+            float overtakeConeMeters = 3.8f)
+        {
+            Vec3Data baseDir = NormalizeHorizontal(new Vec3Data(desiredDirX, 0f, desiredDirZ));
+            float baseX = baseDir.X;
+            float baseZ = baseDir.Z;
+
+            if (neighbors == null || neighbors.Count == 0 ||
+                float.IsNaN(selfX) || float.IsInfinity(selfX) ||
+                float.IsNaN(selfZ) || float.IsInfinity(selfZ))
+            {
+                outDirX = baseX;
+                outDirZ = baseZ;
+                return;
+            }
+
+            float minSep = (float.IsNaN(minSeparationMeters) || float.IsInfinity(minSeparationMeters) || minSeparationMeters < 0.2f)
+                ? 1.25f
+                : minSeparationMeters;
+            float cone = (float.IsNaN(overtakeConeMeters) || float.IsInfinity(overtakeConeMeters) || overtakeConeMeters < 0.5f)
+                ? 3.8f
+                : overtakeConeMeters;
+            float repulseRadius = minSep + 0.20f;
+            float repulseRadiusSq = repulseRadius * repulseRadius;
+
+            bool hasBase = (baseX * baseX + baseZ * baseZ) > 1e-6f;
+            // Right perpendicular in Unity XZ plane: forward (0,1) -> right (+1,0)
+            float rightX = hasBase ? baseZ : 1f;
+            float rightZ = hasBase ? -baseX : 0f;
+
+            float tieSign = ((selfBotId & 1) == 0) ? 1f : -1f;
+            float validSelfVx = (float.IsNaN(selfVx) || float.IsInfinity(selfVx)) ? 0f : selfVx;
+            float validSelfVz = (float.IsNaN(selfVz) || float.IsInfinity(selfVz)) ? 0f : selfVz;
+            float selfFwdSpeed = hasBase ? ((validSelfVx * baseX) + (validSelfVz * baseZ)) : 0f;
+
+            float repX = 0f;
+            float repZ = 0f;
+            float overX = 0f;
+            float overZ = 0f;
+
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                (float nx, float nz, float nvx, float nvz) = neighbors[i];
+                if (float.IsNaN(nx) || float.IsInfinity(nx) || float.IsNaN(nz) || float.IsInfinity(nz))
+                {
+                    continue;
+                }
+
+                float dx = selfX - nx;
+                float dz = selfZ - nz;
+                float distSq = (dx * dx) + (dz * dz);
+
+                // 1. Strong inverse-linear personal separation inside (minSeparationMeters + 0.20m)
+                if (distSq < repulseRadiusSq)
+                {
+                    if (distSq < 1e-4f)
+                    {
+                        // Exact overlap: deterministic opposing lateral/tangential tie-break from selfBotId
+                        float angleRad = ((selfBotId & 7) * 0.78539816f) + (tieSign > 0f ? 0f : (float)Math.PI);
+                        float pushX = hasBase ? (rightX * tieSign) : (float)Math.Cos(angleRad);
+                        float pushZ = hasBase ? (rightZ * tieSign) : (float)Math.Sin(angleRad);
+                        repX += pushX * 2.8f;
+                        repZ += pushZ * 2.8f;
+                    }
+                    else
+                    {
+                        float dist = (float)Math.Sqrt(distSq);
+                        float awayX = dx / dist;
+                        float awayZ = dz / dist;
+                        float invLinear = (repulseRadius - dist) / repulseRadius;
+                        float strength = dist < minSep
+                            ? (1.45f + (2.55f * ((minSep - dist) / minSep)))
+                            : (0.95f * invLinear);
+
+                        // Subtle deterministic tangential tie-break prevents head-on deadlocks
+                        float tangX = -awayZ * tieSign;
+                        float tangZ = awayX * tieSign;
+                        repX += (awayX + (tangX * 0.22f)) * strength;
+                        repZ += (awayZ + (tangZ * 0.22f)) * strength;
+                    }
+                }
+
+                // 2. Predictive overtaking steer for slower or halted neighbors ahead
+                if (hasBase && distSq >= (0.4f * 0.4f) && distSq <= (cone * cone))
+                {
+                    float dist = (float)Math.Sqrt(distSq);
+                    float toNx = nx - selfX;
+                    float toNz = nz - selfZ;
+                    float fwdDot = ((toNx * baseX) + (toNz * baseZ)) / dist;
+
+                    if (fwdDot > 0.55f)
+                    {
+                        float lateral = (toNx * rightX) + (toNz * rightZ);
+                        float absLat = Math.Abs(lateral);
+                        if (absLat < 1.15f)
+                        {
+                            float validNvx = (float.IsNaN(nvx) || float.IsInfinity(nvx)) ? 0f : nvx;
+                            float validNvz = (float.IsNaN(nvz) || float.IsInfinity(nvz)) ? 0f : nvz;
+                            float nFwdSpeed = (validNvx * baseX) + (validNvz * baseZ);
+                            bool slowerOrHalted = (nFwdSpeed <= selfFwdSpeed - 0.15f) || (nFwdSpeed < 1.0f);
+
+                            if (slowerOrHalted)
+                            {
+                                float side = absLat > 0.15f ? (lateral > 0f ? -1f : 1f) : tieSign;
+                                float proximity = 1f - ((dist - 0.4f) / Math.Max(0.1f, cone - 0.4f));
+                                float latFactor = 1f - (absLat / 1.15f);
+                                float overtakeMag = (0.95f + (0.30f * proximity)) * (0.55f + (0.45f * latFactor));
+                                overX += rightX * side * overtakeMag;
+                                overZ += rightZ * side * overtakeMag;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Vec3Data combined = NormalizeHorizontal(new Vec3Data(baseX + repX + overX, 0f, baseZ + repZ + overZ));
+            if (combined.Equals(Vec3Data.Zero))
+            {
+                outDirX = baseX;
+                outDirZ = baseZ;
+                return;
+            }
+
+            outDirX = combined.X;
+            outDirZ = combined.Z;
+        }
+
+        /// <summary>
+        /// Deterministic golden-ratio animation desynchronization profile per botId so crowds never march,
+        /// swing, or repair in robotic lockstep.
+        /// </summary>
+        public static void ComputeBotAnimDesyncProfile(
+            int botId,
+            out float cycleOffset01,
+            out float strideCadence,
+            out float actionJitterSec,
+            out float repairCadenceSec)
+        {
+            double idx = unchecked((uint)botId) + 1.0;
+            double fracCycle = (idx * 0.6180339887498949) % 1.0;   // golden ratio conjugate
+            double fracStride = (idx * 0.7548776662466927) % 1.0;  // plastic ratio conjugate
+            double fracAction = (idx * 0.5698402909980532) % 1.0;
+            double fracRepair = (idx * 0.4142135623730950) % 1.0;  // sqrt(2) - 1
+
+            cycleOffset01 = (float)fracCycle;
+            if (cycleOffset01 < 0f) cycleOffset01 = 0f;
+            if (cycleOffset01 >= 0.9999f) cycleOffset01 = 0.9998f;
+
+            strideCadence = 0.94f + ((float)fracStride * 0.12f);    // [0.94, 1.06]
+            actionJitterSec = 0.48f + ((float)fracAction * 0.18f);  // [0.48, 0.66]
+            repairCadenceSec = 0.56f + ((float)fracRepair * 0.20f); // [0.56, 0.76]
+        }
 
         /// <summary>
         /// Normalizes a horizontal XZ direction vector, discarding Y. Returns Zero for degenerate or non-finite inputs.

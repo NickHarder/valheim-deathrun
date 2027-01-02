@@ -114,9 +114,9 @@ namespace ValheimDeathrun.Core
         public const float OrphanSweepMinX = 2500f;
         public const float OrphanSweepMaxZ = -2500f;
 
-        // Monumental 2.04m Loki pedestal & Siege Aegis Pyre layout invariants (all 5 Gauntlets / all 4 Sieges)
-        public const float UnifiedLokiPedestalX = 11.68f;
-        public const float LokiWalkwayLaneX = 9.85f;
+        // Monumental 2.04m Loki pedestal & Siege Aegis Pyre layout invariants (all 5 widened 6.0m Gauntlets / all 4 Sieges)
+        public const float UnifiedLokiPedestalX = 13.45f;
+        public const float LokiWalkwayLaneX = 10.95f;
         public const float LokiPedestalEastHalfWidth = 0.72f;
         public const float LokiPedestalLeverWestExtent = 1.2554f;
         public const float SiegeAegisPyreOffsetZ = 2.4f;

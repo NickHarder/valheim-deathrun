@@ -7,7 +7,7 @@
     "Z": -46.0
   },
   "LokiSpawn": {
-    "X": 12.0,
+    "X": 10.95,
     "Y": 7.0,
     "Z": -44.0
   },
@@ -32,7 +32,7 @@
       "DisplayName": "Crypt Doorway Troll Snare",
       "Archetype": "TrollSpringTrap",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": -32.0
       },
@@ -53,7 +53,7 @@
       "DisplayName": "Iron-Grate Crypt Drawbridge",
       "Archetype": "DrawbridgeDrop",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": -22.0
       },
@@ -74,7 +74,7 @@
       "DisplayName": "Sunken Crypt Boulder Rollers",
       "Archetype": "RollingCrushers",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": -6.0
       },
@@ -95,7 +95,7 @@
       "DisplayName": "Surtling Grate Flame Vents",
       "Archetype": "AshlandsFlameJet",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 16.0
       },
@@ -116,7 +116,7 @@
       "DisplayName": "Final Crypt Gate Rollers",
       "Archetype": "RollingCrushers",
       "LeverOffset": {
-        "X": 11.68,
+        "X": 13.45,
         "Y": 6.8,
         "Z": 34.0
       },

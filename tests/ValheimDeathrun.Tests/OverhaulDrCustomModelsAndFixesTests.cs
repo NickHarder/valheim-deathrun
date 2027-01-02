@@ -462,7 +462,7 @@ namespace ValheimDeathrun.Tests
                     Math.Abs(p.PosZ - z) < 0.05f);
                 Assert.Contains(bifrostBp.Pieces, p =>
                     string.Equals(p.PrefabName, "stone_wall_1x1", StringComparison.OrdinalIgnoreCase) &&
-                    Math.Abs(p.PosX - 13.3f) < 0.05f &&
+                    Math.Abs(p.PosX - 15.3f) < 0.05f &&
                     Math.Abs(p.PosZ - z) < 0.05f);
                 Assert.Contains(bifrostBp.Pieces, p =>
                     string.Equals(p.PrefabName, "wood_beam", StringComparison.OrdinalIgnoreCase) &&
@@ -470,7 +470,7 @@ namespace ValheimDeathrun.Tests
                     Math.Abs(p.PosZ - z) < 0.05f);
                 Assert.Contains(bifrostBp.Pieces, p =>
                     string.Equals(p.PrefabName, "wood_beam", StringComparison.OrdinalIgnoreCase) &&
-                    Math.Abs(p.PosX - 12.9f) < 0.05f &&
+                    Math.Abs(p.PosX - 14.9f) < 0.05f &&
                     Math.Abs(p.PosZ - z) < 0.05f);
             }
 

@@ -201,6 +201,22 @@ namespace ValheimDeathrun.Arena
 
         internal static string ResolvePrefabAlias(string prefabName) => ResolveCoursePrefabName(prefabName);
 
+        private static ZNetScene _cachedPrefabNetScene;
+        private static readonly Dictionary<string, GameObject> ResolvedCoursePrefabCache =
+            new Dictionary<string, GameObject>(64, StringComparer.Ordinal);
+
+        private sealed class CachedBuiltInCourseEntry
+        {
+            public ParsedBlueprint Blueprint;
+            public CourseSidecarData SidecarTemplate;
+        }
+
+        private static readonly Dictionary<string, CachedBuiltInCourseEntry> BuiltInCourseCache =
+            new Dictionary<string, CachedBuiltInCourseEntry>(16, StringComparer.OrdinalIgnoreCase);
+
+        private static readonly Dictionary<string, string> EmbeddedResourceTextCache =
+            new Dictionary<string, string>(32, StringComparer.OrdinalIgnoreCase);
+
         internal static GameObject ResolveCoursePrefab(string prefabName)
         {
             if (string.IsNullOrWhiteSpace(prefabName) || ZNetScene.instance == null)
@@ -208,7 +224,34 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
+            if (!ReferenceEquals(_cachedPrefabNetScene, ZNetScene.instance))
+            {
+                _cachedPrefabNetScene = ZNetScene.instance;
+                ResolvedCoursePrefabCache.Clear();
+            }
+
             string trimmed = prefabName.Trim();
+            if (ResolvedCoursePrefabCache.TryGetValue(trimmed, out GameObject cachedPrefab))
+            {
+                if (cachedPrefab != null)
+                {
+                    return cachedPrefab;
+                }
+
+                ResolvedCoursePrefabCache.Remove(trimmed);
+            }
+
+            GameObject resolved = ResolveCoursePrefabUncached(trimmed);
+            if (resolved != null)
+            {
+                ResolvedCoursePrefabCache[trimmed] = resolved;
+            }
+
+            return resolved;
+        }
+
+        private static GameObject ResolveCoursePrefabUncached(string trimmed)
+        {
             string canonical = ResolveCoursePrefabName(trimmed);
 
             GameObject prefab = ZNetScene.instance.GetPrefab(canonical);
@@ -754,6 +797,14 @@ namespace ValheimDeathrun.Arena
             }
 
             string resolved = ResolveCourseName(courseName);
+            bool allowBuiltInCache = IsBuiltInCourseName(resolved) && !HasCustomCourseOverride(resolved);
+            if (allowBuiltInCache && BuiltInCourseCache.TryGetValue(resolved, out CachedBuiltInCourseEntry cached))
+            {
+                blueprint = cached.Blueprint;
+                sidecar = CloneSidecarData(cached.SidecarTemplate);
+                return true;
+            }
+
             if (!TryGetRawCourseFiles(resolved, out string bpText, out string jsonText))
             {
                 Jotunn.Logger.LogWarning($"[ValheimDeathrun.Course] Course resources not found for '{resolved}'.");
@@ -770,7 +821,187 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
+            if (allowBuiltInCache)
+            {
+                BuiltInCourseCache[resolved] = new CachedBuiltInCourseEntry
+                {
+                    Blueprint = blueprint,
+                    SidecarTemplate = CloneSidecarData(sidecar)
+                };
+            }
+
             return true;
+        }
+
+        private static bool IsBuiltInCourseName(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < BuiltInCourseNames.Length; i++)
+            {
+                if (string.Equals(BuiltInCourseNames[i], courseName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasCustomCourseOverride(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            string sanitized = SanitizeCourseFileKey(courseName);
+            if (RemoteCustomCourses.ContainsKey(courseName) || RemoteCustomCourses.ContainsKey(sanitized))
+            {
+                return true;
+            }
+
+            try
+            {
+                string customDir = CustomCoursesDirectory;
+                if (Directory.Exists(customDir))
+                {
+                    string directBp = Path.Combine(customDir, courseName + ".blueprint");
+                    string directJson = Path.Combine(customDir, courseName + ".traps.json");
+                    if (File.Exists(directBp) && File.Exists(directJson))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore IO probing failures and fall through to embedded cache
+            }
+
+            return false;
+        }
+
+        private static CourseSidecarData CloneSidecarData(CourseSidecarData src)
+        {
+            if (src == null)
+            {
+                return null;
+            }
+
+            var clone = new CourseSidecarData
+            {
+                CourseName = src.CourseName,
+                Mode = src.Mode,
+                RunnerSpawn = src.RunnerSpawn,
+                LokiSpawn = src.LokiSpawn,
+                PortalOffset = src.PortalOffset,
+                ExtractionOffset = src.ExtractionOffset,
+                SpectatorOffset = src.SpectatorOffset
+            };
+
+            if (src.Traps != null)
+            {
+                clone.Traps = new List<TrapStationDef>(src.Traps.Count);
+                for (int i = 0; i < src.Traps.Count; i++)
+                {
+                    TrapStationDef t = src.Traps[i];
+                    if (t == null)
+                    {
+                        continue;
+                    }
+
+                    clone.Traps.Add(new TrapStationDef
+                    {
+                        TrapId = t.TrapId,
+                        DisplayName = t.DisplayName,
+                        Archetype = t.Archetype,
+                        LeverOffset = t.LeverOffset,
+                        EffectOffset = t.EffectOffset,
+                        TriggerRadius = t.TriggerRadius,
+                        TelegraphSec = t.TelegraphSec,
+                        ActiveDurationSec = t.ActiveDurationSec,
+                        CooldownSec = t.CooldownSec,
+                        SingleUsePerRound = t.SingleUsePerRound,
+                        UseSnowRoller = t.UseSnowRoller
+                    });
+                }
+            }
+
+            if (src.GrappleAnchors != null)
+            {
+                clone.GrappleAnchors = new List<GrappleAnchorDef>(src.GrappleAnchors.Count);
+                for (int i = 0; i < src.GrappleAnchors.Count; i++)
+                {
+                    GrappleAnchorDef g = src.GrappleAnchors[i];
+                    if (g == null)
+                    {
+                        continue;
+                    }
+
+                    clone.GrappleAnchors.Add(new GrappleAnchorDef
+                    {
+                        AnchorId = g.AnchorId,
+                        Offset = g.Offset,
+                        PullForce = g.PullForce,
+                        MaxLength = g.MaxLength
+                    });
+                }
+            }
+
+            if (src.IceZones != null)
+            {
+                clone.IceZones = new List<IceZoneDef>(src.IceZones.Count);
+                for (int i = 0; i < src.IceZones.Count; i++)
+                {
+                    IceZoneDef z = src.IceZones[i];
+                    if (z == null)
+                    {
+                        continue;
+                    }
+
+                    clone.IceZones.Add(new IceZoneDef
+                    {
+                        CenterOffset = z.CenterOffset,
+                        HalfExtents = z.HalfExtents
+                    });
+                }
+            }
+
+            if (src.Checkpoints != null)
+            {
+                clone.Checkpoints = new List<CheckpointDef>(src.Checkpoints.Count);
+                for (int i = 0; i < src.Checkpoints.Count; i++)
+                {
+                    CheckpointDef c = src.Checkpoints[i];
+                    if (c == null)
+                    {
+                        continue;
+                    }
+
+                    clone.Checkpoints.Add(new CheckpointDef
+                    {
+                        CheckpointIndex = c.CheckpointIndex,
+                        Offset = c.Offset,
+                        Radius = c.Radius
+                    });
+                }
+            }
+
+            if (src.Waypoints != null)
+            {
+                clone.Waypoints = new List<Vec3Data>(src.Waypoints);
+            }
+
+            if (src.SiegeSpawnPoints != null)
+            {
+                clone.SiegeSpawnPoints = new List<Vec3Data>(src.SiegeSpawnPoints);
+            }
+
+            return clone;
         }
 
         // --------------------------------------------------------------------
@@ -3818,20 +4049,24 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
             bool isBuiltInGauntlet = DeathrunConstants.IsBuiltInGauntletCourse(sidecar.CourseName);
-            // Local +X 3D wrought-iron pull lever rotated 180 deg around Y faces cleanly -X inward across
-            // Loki's timber/stone bridge deck toward the viaduct roadway!
-            Quaternion faceViaduct = Quaternion.Euler(0f, 180f, 0f);
 
-            // Unified monumental pedestal alignment across ALL 5 built-in Gauntlets at X=11.68m:
-            // +X edge at 12.40m gives >= 0.40m clean clearance from BifrostRun's X=12.9m rail
-            // and 0.60m clearance from the pushed-out East walls on the other 4 Gauntlets, while the
-            // -X lever tip at 10.425m leaves >= 1.22m unobstructed walkway.
+            // Unified monumental pedestal alignment across ALL 5 widened 6.0m built-in Gauntlets at X=13.45m:
+            // +X plinth edge at 14.17m gives >= 0.63m clean clearance from BifrostRun's X=14.9m rail
+            // and 0.83m clearance from the pushed-out East walls on the other 4 Gauntlets, while the
+            // slim west edge at 12.73m leaves >= 3.53m unobstructed sprint highway (lever tip at 12.195m).
             float commandX = isBuiltInGauntlet ? DeathrunConstants.UnifiedLokiPedestalX : 11.30f;
-            Vector3 commandPos = origin + new Vector3(commandX, 6.33f, sidecar.LokiSpawn.Z + 2.20f);
+            float commandZ = sidecar.LokiSpawn.Z + 2.20f;
+            float commandYaw = DeathrunGroundedMath.ComputePedestalYawForCourse(
+                isBuiltInGauntlet,
+                commandX,
+                commandZ,
+                sidecar.LokiSpawn);
+            Quaternion commandRot = Quaternion.Euler(0f, commandYaw, 0f);
+            Vector3 commandPos = origin + new Vector3(commandX, 6.33f, commandZ);
             GameObject commandPedestal = DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
                 root,
                 commandPos,
-                faceViaduct,
+                commandRot,
                 Vector3.one,
                 "Deathrun_LokiPedestal_Command");
 
@@ -3844,8 +4079,8 @@ namespace ValheimDeathrun.Arena
                 }
 
                 BoxCollider cmdCol = commandPedestal.AddComponent<BoxCollider>();
-                cmdCol.center = new Vector3(-0.20f, 1.05f, 0f);
-                cmdCol.size = new Vector3(1.65f, 2.15f, 1.35f);
+                cmdCol.center = new Vector3(+0.18f, 1.05f, 0f);
+                cmdCol.size = new Vector3(1.08f, 2.10f, 0.96f);
 
                 commandPedestal.AddComponent<LokiCommandPedestalInteractable>();
 
@@ -3868,15 +4103,22 @@ namespace ValheimDeathrun.Arena
                     }
 
                     float trapPedestalX = isBuiltInGauntlet ? DeathrunConstants.UnifiedLokiPedestalX : trap.LeverOffset.X;
+                    float trapPedestalZ = trap.LeverOffset.Z;
+                    float trapYaw = DeathrunGroundedMath.ComputePedestalYawForCourse(
+                        isBuiltInGauntlet,
+                        trapPedestalX,
+                        trapPedestalZ,
+                        sidecar.LokiSpawn);
+                    Quaternion trapRot = Quaternion.Euler(0f, trapYaw, 0f);
                     Vector3 pedestalPos = origin + new Vector3(
                         trapPedestalX,
                         trap.LeverOffset.Y - 0.50f,
-                        trap.LeverOffset.Z);
+                        trapPedestalZ);
 
                     GameObject trapPedestal = DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
                         root,
                         pedestalPos,
-                        faceViaduct,
+                        trapRot,
                         Vector3.one,
                         "Deathrun_LokiPedestal_Trap_" + i);
 
@@ -4929,6 +5171,16 @@ namespace ValheimDeathrun.Arena
 
         private static string ReadEmbeddedResourceText(string fileName)
         {
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return null;
+            }
+
+            if (EmbeddedResourceTextCache.TryGetValue(fileName, out string cachedText))
+            {
+                return cachedText;
+            }
+
             Assembly asm = typeof(DeathrunCourseManager).Assembly;
             string expectedName = EmbeddedResourcePrefix + fileName;
 
@@ -4952,11 +5204,19 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
+            string text;
             using (stream)
             using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
-                return reader.ReadToEnd();
+                text = reader.ReadToEnd();
             }
+
+            if (!string.IsNullOrEmpty(text))
+            {
+                EmbeddedResourceTextCache[fileName] = text;
+            }
+
+            return text;
         }
 
         private static Quaternion NormalizeQuaternion(float x, float y, float z, float w)

@@ -607,6 +607,7 @@ namespace ValheimDeathrun.Arena
             public int TrapId;
             public TrapStationDef Def;
             public Vector3 LeverWorldPos;
+            public float LeverYawDeg;
             public Vector3 EffectWorldPos;
             public LokiTrapLever Lever;
             public GameObject TelegraphBeacon;
@@ -1046,6 +1047,7 @@ namespace ValheimDeathrun.Arena
                     TrapId = i,
                     Def = def,
                     LeverWorldPos = ResolveLeverWorldPos(course, def, origin),
+                    LeverYawDeg = ResolveLeverYawDeg(course, def),
                     EffectWorldPos = origin + new Vector3(def.EffectOffset.X, def.EffectOffset.Y, def.EffectOffset.Z)
                 };
 
@@ -1092,6 +1094,7 @@ namespace ValheimDeathrun.Arena
                     TrapId = i,
                     Def = def,
                     LeverWorldPos = ResolveLeverWorldPos(sidecar, def, origin),
+                    LeverYawDeg = ResolveLeverYawDeg(sidecar, def),
                     EffectWorldPos = origin + new Vector3(def.EffectOffset.X, def.EffectOffset.Y, def.EffectOffset.Z)
                 };
 
@@ -1441,12 +1444,24 @@ namespace ValheimDeathrun.Arena
             float localX = def.LeverOffset.X;
             if (course != null && DeathrunConstants.IsBuiltInGauntletCourse(course.CourseName))
             {
-                // Seat all 5 built-in Gauntlets' Loki trap levers at unified X=11.68m so monumental
-                // r=0.72m plinths clear East rails/walls by >= 0.40m while leaving >= 1.22m walkway.
+                // Seat all 5 widened 6.0m built-in Gauntlets' Loki trap levers at unified X=13.45m so monumental
+                // r=0.72m plinths clear East rails/walls by >= 0.63m while leaving >= 3.53m sprint highway.
                 localX = DeathrunConstants.UnifiedLokiPedestalX;
             }
 
             return origin + new Vector3(localX, def.LeverOffset.Y, def.LeverOffset.Z);
+        }
+
+        private static float ResolveLeverYawDeg(CourseSidecarData course, TrapStationDef def)
+        {
+            bool isBuiltInGauntlet = course != null && DeathrunConstants.IsBuiltInGauntletCourse(course.CourseName);
+            float localX = isBuiltInGauntlet ? DeathrunConstants.UnifiedLokiPedestalX : def.LeverOffset.X;
+            Vec3Data lokiSpawn = course != null ? course.LokiSpawn : Vec3Data.Zero;
+            return DeathrunGroundedMath.ComputePedestalYawForCourse(
+                isBuiltInGauntlet,
+                localX,
+                def.LeverOffset.Z,
+                lokiSpawn);
         }
 
         private static LokiTrapLever SpawnLeverObject(TrapRuntimeStation station)
@@ -1460,11 +1475,12 @@ namespace ValheimDeathrun.Arena
             }
 
             leverObj.transform.position = station.LeverWorldPos - new Vector3(0f, 0.55f, 0f);
+            leverObj.transform.rotation = Quaternion.Euler(0f, station.LeverYawDeg, 0f);
             leverObj.transform.localScale = Vector3.one;
 
             BoxCollider col = leverObj.AddComponent<BoxCollider>();
-            col.center = new Vector3(-0.32f, 1.05f, 0f);
-            col.size = new Vector3(1.65f, 2.15f, 1.35f);
+            col.center = new Vector3(+0.18f, 1.05f, 0f);
+            col.size = new Vector3(1.08f, 2.10f, 0.96f);
 
             LokiTrapLever lever = leverObj.AddComponent<LokiTrapLever>();
             lever.TrapId = station.TrapId;

@@ -1597,7 +1597,29 @@ namespace ValheimDeathrun.Arena
 
         private static bool TryHideIfInFootprint(GameObject go, Vector3 origin, float halfX, float halfZ)
         {
-            if (go == null || !go.activeSelf)
+            if (go == null)
+            {
+                return false;
+            }
+
+            // Fast-path raw XZ squared distance check BEFORE touching activeInHierarchy or GetComponentInParent
+            Vector3 pos = go.transform.position;
+            float dx = pos.x - origin.x;
+            float dz = pos.z - origin.z;
+            float clearingRadiusSq = (halfX * halfX) + (halfZ * halfZ);
+            if (((dx * dx) + (dz * dz)) > clearingRadiusSq)
+            {
+                return false;
+            }
+
+            if (Mathf.Abs(dx) > halfX ||
+                Mathf.Abs(dz) > halfZ ||
+                Mathf.Abs(pos.y - origin.y) > 24f)
+            {
+                return false;
+            }
+
+            if (!go.activeInHierarchy || !go.activeSelf)
             {
                 return false;
             }
@@ -1608,7 +1630,7 @@ namespace ValheimDeathrun.Arena
                 return false;
             }
 
-            ZNetView nview = go.GetComponent<ZNetView>();
+            ZNetView nview = go.GetComponentInParent<ZNetView>();
             if (nview != null && nview.IsValid())
             {
                 ZDO zdo = nview.GetZDO();
@@ -1618,18 +1640,10 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
-            Vector3 pos = go.transform.position;
-            if (Mathf.Abs(pos.x - origin.x) <= halfX &&
-                Mathf.Abs(pos.z - origin.z) <= halfZ &&
-                Mathf.Abs(pos.y - origin.y) <= 24f)
-            {
-                go.SetActive(false);
-                HiddenFoliageObjects.Add(go);
-                HiddenFoliageInstanceIds.Add(instanceId);
-                return true;
-            }
-
-            return false;
+            go.SetActive(false);
+            HiddenFoliageObjects.Add(go);
+            HiddenFoliageInstanceIds.Add(instanceId);
+            return true;
         }
     }
 }
