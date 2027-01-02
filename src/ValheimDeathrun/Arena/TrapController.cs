@@ -211,7 +211,9 @@ namespace ValheimDeathrun.Arena
 
             string cleanName = DeathrunHudOverlay.FormatTrapDisplayName(string.IsNullOrEmpty(DisplayName) ? TrapKey : DisplayName);
             string cleanArchetype = DeathrunHudOverlay.FormatTrapDisplayName(Archetype.ToString());
-            return $"{cleanName} [{cleanArchetype}]\nStatus: {status}\n[<color=yellow><b>E</b></color>] or [<color=yellow><b>L</b></color>] Activate Trap";
+            string actionKey = DeathrunConfig.GetActionKeyLabel();
+            string raw = $"{cleanName} [{cleanArchetype}]\nStatus: {status}\n[<color=yellow><b>$KEY_Use</b></color>] or [<color=yellow><b>{actionKey}</b></color>] Activate Trap";
+            return DeathrunConfig.LocalizeHoverText(raw);
         }
 
         public string GetHoverName() => string.IsNullOrEmpty(DisplayName) ? "Loki Rune Lever" : DisplayName;
@@ -1437,11 +1439,11 @@ namespace ValheimDeathrun.Arena
         private static Vector3 ResolveLeverWorldPos(CourseSidecarData course, TrapStationDef def, Vector3 origin)
         {
             float localX = def.LeverOffset.X;
-            if (course != null && string.Equals(course.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase))
+            if (course != null && DeathrunConstants.IsBuiltInGauntletCourse(course.CourseName))
             {
-                // Seat BifrostRun Loki trap levers cleanly inward at X=11.98m so the monumental
-                // r=0.72m plinth sits 100% flush on the wood_floor planks with zero railing clip.
-                localX = 11.98f;
+                // Seat all 5 built-in Gauntlets' Loki trap levers at unified X=11.68m so monumental
+                // r=0.72m plinths clear East rails/walls by >= 0.40m while leaving >= 1.22m walkway.
+                localX = DeathrunConstants.UnifiedLokiPedestalX;
             }
 
             return origin + new Vector3(localX, def.LeverOffset.Y, def.LeverOffset.Z);

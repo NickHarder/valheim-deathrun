@@ -4,6 +4,7 @@ using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
 using ValheimDeathrun.Arena;
+using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.UI;
 
@@ -241,8 +242,11 @@ namespace ValheimDeathrun.Camera
                     RefreshTargetLabel();
                 }
 
-                // Cycle living targets on [;] or LMB
-                if (Input.GetKeyDown(KeyCode.Semicolon) || Input.GetMouseButtonDown(0))
+                // Cycle living targets on [SecondaryKey] (default ;) or LMB
+                KeyCode secondaryKey = DeathrunConfig.SecondaryKey != null
+                    ? DeathrunConfig.SecondaryKey.Value
+                    : KeyCode.Semicolon;
+                if (Input.GetKeyDown(secondaryKey) || Input.GetMouseButtonDown(0))
                 {
                     if (Targets.Count > 0)
                     {

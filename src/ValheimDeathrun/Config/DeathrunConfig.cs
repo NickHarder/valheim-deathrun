@@ -1,3 +1,4 @@
+using System;
 using BepInEx.Configuration;
 using UnityEngine;
 using ValheimDeathrun.Core;
@@ -15,6 +16,61 @@ namespace ValheimDeathrun.Config
         public static ConfigEntry<KeyCode> ScoreboardKey { get; private set; }
         public static ConfigEntry<KeyCode> ActionKey { get; private set; }
         public static ConfigEntry<KeyCode> SecondaryKey { get; private set; }
+
+        /// <summary>
+        /// Formats a Unity <see cref="KeyCode"/> into a concise, player-facing keycap string
+        /// (e.g., <see cref="KeyCode.Semicolon"/> -&gt; ";", <see cref="KeyCode.Alpha1"/> -&gt; "1").
+        /// </summary>
+        public static string FormatKeyCode(KeyCode key)
+        {
+            return DeathrunKeyLabelHelper.FormatUnityKeyCodeInt((int)key, key.ToString());
+        }
+
+        public static string GetMenuKeyLabel() =>
+            FormatKeyCode(MenuKey != null ? MenuKey.Value : KeyCode.F8);
+
+        public static string GetScoreboardKeyLabel() =>
+            FormatKeyCode(ScoreboardKey != null ? ScoreboardKey.Value : KeyCode.F9);
+
+        public static string GetActionKeyLabel() =>
+            FormatKeyCode(ActionKey != null ? ActionKey.Value : KeyCode.L);
+
+        public static string GetSecondaryKeyLabel() =>
+            FormatKeyCode(SecondaryKey != null ? SecondaryKey.Value : KeyCode.Semicolon);
+
+        public static string GetUseKeyLabel()
+        {
+            if (Localization.instance != null)
+            {
+                string localized = Localization.instance.Localize("$KEY_Use");
+                if (!string.IsNullOrWhiteSpace(localized) &&
+                    localized.IndexOf("$KEY_Use", StringComparison.Ordinal) < 0)
+                {
+                    return localized.Trim();
+                }
+            }
+
+            return "E";
+        }
+
+        /// <summary>
+        /// Resolves Valheim's <c>$KEY_Use</c> localization token in Hoverable prompts safely,
+        /// falling back to <c>"E"</c> when <see cref="Localization.instance"/> is unavailable.
+        /// </summary>
+        public static string LocalizeHoverText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+            {
+                return string.Empty;
+            }
+
+            string resolved = Localization.instance != null
+                ? Localization.instance.Localize(raw)
+                : raw.Replace("$KEY_Use", "E");
+            return resolved.IndexOf("$KEY_Use", StringComparison.Ordinal) >= 0
+                ? resolved.Replace("$KEY_Use", "E")
+                : resolved;
+        }
 
         // UI Scaling
         public static ConfigEntry<float> UiScale { get; private set; }

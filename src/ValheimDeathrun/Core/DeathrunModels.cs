@@ -4503,17 +4503,86 @@ namespace ValheimDeathrun.Core
     }
 
     /// <summary>
+    /// Pure-C# key label formatter shared by <c>DeathrunConfig.FormatKeyCode</c> and headless xUnit tests.
+    /// Converts Unity KeyCode integer values into concise, player-facing keycaps (e.g. 59 / Semicolon -> ";").
+    /// </summary>
+    public static class DeathrunKeyLabelHelper
+    {
+        public static string FormatUnityKeyCodeInt(int keyCode, string fallbackName)
+        {
+            switch (keyCode)
+            {
+                case 59: return ";";   // KeyCode.Semicolon
+                case 44: return ",";   // KeyCode.Comma
+                case 46: return ".";   // KeyCode.Period
+                case 47: return "/";   // KeyCode.Slash
+                case 92: return "\\";  // KeyCode.Backslash
+                case 91: return "[";   // KeyCode.LeftBracket
+                case 93: return "]";   // KeyCode.RightBracket
+                case 45: return "-";   // KeyCode.Minus
+                case 61: return "=";   // KeyCode.Equals
+                case 39: return "'";   // KeyCode.Quote
+                case 96: return "`";   // KeyCode.BackQuote
+                case 13: return "Enter"; // KeyCode.Return
+                case 27: return "Esc";   // KeyCode.Escape
+                case 32: return "Space"; // KeyCode.Space
+                case 9: return "Tab";    // KeyCode.Tab
+                case 323: return "LMB";  // KeyCode.Mouse0
+                case 324: return "RMB";  // KeyCode.Mouse1
+                case 325: return "MMB";  // KeyCode.Mouse2
+                case 303:
+                case 304: return "Shift"; // RightShift / LeftShift
+                case 305:
+                case 306: return "Ctrl";  // RightControl / LeftControl
+                case 307:
+                case 308: return "Alt";   // RightAlt / LeftAlt
+                case 48: return "0";   // Alpha0
+                case 49: return "1";   // Alpha1
+                case 50: return "2";   // Alpha2
+                case 51: return "3";   // Alpha3
+                case 52: return "4";   // Alpha4
+                case 53: return "5";   // Alpha5
+                case 54: return "6";   // Alpha6
+                case 55: return "7";   // Alpha7
+                case 56: return "8";   // Alpha8
+                case 57: return "9";   // Alpha9
+                case 256: return "Num0";
+                case 257: return "Num1";
+                case 258: return "Num2";
+                case 259: return "Num3";
+                case 260: return "Num4";
+                case 261: return "Num5";
+                case 262: return "Num6";
+                case 263: return "Num7";
+                case 264: return "Num8";
+                case 265: return "Num9";
+                default:
+                    return string.IsNullOrWhiteSpace(fallbackName) ? "?" : fallbackName;
+            }
+        }
+    }
+
+    /// <summary>
     /// Pure-C# 3-second newcomer mode/role objective cue formatter shared by DeathrunHudOverlay
     /// and headless xUnit tests. Returns a crisp 1-line role + objective + primary hotkey cue
     /// across all 5 Deathrun submodes and roles.
     /// </summary>
     public static class DeathrunHudObjectiveHelper
     {
-        public static string FormatRoleObjectiveCue(DeathrunGameMode mode, DeathrunRole role)
+        public static string FormatRoleObjectiveCue(
+            DeathrunGameMode mode,
+            DeathrunRole role,
+            string actionKey = "L",
+            string secondaryKey = ";",
+            string useKey = "E")
         {
+            string act = string.IsNullOrWhiteSpace(actionKey) ? "L" : actionKey;
+            string sec = string.IsNullOrWhiteSpace(secondaryKey) ? ";" : secondaryKey;
+            string use = string.IsNullOrWhiteSpace(useKey) ? "E" : useKey;
+
             if (role == DeathrunRole.Spectator)
             {
-                return "SPECTATOR — Orbit rivals [LMB]/[;] or toggle Freecam [RMB] while the round plays out!";
+                return $"SPECTATOR — Orbit rivals [LMB]/[{sec}] or toggle Freecam [RMB] while the round plays out!";
             }
 
             switch (mode)
@@ -4521,45 +4590,46 @@ namespace ValheimDeathrun.Core
                 case DeathrunGameMode.LokisGauntlet:
                     if (role == DeathrunRole.Loki)
                     {
-                        return "LOKI — Trigger deadly viaduct traps [E] / [L] as Runners cross to claim all souls!";
+                        return $"LOKI — Trigger deadly viaduct traps [{use}] / [{act}] as Runners cross to claim all souls!";
                     }
 
-                    return "RUNNER — Dash [L] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
+                    return $"RUNNER — Dash [{act}] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
 
                 case DeathrunGameMode.DraugrSiege:
                     if (role == DeathrunRole.Undead)
                     {
-                        return "UNDEAD — Breach Defender barricades & cycle Undead class [;] before respawning to overrun the Hearth!";
+                        return $"UNDEAD — Breach Defender barricades & cycle Undead class [{sec}] before respawning to overrun the Hearth!";
                     }
 
-                    return "DEFENDER — Fortify barricades with Nails [L], refuel the Hearth Dome Ward [E], & survive all Draugr waves!";
+                    return $"DEFENDER — Fortify barricades with Nails [{act}], refuel the Hearth Dome Ward [{use}], & survive all Draugr waves!";
 
                 case DeathrunGameMode.KnockbackDerby:
-                    return "KNOCKBACK DERBY — Drop MelonBombs [L] & clutch Basalt Pads [;] to blast rivals off the Sea-Coliseum!";
+                    return $"KNOCKBACK DERBY — Drop MelonBombs [{act}] & clutch Basalt Pads [{sec}] to blast rivals off the Sea-Coliseum!";
 
                 case DeathrunGameMode.RunicSpleef:
-                    return "RUNIC SPLEEF — Smash frozen tiles [L] beneath rivals & clutch Basalt [;]! Last Viking above the sea wins!";
+                    return $"RUNIC SPLEEF — Smash frozen tiles [{act}] beneath rivals & clutch Basalt [{sec}]! Last Viking above the sea wins!";
 
                 case DeathrunGameMode.HotPotato:
-                    return "SURTLING HOT POTATO — Tag another Viking [L] or Smoke-Juke [;] before the Surtling Core detonates!";
+                    return $"SURTLING HOT POTATO — Tag another Viking [{act}] or Smoke-Juke [{sec}] before the Surtling Core detonates!";
 
                 default:
-                    return "RUNNER — Dash [L] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
+                    return $"RUNNER — Dash [{act}] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
             }
         }
 
-        public static string FormatFinaleDuelCue(DeathrunFinaleMode finale, int aliveCount)
+        public static string FormatFinaleDuelCue(DeathrunFinaleMode finale, int aliveCount, string useKey = "E")
         {
+            string use = string.IsNullOrWhiteSpace(useKey) ? "E" : useKey;
             switch (finale)
             {
                 case DeathrunFinaleMode.CatapultBasketDuel:
-                    return $"CATAPULT DUEL — Load BombSiege/Stone with [E] & launch over the bastion! • {aliveCount} Duelists Alive";
+                    return $"CATAPULT DUEL — Load BombSiege/Stone with [{use}] & launch over the bastion! • {aliveCount} Duelists Alive";
                 case DeathrunFinaleMode.CrowbarShoveBridge:
                     return $"CROWBAR BRIDGE — Smash your rival off the narrow sea-bridge! • {aliveCount} Duelists Alive";
                 case DeathrunFinaleMode.InstagibArbalest:
                     return $"INSTAGIB ARBALEST — One-shot crossbow duel across the bastion! • {aliveCount} Duelists Alive";
                 case DeathrunFinaleMode.AsksvinSkyJoust:
-                    return $"ASKSVIN SKY JOUST — Mount up [E] & lance your rival off the ledge! • {aliveCount} Duelists Alive";
+                    return $"ASKSVIN SKY JOUST — Mount up [{use}] & lance your rival off the ledge! • {aliveCount} Duelists Alive";
                 case DeathrunFinaleMode.VikingKnifePit:
                 default:
                     return $"VIKING KNIFE PIT — Close-quarters steel duel to the finish! • {aliveCount} Duelists Alive";

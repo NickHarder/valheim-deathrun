@@ -412,6 +412,9 @@ namespace ValheimDeathrun.Arena
         private static Material _fallbackParticleMaterial;
         private static Texture2D _fallbackParticleTexture;
         private static Material _grappleRopeMaterial;
+        private static MaterialPropertyBlock _glacierTileMpb;
+        private static readonly int GlacierTileColorPropId = Shader.PropertyToID("_Color");
+        private static readonly int GlacierTileTintColorPropId = Shader.PropertyToID("_TintColor");
         private static ValkyrieExtractionPortal _activeExtractionPortal;
 
         internal static void DisposeSharedAssets()
@@ -3052,8 +3055,8 @@ namespace ValheimDeathrun.Arena
             }
 
             // 2. Monumental Custom 3D Valkyrie Hearth-Aegis War Pyre centerpiece
-            //    Showcased on a raised stone hearth dais in center courtyard (MeadhallHoldout: Z=+2.6m)
-            //    with safe clearance (zero spawn fire damage!) and balanced warm flame + azure shield shimmer.
+            //    Showcased in center courtyard at Z=+2.4m across ALL 4 Siege arenas — completely clear
+            //    of the Z=+4.0m center roof pillars (1.60m separation) and (0,1,0) defender spawn.
             bool isMeadhallHoldout = string.Equals(sidecar.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
             bool isGroundedSiege = placementKind == DeathrunPlacementKind.OpenWorldHere ||
                                    placementKind == DeathrunPlacementKind.GroundedLand ||
@@ -3061,13 +3064,14 @@ namespace ValheimDeathrun.Arena
                                    origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
             Vector3 hearthCenter = isGroundedSiege ? SnapPropToSurfaceOrGround(origin, 0f) : origin;
 
+            float pyreZ = DeathrunConstants.SiegeAegisPyreOffsetZ;
             Vector3 pyrePos = isMeadhallHoldout
-                ? origin + new Vector3(0f, 0.34f, 2.6f)
-                : hearthCenter + new Vector3(0f, 0.05f, 3.4f);
+                ? origin + new Vector3(0f, 0.34f, pyreZ)
+                : hearthCenter + new Vector3(0f, 0.05f, pyreZ);
             if (isMeadhallHoldout)
             {
-                // Snap cleanly onto the raised stone hearth dais top surface at (0, 0.32, 2.6)
-                pyrePos = SnapPropToSurfaceOrGround(origin + new Vector3(0f, 0.65f, 2.6f), 0.01f, rayUpMeters: 1.4f, rayDownMeters: 4.0f);
+                // Snap cleanly onto the raised stone hearth dais top surface at (0, 0.32, 2.4)
+                pyrePos = SnapPropToSurfaceOrGround(origin + new Vector3(0f, 0.65f, pyreZ), 0.01f, rayUpMeters: 1.4f, rayDownMeters: 4.0f);
             }
             else if (isGroundedSiege)
             {
@@ -3811,14 +3815,16 @@ namespace ValheimDeathrun.Arena
             }
 
             Transform root = EnsureDiegeticDecorRoot(origin);
-            bool isBifrostRun = string.Equals(sidecar.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase);
+            bool isBuiltInGauntlet = DeathrunConstants.IsBuiltInGauntletCourse(sidecar.CourseName);
             // Local +X 3D wrought-iron pull lever rotated 180 deg around Y faces cleanly -X inward across
-            // Loki's timber bridge deck toward the viaduct roadway!
+            // Loki's timber/stone bridge deck toward the viaduct roadway!
             Quaternion faceViaduct = Quaternion.Euler(0f, 180f, 0f);
 
-            // Seat BifrostRun pedestals cleanly inward at X=11.98m with uniform scale = Vector3.one
-            // so the monumental r=0.72m plinth sits 100% flush on the wood_floor planks with zero railing clip!
-            float commandX = isBifrostRun ? 11.98f : 11.30f;
+            // Unified monumental pedestal alignment across ALL 5 built-in Gauntlets at X=11.68m:
+            // +X edge at 12.40m gives >= 0.40m clean clearance from BifrostRun's X=12.9m rail
+            // and 0.60m clearance from the pushed-out East walls on the other 4 Gauntlets, while the
+            // -X lever tip at 10.425m leaves >= 1.22m unobstructed walkway.
+            float commandX = isBuiltInGauntlet ? DeathrunConstants.UnifiedLokiPedestalX : 11.30f;
             Vector3 commandPos = origin + new Vector3(commandX, 6.33f, sidecar.LokiSpawn.Z + 2.20f);
             GameObject commandPedestal = DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
                 root,
@@ -3859,7 +3865,7 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
-                    float trapPedestalX = isBifrostRun ? 11.98f : trap.LeverOffset.X;
+                    float trapPedestalX = isBuiltInGauntlet ? DeathrunConstants.UnifiedLokiPedestalX : trap.LeverOffset.X;
                     Vector3 pedestalPos = origin + new Vector3(
                         trapPedestalX,
                         trap.LeverOffset.Y - 0.50f,
@@ -4134,17 +4140,33 @@ namespace ValheimDeathrun.Arena
                     : new Vector3(1.20f, 0.45f, 1.20f);
 
                 // If falling back to a stone/wood floor prefab, tint pale milky glacier snow/ice
+                // using a reusable MaterialPropertyBlock (ZERO Renderer.material clones across 363 tiles!)
                 if (!isIceCube && !GUIManager.IsHeadless())
                 {
+                    if (_glacierTileMpb == null)
+                    {
+                        _glacierTileMpb = new MaterialPropertyBlock();
+                    }
+
                     Renderer[] renderers = tileObj.GetComponentsInChildren<Renderer>(true);
                     Color glacierTint = new Color(0.93f, 0.98f, 1.0f, 1f);
                     for (int i = 0; i < renderers.Length; i++)
                     {
                         Renderer rend = renderers[i];
-                        if (rend != null && rend.material != null)
+                        if (rend == null)
                         {
-                            rend.material.color = glacierTint;
+                            continue;
                         }
+
+                        Material shared = rend.sharedMaterial;
+                        _glacierTileMpb.Clear();
+                        _glacierTileMpb.SetColor(GlacierTileColorPropId, glacierTint);
+                        if (shared != null && shared.HasProperty(GlacierTileTintColorPropId))
+                        {
+                            _glacierTileMpb.SetColor(GlacierTileTintColorPropId, glacierTint);
+                        }
+
+                        rend.SetPropertyBlock(_glacierTileMpb);
                     }
                 }
             }
@@ -5156,10 +5178,10 @@ namespace ValheimDeathrun.Arena
         {
             int spawned = 0;
 
-            // 1. Raised center-courtyard stone hearth dais beneath deathrun_siege_aegis_pyre (Z = +2.6m)
+            // 1. Raised center-courtyard stone hearth dais beneath deathrun_siege_aegis_pyre (Z = +2.4m)
             SpawnCoursePieceServer(
                 "stone_floor_2x2",
-                origin + new Vector3(0f, 0.32f, 2.6f),
+                origin + new Vector3(0f, 0.32f, DeathrunConstants.SiegeAegisPyreOffsetZ),
                 Quaternion.identity,
                 instanceId,
                 out ZDOID daisId);
@@ -5678,7 +5700,8 @@ namespace ValheimDeathrun.Arena
     {
         public string GetHoverText()
         {
-            return "Valhalla End-Portal\n[<color=yellow><b>E</b></color>] Enter 1v1 Finale Selector";
+            return DeathrunConfig.LocalizeHoverText(
+                "Valhalla End-Portal\n[<color=yellow><b>$KEY_Use</b></color>] Enter 1v1 Finale Selector");
         }
 
         public string GetHoverName() => "Valhalla End-Portal";
@@ -5711,9 +5734,10 @@ namespace ValheimDeathrun.Arena
         public string GetHoverText()
         {
             IsExtractionOpen = DeathrunStateMachine.CurrentPhase == DeathrunPhase.Extraction;
-            return IsExtractionOpen
-                ? "Valkyrie Bifrost Extraction\n[<color=yellow><b>E</b></color>] Extract to Valhalla!"
+            string raw = IsExtractionOpen
+                ? "Valkyrie Bifrost Extraction\n[<color=yellow><b>$KEY_Use</b></color>] Extract to Valhalla!"
                 : "Valkyrie Bifrost Extraction (Sealed until Extraction Phase)";
+            return DeathrunConfig.LocalizeHoverText(raw);
         }
 
         public string GetHoverName() => "Valkyrie Extraction Portal";
@@ -5742,7 +5766,8 @@ namespace ValheimDeathrun.Arena
     {
         public string GetHoverText()
         {
-            return "Meadhall Arsenal Resupply Crate\n[<color=yellow><b>E</b></color>] Resupply Siege Kit & Arrows";
+            return DeathrunConfig.LocalizeHoverText(
+                "Meadhall Arsenal Resupply Crate\n[<color=yellow><b>$KEY_Use</b></color>] Resupply Siege Kit & Arrows");
         }
 
         public string GetHoverName() => "Arsenal Resupply Crate";
@@ -5788,7 +5813,8 @@ namespace ValheimDeathrun.Arena
 
         public string GetHoverText()
         {
-            return $"{GetHoverName()}\n[<color=yellow><b>E</b></color>] Collect Powerup";
+            return DeathrunConfig.LocalizeHoverText(
+                $"{GetHoverName()}\n[<color=yellow><b>$KEY_Use</b></color>] Collect Powerup");
         }
 
         public string GetHoverName()

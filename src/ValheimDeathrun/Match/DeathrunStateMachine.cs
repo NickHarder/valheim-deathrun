@@ -740,10 +740,11 @@ namespace ValheimDeathrun.Match
                     DeathrunCourseManager.SetArenaEnvironment("Clear");
                 }
 
+                string useKey = DeathrunConfig.GetUseKeyLabel();
                 string fortifyToast = DeathrunCourseManager.IsOpenWorldSiegeActive
                     ? "OPEN-WORLD SIEGE! Defend your base! World structures are protected — fortify with barricades!"
                     : (bal.EnableSiegeShieldGeneratorDome
-                        ? "FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([E] Refuel / [Shift+E] Overcharge)!"
+                        ? $"FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([{useKey}] Refuel / [Shift+{useKey}] Overcharge)!"
                         : "FORTIFY THE MEADHALL! Place barricades before the Draugr horde arrives!");
                 NotifyLocalBannerAndToast(fortifyToast);
             }
@@ -1159,9 +1160,11 @@ namespace ValheimDeathrun.Match
             {
                 RoundElapsedSec = 0f;
                 EnterPhaseServer(DeathrunPhase.DerbyActive, bal.DerbyDurationSec);
+                string actionKey = DeathrunConfig.GetActionKeyLabel();
+                string useKey = DeathrunConfig.GetUseKeyLabel();
                 string derbyStartToast = bal.EnableAsksvinLavaRodeoMutator
-                    ? "ASKSVIN LAVA RODEO! MOUNT ASKSVINS [E], DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!"
-                    : "SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!";
+                    ? $"ASKSVIN LAVA RODEO! MOUNT ASKSVINS [{useKey}], DROP MELONBOMBS [{actionKey}] & KNOCK RIVALS INTO THE LAVA!"
+                    : $"SKATE! DROP MELONBOMBS [{actionKey}] & KNOCK RIVALS INTO THE LAVA!";
                 NotifyLocalBannerAndToast(derbyStartToast);
                 return;
             }
@@ -1218,7 +1221,9 @@ namespace ValheimDeathrun.Match
             {
                 RoundElapsedSec = 0f;
                 EnterPhaseServer(DeathrunPhase.DerbyActive, bal.DerbyDurationSec);
-                NotifyLocalBannerAndToast("RUNIC SPLEEF! TILES CRUMBLE IN 0.55s — [L] FROST-PICK CHISEL | [;] BASALT SAVE!");
+                string actionKey = DeathrunConfig.GetActionKeyLabel();
+                string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+                NotifyLocalBannerAndToast($"RUNIC SPLEEF! TILES CRUMBLE IN 0.55s — [{actionKey}] FROST-PICK CHISEL | [{secKey}] BASALT SAVE!");
                 return;
             }
 
@@ -1332,7 +1337,9 @@ namespace ValheimDeathrun.Match
                 }
 
                 _hotPotatoSyncTimerSec = HotPotatoSyncIntervalSec;
-                NotifyLocalBannerAndToast("HOT POTATO! PASS THE CURSED CORE [L] BEFORE DETONATION! CLEAN RUNNERS: [;] SMOKE JUKE!");
+                string actionKey = DeathrunConfig.GetActionKeyLabel();
+                string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+                NotifyLocalBannerAndToast($"HOT POTATO! PASS THE CURSED CORE [{actionKey}] BEFORE DETONATION! CLEAN RUNNERS: [{secKey}] SMOKE JUKE!");
                 return;
             }
 
@@ -1899,6 +1906,33 @@ namespace ValheimDeathrun.Match
                     {
                         DeathrunRpcBus.SendTrapTriggerRequest(TrapController.GetTrapKey(trapId));
                     }
+                    else if (TrapController.TryFindNearestPedestalTrap(
+                        localPlayer.transform.position,
+                        4.2f,
+                        out int nearTrapId,
+                        out string nearName,
+                        out bool nearReady,
+                        out bool nearActive,
+                        out bool nearSpent,
+                        out float nearCd))
+                    {
+                        if (nearReady)
+                        {
+                            DeathrunRpcBus.SendTrapTriggerRequest(TrapController.GetTrapKey(nearTrapId));
+                        }
+                        else if (nearActive)
+                        {
+                            ShowLocalMessage(localPlayer, $"{nearName} is already active!");
+                        }
+                        else if (nearSpent)
+                        {
+                            ShowLocalMessage(localPlayer, $"{nearName} is spent for this round.");
+                        }
+                        else if (nearCd > 0.05f)
+                        {
+                            ShowLocalMessage(localPlayer, $"{nearName} cooling down ({nearCd:0.0}s).");
+                        }
+                    }
                 }
             }
             else if (CurrentMode == DeathrunGameMode.DraugrSiege && LocalRole == DeathrunRole.Survivor)
@@ -1949,7 +1983,8 @@ namespace ValheimDeathrun.Match
             {
                 if (!IsLocalHotPotatoHolder)
                 {
-                    ShowLocalMessage(localPlayer, "You are clean — press [;] for Smoke Juke when chased!");
+                    string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+                    ShowLocalMessage(localPlayer, $"You are clean — press [{secKey}] for Smoke Juke when chased!");
                     return;
                 }
 
@@ -1989,7 +2024,8 @@ namespace ValheimDeathrun.Match
             {
                 if (IsLocalHotPotatoHolder)
                 {
-                    ShowLocalMessage(localPlayer, "Core holders cannot Smoke Juke — press [L] to PASS!");
+                    string actionKey = DeathrunConfig.GetActionKeyLabel();
+                    ShowLocalMessage(localPlayer, $"Core holders cannot Smoke Juke — press [{actionKey}] to PASS!");
                     return;
                 }
 
@@ -2084,6 +2120,10 @@ namespace ValheimDeathrun.Match
 
         private static void UpdateContextualReticleHint(Player localPlayer)
         {
+            string actionKey = DeathrunConfig.GetActionKeyLabel();
+            string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+            string useKey = DeathrunConfig.GetUseKeyLabel();
+
             if (CurrentMode == DeathrunGameMode.LokisGauntlet)
             {
                 if (LocalRole == DeathrunRole.Runner)
@@ -2117,7 +2157,7 @@ namespace ValheimDeathrun.Match
 
                     if (hasGrappleHint)
                     {
-                        DeathrunHudOverlay.SetReticleHint("[L] GRAPPLE SWING", true);
+                        DeathrunHudOverlay.SetReticleHint($"[{actionKey}] GRAPPLE SWING", true);
                         return;
                     }
                 }
@@ -2136,7 +2176,7 @@ namespace ValheimDeathrun.Match
                     {
                         if (nearReady)
                         {
-                            DeathrunHudOverlay.SetReticleHint($"[L] / [E] FIRE TRAP: {nearName} (READY)", true);
+                            DeathrunHudOverlay.SetReticleHint($"[{actionKey}] / [{useKey}] FIRE TRAP: {nearName} (READY)", true);
                         }
                         else if (nearActive)
                         {
@@ -2157,7 +2197,7 @@ namespace ValheimDeathrun.Match
                     if (TrapController.TryFindAimedLever(localPlayer, 14f, out int trapId))
                     {
                         string disp = TrapController.GetTrapDisplayName(trapId);
-                        DeathrunHudOverlay.SetReticleHint($"[L] / [E] FIRE TRAP: {disp} (READY)", true);
+                        DeathrunHudOverlay.SetReticleHint($"[{actionKey}] / [{useKey}] FIRE TRAP: {disp} (READY)", true);
                         return;
                     }
                 }
@@ -2166,7 +2206,7 @@ namespace ValheimDeathrun.Match
             {
                 if (DeathrunMovementAndGadgets.TryRepairAimedBarricadeLocal(localPlayer, out _))
                 {
-                    DeathrunHudOverlay.SetReticleHint("[L] REPAIR BARRICADE (+80 HP / 8 Nails)", true);
+                    DeathrunHudOverlay.SetReticleHint($"[{actionKey}] REPAIR BARRICADE (+80 HP / 8 Nails)", true);
                     return;
                 }
             }
@@ -2175,7 +2215,7 @@ namespace ValheimDeathrun.Match
             {
                 if (LocalSpleefChiselCooldown <= 0.01f)
                 {
-                    DeathrunHudOverlay.SetReticleHint("[L] FROST-PICK CHISEL | [;] BASALT SAVE", true);
+                    DeathrunHudOverlay.SetReticleHint($"[{actionKey}] FROST-PICK CHISEL | [{secKey}] BASALT SAVE", true);
                     return;
                 }
             }
@@ -2183,13 +2223,13 @@ namespace ValheimDeathrun.Match
             {
                 if (IsLocalHotPotatoHolder)
                 {
-                    DeathrunHudOverlay.SetReticleHint($"[L] PASS CURSED CORE! ({HotPotatoFuseRemaining:0.0}s)", true);
+                    DeathrunHudOverlay.SetReticleHint($"[{actionKey}] PASS CURSED CORE! ({HotPotatoFuseRemaining:0.0}s)", true);
                     return;
                 }
 
                 if (LocalJukeCooldown <= 0.01f && !ClientHotPotatoUsedJukePeerIds.Contains(GetLocalPeerKey()))
                 {
-                    DeathrunHudOverlay.SetReticleHint("[;] SMOKE JUKE READY", true);
+                    DeathrunHudOverlay.SetReticleHint($"[{secKey}] SMOKE JUKE READY", true);
                     return;
                 }
             }
@@ -2351,8 +2391,9 @@ namespace ValheimDeathrun.Match
                         CurrentMode == DeathrunGameMode.DraugrSiege &&
                         (ZNet.instance == null || !ZNet.instance.IsServer()))
                     {
+                        string useKey = DeathrunConfig.GetUseKeyLabel();
                         string fortifyToast = bal.EnableSiegeShieldGeneratorDome
-                            ? "FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([E] Refuel / [Shift+E] Overcharge)!"
+                            ? $"FORTIFY THE MEADHALL! Place barricades & tend the Meadhall Hearth Dome Ward ([{useKey}] Refuel / [Shift+{useKey}] Overcharge)!"
                             : "FORTIFY THE MEADHALL! Place barricades before the Draugr horde arrives!";
                         NotifyLocalBannerAndToast(fortifyToast);
                     }
@@ -2361,20 +2402,23 @@ namespace ValheimDeathrun.Match
                 {
                     if (ZNet.instance == null || !ZNet.instance.IsServer())
                     {
+                        string actionKey = DeathrunConfig.GetActionKeyLabel();
+                        string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+                        string useKey = DeathrunConfig.GetUseKeyLabel();
                         string startToast;
                         if (CurrentMode == DeathrunGameMode.RunicSpleef)
                         {
-                            startToast = "RUNIC SPLEEF! TILES CRUMBLE IN 0.55s — [L] FROST-PICK CHISEL | [;] BASALT SAVE!";
+                            startToast = $"RUNIC SPLEEF! TILES CRUMBLE IN 0.55s — [{actionKey}] FROST-PICK CHISEL | [{secKey}] BASALT SAVE!";
                         }
                         else if (CurrentMode == DeathrunGameMode.HotPotato)
                         {
-                            startToast = "HOT POTATO! PASS THE CURSED CORE [L] BEFORE DETONATION! CLEAN RUNNERS: [;] SMOKE JUKE!";
+                            startToast = $"HOT POTATO! PASS THE CURSED CORE [{actionKey}] BEFORE DETONATION! CLEAN RUNNERS: [{secKey}] SMOKE JUKE!";
                         }
                         else
                         {
                             startToast = bal.EnableAsksvinLavaRodeoMutator
-                                ? "ASKSVIN LAVA RODEO! MOUNT ASKSVINS [E], DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!"
-                                : "SKATE! DROP MELONBOMBS [L] & KNOCK RIVALS INTO THE LAVA!";
+                                ? $"ASKSVIN LAVA RODEO! MOUNT ASKSVINS [{useKey}], DROP MELONBOMBS [{actionKey}] & KNOCK RIVALS INTO THE LAVA!"
+                                : $"SKATE! DROP MELONBOMBS [{actionKey}] & KNOCK RIVALS INTO THE LAVA!";
                         }
 
                         NotifyLocalBannerAndToast(startToast);
@@ -2457,7 +2501,7 @@ namespace ValheimDeathrun.Match
                     if (!GUIManager.IsHeadless())
                     {
                         DeathrunHostMenuModal.Toggle();
-                        return "Toggled ValheimDeathrun [F8] Host & Live Balance Studio menu.";
+                        return $"Toggled ValheimDeathrun [{DeathrunConfig.GetMenuKeyLabel()}] Host & Live Balance Studio menu.";
                     }
                     return "Menu is unavailable on a headless dedicated server.";
                 }

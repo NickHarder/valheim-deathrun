@@ -91,7 +91,8 @@ namespace ValheimDeathrun.UI
         {
             "1. Match Setup",
             "2. Live Balance Studio",
-            "3. Leaderboards & Controls"
+            "3. Leaderboards & Controls",
+            "4. Quick-Start Guide"
         };
 
         private const float VenueReadinessRefreshIntervalSec = 2.0f;
@@ -139,6 +140,7 @@ namespace ValheimDeathrun.UI
         private static Vector2 _setupScroll;
         private static Vector2 _balanceScroll;
         private static Vector2 _leaderboardScroll;
+        private static Vector2 _guideScroll;
 
         // 2.0s throttled live venue readiness cache (zero per-frame scans in OnGUI)
         private static float _lastVenueReadinessRefreshTime = -999f;
@@ -395,8 +397,11 @@ namespace ValheimDeathrun.UI
                     case 1:
                         DrawBalanceStudioTab();
                         break;
-                    default:
+                    case 2:
                         DrawLeaderboardsAndControlsTab();
+                        break;
+                    default:
+                        DrawQuickStartGuideTab();
                         break;
                 }
 
@@ -422,7 +427,8 @@ namespace ValheimDeathrun.UI
             GUI.Label(new Rect(titleRect.x + 1.5f, titleRect.y + 1.5f, titleRect.width, titleRect.height), title, _headerShadowStyle);
             GUI.Label(titleRect, title, _headerStyle);
 
-            if (GUILayout.Button("Close [F8/Esc]", _oakButtonStyle, OptW122H26))
+            string menuKey = DeathrunConfig.GetMenuKeyLabel();
+            if (GUILayout.Button($"Close [{menuKey}/Esc]", _oakButtonStyle, OptW122H26))
             {
                 Close();
             }
@@ -944,15 +950,81 @@ namespace ValheimDeathrun.UI
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("4 Conflict-Free Default Hotkeys (Zero Overlap With PropHunt / TTT / Flood)", _subHeaderStyle);
 
-            string menuKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value : KeyCode.F8);
-            string scoreKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.ScoreboardKey != null ? DeathrunConfig.ScoreboardKey.Value : KeyCode.F9);
-            string actionKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.ActionKey != null ? DeathrunConfig.ActionKey.Value : KeyCode.L);
-            string secondaryKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value : KeyCode.Semicolon);
+            string menuKey = DeathrunConfig.GetMenuKeyLabel();
+            string scoreKey = DeathrunConfig.GetScoreboardKeyLabel();
+            string actionKey = DeathrunConfig.GetActionKeyLabel();
+            string secondaryKey = DeathrunConfig.GetSecondaryKeyLabel();
+            string useKey = DeathrunConfig.GetUseKeyLabel();
 
-            DrawHotkeyLine($"[{menuKey}]", "Host Setup & Live Balance Studio Modal (this menu)");
+            DrawHotkeyLine($"[{menuKey}]", "Host Setup, Live Balance Studio & Quick-Start Guide (this menu)");
             DrawHotkeyLine($"[{scoreKey}]", "Toggle Live Match Scoreboard & Speedrun Splits overlay");
-            DrawHotkeyLine($"[{actionKey}]", "Primary Action — Runner Grapple | Loki quick-fire trap | Siege repair (+80 HP / 8 nails) | Derby MelonBomb | Spleef Frost-Pick Chisel | Hot Potato pass Core");
-            DrawHotkeyLine($"[{secondaryKey}]", "Secondary Action — Spectator orbit cycle (LMB/;) & Freecam (RMB) | Siege Undead class cycle | Derby & Spleef clutch Basalt pad | Hot Potato Smoke Juke Dash");
+            DrawHotkeyLine($"[{actionKey}]", "Primary Action — Runner Grapple | Loki quick-fire trap (crosshair or 4.2m pedestal proximity) | Siege repair (+80 HP / 8 nails) | Derby MelonBomb | Spleef Frost-Pick Chisel | Hot Potato pass Core");
+            DrawHotkeyLine($"[{secondaryKey}]", $"Secondary Action — Spectator orbit cycle (LMB/{secondaryKey}) & Freecam (RMB) | Siege Undead class cycle | Derby & Spleef clutch Basalt pad | Hot Potato Smoke Juke Dash");
+            DrawHotkeyLine($"[{useKey}]", "Interact — Pull Loki Trap Levers | Stoke Siege Aegis Pyre & Refuel Hearth Dome | Ride Asksvin | Enter Valhalla Finale / Extraction Portals");
+            GUILayout.EndVertical();
+
+            GUILayout.EndScrollView();
+        }
+
+        private static void DrawQuickStartGuideTab()
+        {
+            string menuKey = DeathrunConfig.GetMenuKeyLabel();
+            string scoreKey = DeathrunConfig.GetScoreboardKeyLabel();
+            string actionKey = DeathrunConfig.GetActionKeyLabel();
+            string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+            string useKey = DeathrunConfig.GetUseKeyLabel();
+
+            _guideScroll = GUILayout.BeginScrollView(_guideScroll, OptExpandHeight);
+
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Loki's Gauntlet — Trap Levers & Overhead Grapple Lanterns", _subHeaderStyle);
+            GUILayout.Label(
+                $"• Runners sprint across 5 coastal viaducts, dodging 6 trap archetypes to reach the Valhalla Finale Portal ({useKey}).\n" +
+                $"• Overhead glowing grapple lanterns span open chasms: aim toward a lantern and press [{actionKey}] to swing across, or tap [{secKey}] to throw a clutch Basalt Pad.\n" +
+                $"• Loki patrols the elevated East catwalk: pull any monumental lever pedestal with [{useKey}] or quick-fire via crosshair / 4.2m proximity with [{actionKey}].",
+                _mutedLabelStyle);
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6f);
+
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Draugr Barricade Siege — Aegis Pyre Stoking & Hearth Defense", _subHeaderStyle);
+            GUILayout.Label(
+                $"• Fortify the courtyard with barricades using Nails, and aim at damaged planks with [{actionKey}] to repair (+80 HP / 8 Nails).\n" +
+                $"• Stoke the courtyard Valkyrie Aegis Pyre with [{useKey}] (-15 Nails -> +15% Integrity) and refuel the Hearth Dome Ward ([{useKey}] / [Shift+{useKey}] Overcharge).\n" +
+                $"• Fallen Defenders return as Undead: cycle classes with [{secKey}]. When Extraction opens, sprint to the Bifrost Beacon and press [{useKey}]!",
+                _mutedLabelStyle);
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6f);
+
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Runic Spleef & Knockback Derby — Crumbling Tiers & Basalt Saves", _subHeaderStyle);
+            GUILayout.Label(
+                $"• Runic Spleef: stepped-on frozen tiles crumble in 0.55s across multi-tier arenas (or ocean glacier floes). Press [{actionKey}] for Frost-Pick Chisel to shatter tiles ahead of rivals!\n" +
+                $"• Knockback Derby: drop MelonBombs with [{actionKey}] to chain cross-blasts across Ice (1-hit) & Ashstone (2-hit) tiles, collect powerups ([{useKey}]), and ride Asksvins ([{useKey}]) during Lava Rodeo.\n" +
+                $"• Falling over open water? Tap [{secKey}] to deploy an emergency Basalt Pad underneath your feet!",
+                _mutedLabelStyle);
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6f);
+
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Surtling Hot Potato — Cursed Core Pass & Smoke Juke", _subHeaderStyle);
+            GUILayout.Label(
+                $"• Core Holders gain +18% sprint speed while the fuse burns down — close within 4.2m of another Viking and press [{actionKey}] to pass the Cursed Core!\n" +
+                $"• Clean Runners can evade incoming holders by pressing [{secKey}] for a burst Smoke Juke Dash (resets each fuse cycle).",
+                _mutedLabelStyle);
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6f);
+
+            GUILayout.BeginVertical(_sectionStyle);
+            GUILayout.Label("Spectator Camera & Match Shortcuts", _subHeaderStyle);
+            GUILayout.Label(
+                $"• Spectators: press [LMB] or [{secKey}] to orbit living rivals, [RMB] or WASD for 6-DOF Freecam, and scroll to zoom.\n" +
+                $"• Press [{menuKey}] anytime to open this studio, [{scoreKey}] for live standings/PB splits, or type '/dr help' in chat.",
+                _mutedLabelStyle);
             GUILayout.EndVertical();
 
             GUILayout.EndScrollView();

@@ -388,13 +388,10 @@ blackmarble_floor;Building;20;0;-18;0;0;0;1
 blackmarble_floor;Building;22;0;-16;0;0;0;1
 blackmarble_floor;Building;22;0;-18;0;0;0;1
 // Extraction Gate, Courtyard Lighting & Biome Accent Props (11 pieces)
-darkwood_gate;Building;0;1;-28;0;0;0;1
 piece_dvergr_lantern;Furniture;-3;1;-26;0;0;0;1
 piece_dvergr_lantern;Furniture;3;1;-26;0;0;0;1
 piece_dvergr_lantern;Furniture;-6;1;-4;0;0;0;1
 piece_dvergr_lantern;Furniture;6;1;-4;0;0;0;1
-piece_dvergr_lantern;Furniture;-6;1;4;0;0;0;1
-piece_dvergr_lantern;Furniture;6;1;4;0;0;0;1
 blackmarble_arch;Building;0;4;-9;0;0;0;1
 blackmarble_arch;Building;0;4;9;0;0;0;1
 blackmarble_arch;Building;-11;4;0;0;0.7071068;0;0.7071068

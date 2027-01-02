@@ -114,6 +114,26 @@ namespace ValheimDeathrun.Core
         public const float OrphanSweepMinX = 2500f;
         public const float OrphanSweepMaxZ = -2500f;
 
+        // Monumental 2.04m Loki pedestal & Siege Aegis Pyre layout invariants (all 5 Gauntlets / all 4 Sieges)
+        public const float UnifiedLokiPedestalX = 11.68f;
+        public const float LokiPedestalEastHalfWidth = 0.72f;
+        public const float LokiPedestalLeverWestExtent = 1.2554f;
+        public const float SiegeAegisPyreOffsetZ = 2.4f;
+
+        public static bool IsBuiltInGauntletCourse(string courseName)
+        {
+            if (string.IsNullOrWhiteSpace(courseName))
+            {
+                return false;
+            }
+
+            return string.Equals(courseName, "BifrostRun", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "AshlandsForgeRun", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "DeepNorthGlacierRun", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "MistlandsSpireRun", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(courseName, "SunkenCryptRun", StringComparison.OrdinalIgnoreCase);
+        }
+
         public const string ChatCommandPrefix = "/dr";
         public const string ConsoleCommandPrefix = "dr_";
     }

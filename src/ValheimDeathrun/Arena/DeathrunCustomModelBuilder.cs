@@ -7,6 +7,7 @@ using System.Text;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.Rendering;
+using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
 
@@ -335,7 +336,8 @@ namespace ValheimDeathrun.Arena
         {
             if (TrapController.TryFindNearestReadyTrap(transform.position, out _, out string readyName))
             {
-                return $"Loki Master Trap Pedestal\nNext Ready: <color=#55FF77>{readyName}</color>\n[<color=yellow><b>E</b></color>] Pull Master Lever";
+                string raw = $"Loki Master Trap Pedestal\nNext Ready: <color=#55FF77>{readyName}</color>\n[<color=yellow><b>$KEY_Use</b></color>] Pull Master Lever";
+                return DeathrunConfig.LocalizeHoverText(raw);
             }
 
             return "Loki Master Trap Pedestal\n<color=#FF9933>All Viaduct Traps Cooling Down</color>";
@@ -517,7 +519,8 @@ namespace ValheimDeathrun.Arena
                 return $"Valkyrie Aegis Pyre ({pct}% Integrity)\n<color=#88FFAA>Aegis Flame Burning Strong</color>";
             }
 
-            return $"Valkyrie Aegis Pyre ({pct}% Integrity)\n[<color=yellow><b>E</b></color>] Stoke Aegis Pyre (-{StokeNailCost} Nails -> +15% Integrity)";
+            string raw = $"Valkyrie Aegis Pyre ({pct}% Integrity)\n[<color=yellow><b>$KEY_Use</b></color>] Stoke Aegis Pyre (-{StokeNailCost} Nails -> +15% Integrity)";
+            return DeathrunConfig.LocalizeHoverText(raw);
         }
 
         public string GetHoverName() => "Valkyrie Aegis Pyre";

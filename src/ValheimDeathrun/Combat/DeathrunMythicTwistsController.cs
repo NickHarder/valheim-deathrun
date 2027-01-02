@@ -42,12 +42,13 @@ namespace ValheimDeathrun.Combat
             int maxFuel = _generator != null && _generator.m_maxFuel > 0 ? _generator.m_maxFuel : 10;
 
             string overchargeLine = fuel >= 4f
-                ? "[<color=yellow><b>Shift+E</b></color>] Overcharge Shockwave (-3 Fuel)"
+                ? "[<color=yellow><b>Shift+$KEY_Use</b></color>] Overcharge Shockwave (-3 Fuel)"
                 : "<color=#AAAAAA>Overcharge Shockwave (Requires 4+ Fuel)</color>";
 
-            return $"Meadhall Dome Ward ({fuel:0.#}/{maxFuel} Fuel)\n" +
-                   $"[<color=yellow><b>E</b></color>] Refuel Dome Ward (-{cfg.SiegeShieldRefuelNailCost} Nails)\n" +
-                   overchargeLine;
+            string raw = $"Meadhall Dome Ward ({fuel:0.#}/{maxFuel} Fuel)\n" +
+                         $"[<color=yellow><b>$KEY_Use</b></color>] Refuel Dome Ward (-{cfg.SiegeShieldRefuelNailCost} Nails)\n" +
+                         overchargeLine;
+            return DeathrunConfig.LocalizeHoverText(raw);
         }
 
         public string GetHoverName() => "Meadhall Dome Ward";

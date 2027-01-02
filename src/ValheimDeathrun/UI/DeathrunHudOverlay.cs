@@ -151,6 +151,9 @@ namespace ValheimDeathrun.UI
         private static string _cachedSubPotatoHolderName = string.Empty;
         private static bool _cachedSubPotatoJukeReady;
         private static int _cachedSubPotatoCycle = -1;
+        private static string _cachedSubActionKey = string.Empty;
+        private static string _cachedSubSecKey = string.Empty;
+        private static string _cachedSubUseKey = string.Empty;
         private static string _cachedSubCueText = string.Empty;
 
         private static bool _cachedSpecCamActive;
@@ -163,6 +166,7 @@ namespace ValheimDeathrun.UI
         private static KeyCode _cachedScoreKey = KeyCode.None;
         private static KeyCode _cachedActionKey = KeyCode.None;
         private static KeyCode _cachedSecondaryKey = KeyCode.None;
+        private static string _cachedHotkeyUseKey = string.Empty;
         private static DeathrunGameMode _cachedHotkeyMode = (DeathrunGameMode)(-1);
         private static DeathrunPhase _cachedHotkeyPhase = (DeathrunPhase)(-1);
         private static DeathrunRole _cachedHotkeyRole = (DeathrunRole)(-1);
@@ -967,6 +971,9 @@ namespace ValheimDeathrun.UI
 
             string potatoHolderName = mode == DeathrunGameMode.HotPotato ? ResolveHotPotatoHolderName() : string.Empty;
             bool potatoJukeReady = DeathrunStateMachine.LocalJukeCooldown <= 0.05f && _hotPotatoSmokeJukeReady;
+            string actionKey = DeathrunConfig.GetActionKeyLabel();
+            string secKey = DeathrunConfig.GetSecondaryKeyLabel();
+            string useKey = DeathrunConfig.GetUseKeyLabel();
 
             if (mode == _cachedSubMode &&
                 phase == _cachedSubPhase &&
@@ -990,6 +997,9 @@ namespace ValheimDeathrun.UI
                 localIsPotatoHolder == _cachedSubPotatoHolder &&
                 potatoJukeReady == _cachedSubPotatoJukeReady &&
                 _hotPotatoCycleIndex == _cachedSubPotatoCycle &&
+                string.Equals(actionKey, _cachedSubActionKey, StringComparison.Ordinal) &&
+                string.Equals(secKey, _cachedSubSecKey, StringComparison.Ordinal) &&
+                string.Equals(useKey, _cachedSubUseKey, StringComparison.Ordinal) &&
                 string.Equals(potatoHolderName, _cachedSubPotatoHolderName, StringComparison.Ordinal) &&
                 !string.IsNullOrEmpty(_cachedSubCueText))
             {
@@ -1019,6 +1029,9 @@ namespace ValheimDeathrun.UI
             _cachedSubPotatoHolderName = potatoHolderName;
             _cachedSubPotatoJukeReady = potatoJukeReady;
             _cachedSubPotatoCycle = _hotPotatoCycleIndex;
+            _cachedSubActionKey = actionKey;
+            _cachedSubSecKey = secKey;
+            _cachedSubUseKey = useKey;
 
             // Surface DeathrunHudObjectiveHelper.FormatRoleObjectiveCue during Lobby, Prep, RoundEnd, and Spectator
             if (role == DeathrunRole.Spectator ||
@@ -1026,7 +1039,7 @@ namespace ValheimDeathrun.UI
                 phase == DeathrunPhase.Prep ||
                 phase == DeathrunPhase.RoundEnd)
             {
-                _cachedSubCueText = DeathrunHudObjectiveHelper.FormatRoleObjectiveCue(mode, role);
+                _cachedSubCueText = DeathrunHudObjectiveHelper.FormatRoleObjectiveCue(mode, role, actionKey, secKey, useKey);
                 return;
             }
 
@@ -1041,7 +1054,7 @@ namespace ValheimDeathrun.UI
 
             if (phase == DeathrunPhase.FinaleDuel)
             {
-                _cachedSubCueText = DeathrunHudObjectiveHelper.FormatFinaleDuelCue(finale, aliveCount);
+                _cachedSubCueText = DeathrunHudObjectiveHelper.FormatFinaleDuelCue(finale, aliveCount, useKey);
                 return;
             }
 
@@ -1051,8 +1064,8 @@ namespace ValheimDeathrun.UI
                     if (role == DeathrunRole.Undead)
                     {
                         _cachedSubCueText = phase == DeathrunPhase.Extraction
-                            ? $"Undead: {undeadClass} • Stop Extraction! • [;] Cycle Class"
-                            : $"Undead: {undeadClass} • [;] Cycle Class • {aliveCount} Defenders Alive";
+                            ? $"Undead: {undeadClass} • Stop Extraction! • [{secKey}] Cycle Class"
+                            : $"Undead: {undeadClass} • [{secKey}] Cycle Class • {aliveCount} Defenders Alive";
                     }
                     else if (phase == DeathrunPhase.Extraction)
                     {
@@ -1079,26 +1092,26 @@ namespace ValheimDeathrun.UI
 
                 case DeathrunGameMode.KnockbackDerby:
                     _cachedSubCueText = asksvinEnabled
-                        ? $"[L] MelonBombs {availBombs}/{maxBombs} (Rng {blastRange}) • [;] Basalt {basalt} • [E] Ride Asksvin"
-                        : $"[L] MelonBombs {availBombs}/{maxBombs} (Rng {blastRange}) • [;] Basalt {basalt} • {aliveCount} Alive";
+                        ? $"[{actionKey}] MelonBombs {availBombs}/{maxBombs} (Rng {blastRange}) • [{secKey}] Basalt {basalt} • [{useKey}] Ride Asksvin"
+                        : $"[{actionKey}] MelonBombs {availBombs}/{maxBombs} (Rng {blastRange}) • [{secKey}] Basalt {basalt} • {aliveCount} Alive";
                     break;
 
                 case DeathrunGameMode.HotPotato:
                     if (localIsPotatoHolder)
                     {
-                        _cachedSubCueText = $"[L] Pass Cursed Core (4.2m) • +18% Sprint • Cycle #{_hotPotatoCycleIndex + 1}";
+                        _cachedSubCueText = $"[{actionKey}] Pass Cursed Core (4.2m) • +18% Sprint • Cycle #{_hotPotatoCycleIndex + 1}";
                     }
                     else
                     {
                         string jukeState = potatoJukeReady ? "Ready" : "Spent";
-                        _cachedSubCueText = $"[;] Smoke Juke ({jukeState}) • Holder: {potatoHolderName} • {aliveCount} Alive";
+                        _cachedSubCueText = $"[{secKey}] Smoke Juke ({jukeState}) • Holder: {potatoHolderName} • {aliveCount} Alive";
                     }
                     break;
 
                 default:
                     if (role == DeathrunRole.Loki)
                     {
-                        _cachedSubCueText = $"Loki Catwalk • [E]/[L] Fire Traps • {aliveCount} Runners Alive";
+                        _cachedSubCueText = $"Loki Catwalk • [{useKey}]/[{actionKey}] Fire Traps • {aliveCount} Runners Alive";
                     }
                     else
                     {
@@ -1109,11 +1122,11 @@ namespace ValheimDeathrun.UI
                             string deltaStr = delta <= 0f
                                 ? string.Format(CultureInfo.InvariantCulture, "-{0:0.0}s", Mathf.Abs(delta))
                                 : string.Format(CultureInfo.InvariantCulture, "+{0:0.0}s", delta);
-                            _cachedSubCueText = $"CP {localCheckpoint} • {lifeStr} • [L] Grapple • [;] Basalt {basalt} • PB {deltaStr}";
+                            _cachedSubCueText = $"CP {localCheckpoint} • {lifeStr} • [{actionKey}] Grapple • [{secKey}] Basalt {basalt} • PB {deltaStr}";
                         }
                         else
                         {
-                            _cachedSubCueText = $"CP {localCheckpoint} • {lifeStr} • [L] Grapple • [;] Basalt {basalt} • {aliveCount} Alive";
+                            _cachedSubCueText = $"CP {localCheckpoint} • {lifeStr} • [{actionKey}] Grapple • [{secKey}] Basalt {basalt} • {aliveCount} Alive";
                         }
                     }
                     break;
@@ -1346,10 +1359,12 @@ namespace ValheimDeathrun.UI
             bool localIsPotatoHolder = mode == DeathrunGameMode.HotPotato &&
                                        (_hotPotatoLocalIsHolder || DeathrunStateMachine.IsLocalHotPotatoHolder);
 
+            string useStr = DeathrunConfig.GetUseKeyLabel();
             if (menu != _cachedMenuKey ||
                 score != _cachedScoreKey ||
                 action != _cachedActionKey ||
                 secondary != _cachedSecondaryKey ||
+                !string.Equals(useStr, _cachedHotkeyUseKey, StringComparison.Ordinal) ||
                 mode != _cachedHotkeyMode ||
                 phase != _cachedHotkeyPhase ||
                 role != _cachedHotkeyRole ||
@@ -1362,6 +1377,7 @@ namespace ValheimDeathrun.UI
                 _cachedScoreKey = score;
                 _cachedActionKey = action;
                 _cachedSecondaryKey = secondary;
+                _cachedHotkeyUseKey = useStr;
                 _cachedHotkeyMode = mode;
                 _cachedHotkeyPhase = phase;
                 _cachedHotkeyRole = role;
@@ -1393,11 +1409,11 @@ namespace ValheimDeathrun.UI
                             }
                             else if (phase == DeathrunPhase.Extraction)
                             {
-                                _cachedHotkeyStripText = $"[{actionStr}] Repair Palisade  •  [E] Extract  •  [{menuStr}] Menu";
+                                _cachedHotkeyStripText = $"[{actionStr}] Repair Palisade  •  [{useStr}] Extract  •  [{menuStr}] Menu";
                             }
                             else if (domeEnabled)
                             {
-                                _cachedHotkeyStripText = $"[{actionStr}] Repair Palisade  •  [E] Hearth Dome  •  [{menuStr}] Menu";
+                                _cachedHotkeyStripText = $"[{actionStr}] Repair Palisade  •  [{useStr}] Hearth Dome  •  [{menuStr}] Menu";
                             }
                             else
                             {
@@ -1421,7 +1437,7 @@ namespace ValheimDeathrun.UI
 
                         default:
                             _cachedHotkeyStripText = role == DeathrunRole.Loki
-                                ? $"[E]/[{actionStr}] Fire Trap  •  [{menuStr}] Menu  •  [{scoreStr}] Standings"
+                                ? $"[{useStr}]/[{actionStr}] Fire Trap  •  [{menuStr}] Menu  •  [{scoreStr}] Standings"
                                 : $"[{actionStr}] Grapple  •  [{secStr}] Basalt Save  •  [{menuStr}] Menu";
                             break;
                     }
@@ -1763,6 +1779,9 @@ namespace ValheimDeathrun.UI
             _cachedSubPotatoHolderName = string.Empty;
             _cachedSubPotatoJukeReady = false;
             _cachedSubPotatoCycle = -1;
+            _cachedSubActionKey = string.Empty;
+            _cachedSubSecKey = string.Empty;
+            _cachedSubUseKey = string.Empty;
             _cachedSubCueText = string.Empty;
 
             _cachedSpecCamActive = false;
@@ -1775,6 +1794,7 @@ namespace ValheimDeathrun.UI
             _cachedScoreKey = KeyCode.None;
             _cachedActionKey = KeyCode.None;
             _cachedSecondaryKey = KeyCode.None;
+            _cachedHotkeyUseKey = string.Empty;
             _cachedHotkeyMode = (DeathrunGameMode)(-1);
             _cachedHotkeyPhase = (DeathrunPhase)(-1);
             _cachedHotkeyRole = (DeathrunRole)(-1);

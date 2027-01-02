@@ -411,19 +411,12 @@ Piece_grausten_wall_2x2;Building;-26;4;24;0;0.7071068;0;0.7071068
 Piece_grausten_wall_2x2;Building;26;4;24;0;0.7071068;0;0.7071068
 // Flush South Spectator Gallery (supported Y=0..27.5, zero gaps) (46 pieces)
 blackmarble_floor;Building;-6;27.5;-28;0;0;0;1
-blackmarble_floor;Building;-6;27.5;-30;0;0;0;1
 blackmarble_floor;Building;-4;27.5;-28;0;0;0;1
-blackmarble_floor;Building;-4;27.5;-30;0;0;0;1
 blackmarble_floor;Building;-2;27.5;-28;0;0;0;1
-blackmarble_floor;Building;-2;27.5;-30;0;0;0;1
 blackmarble_floor;Building;0;27.5;-28;0;0;0;1
-blackmarble_floor;Building;0;27.5;-30;0;0;0;1
 blackmarble_floor;Building;2;27.5;-28;0;0;0;1
-blackmarble_floor;Building;2;27.5;-30;0;0;0;1
 blackmarble_floor;Building;4;27.5;-28;0;0;0;1
-blackmarble_floor;Building;4;27.5;-30;0;0;0;1
 blackmarble_floor;Building;6;27.5;-28;0;0;0;1
-blackmarble_floor;Building;6;27.5;-30;0;0;0;1
 Piece_grausten_pillarbase_medium;Building;-6;0;-28;0;0;0;1
 Piece_grausten_pillarbase_medium;Building;-6;2;-28;0;0;0;1
 Piece_grausten_pillarbase_medium;Building;-6;4;-28;0;0;0;1
@@ -452,7 +445,3 @@ Piece_grausten_pillarbase_medium;Building;6;20;-28;0;0;0;1
 Piece_grausten_pillarbase_medium;Building;6;22;-28;0;0;0;1
 Piece_grausten_pillarbase_medium;Building;6;24;-28;0;0;0;1
 Piece_grausten_pillarbase_medium;Building;6;26;-28;0;0;0;1
-darkwood_beam;Building;0;28.5;-26.5;0;0;0;1
-darkwood_gate;Building;0;28.5;-30.5;0;0;0;1
-piece_brazierfloor01;Furniture;-4;28.5;-28;0;0;0;1
-piece_brazierfloor01;Furniture;4;28.5;-28;0;0;0;1
