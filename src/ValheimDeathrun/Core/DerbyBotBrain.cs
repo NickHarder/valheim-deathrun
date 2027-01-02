@@ -335,7 +335,23 @@ namespace ValheimDeathrun.Core
             bool basaltAvailable,
             double randomRoll01)
         {
-            if (isCurrentTileIntact || !basaltAvailable || botTier < 2)
+            return EvaluateClutchBasaltSave(
+                isCurrentTileIntact,
+                botTier,
+                basaltAvailable,
+                randomRoll01,
+                isGlacierArchipelago: false);
+        }
+
+        public static bool EvaluateClutchBasaltSave(
+            bool isCurrentTileIntact,
+            int botTier,
+            bool basaltAvailable,
+            double randomRoll01,
+            bool isGlacierArchipelago)
+        {
+            bool eligibleTier = botTier >= 2 || (isGlacierArchipelago && botTier == 0);
+            if (isCurrentTileIntact || !basaltAvailable || !eligibleTier)
             {
                 return false;
             }
@@ -410,7 +426,12 @@ namespace ValheimDeathrun.Core
 
             DerbyGridCell currentCell = grid.GetCell(botTier, safeRow, safeCol);
             bool currentIntact = currentCell != null && !currentCell.IsDestroyed;
-            decision.ShouldClutchBasaltSave = EvaluateClutchBasaltSave(currentIntact, botTier, basaltAvailable, clutchRoll01);
+            decision.ShouldClutchBasaltSave = EvaluateClutchBasaltSave(
+                currentIntact,
+                botTier,
+                basaltAvailable,
+                clutchRoll01,
+                grid.IsGlacierArchipelago);
 
             var powerupGrid = new bool[rows, cols];
             for (int r = 0; r < rows; r++)
@@ -687,7 +708,12 @@ namespace ValheimDeathrun.Core
 
             DerbyGridCell currentCell = grid.GetCell(botTier, safeRow, safeCol);
             bool currentIntact = currentCell != null && !currentCell.IsDestroyed;
-            decision.ShouldClutchBasaltSave = EvaluateClutchBasaltSave(currentIntact, botTier, basaltAvailable, clutchRoll01);
+            decision.ShouldClutchBasaltSave = EvaluateClutchBasaltSave(
+                currentIntact,
+                botTier,
+                basaltAvailable,
+                clutchRoll01,
+                grid.IsGlacierArchipelago);
 
             List<int> candidates = FindReachableIntactTiles(grid, botTier, safeRow, safeCol, SpleefBfsSteps);
             if (candidates.Count == 0)

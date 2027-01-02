@@ -150,6 +150,10 @@ namespace ValheimDeathrun.Match
 
         public static DeathrunMatchAwardsData LatestMatchAwards { get; private set; }
 
+        public const float SiegeAegisPyreMaxHp = 1200f;
+        private static float _siegeAegisPyreHp = SiegeAegisPyreMaxHp;
+        public static int SiegeAegisPyreIntegrityPct { get; private set; } = 100;
+
         // v1.2.0 RunicSpleef & HotPotato Client-Visible Synced State & Events
         public static IReadOnlyList<string> HotPotatoHolderPeerIds => ClientHotPotatoHolderPeerIds;
         public static float HotPotatoFuseRemaining { get; private set; }
@@ -535,6 +539,7 @@ namespace ValheimDeathrun.Match
             PhaseRemainingSec = 0f;
             RoundElapsedSec = 0f;
             ActiveWaveNumber = 1;
+            ResetSiegeAegisPyreState();
             SpectatingTargetName = string.Empty;
             _lastAppliedClientPhase = DeathrunPhase.Idle;
             _lastAppliedClientRole = DeathrunRole.None;
@@ -728,6 +733,7 @@ namespace ValheimDeathrun.Match
             // Transition into mode opening phase
             if (mode == DeathrunGameMode.DraugrSiege)
             {
+                ResetSiegeAegisPyreState();
                 EnterPhaseServer(DeathrunPhase.Fortify, bal.SiegeFortifyDurationSec);
                 if (!DeathrunCourseManager.IsOpenWorldSiegeActive)
                 {
@@ -1070,6 +1076,7 @@ namespace ValheimDeathrun.Match
             {
                 RoundElapsedSec = 0f;
                 ActiveWaveNumber = 1;
+                ResetSiegeAegisPyreState();
                 DeathrunCourseManager.SetArenaEnvironment("ThunderStorm");
                 EnterPhaseServer(DeathrunPhase.Siege, bal.SiegeNightDurationSec);
                 NotifyLocalBannerAndToast("MIDNIGHT FALLS! WAVE 1 DRAUGR HORDE APPROACHING!");
@@ -1556,16 +1563,19 @@ namespace ValheimDeathrun.Match
             if (IsMatchActive && CurrentMode == DeathrunGameMode.HotPotato && CurrentPhase == DeathrunPhase.DerbyActive && ClientHotPotatoHolderPeerIds.Count > 0)
             {
                 Player primaryHolder = null;
+                Transform primaryHolderTransform = null;
+                string primaryPeerId = ClientHotPotatoHolderPeerIds[0];
+
                 if (IsLocalHotPotatoHolder)
                 {
                     primaryHolder = localPlayer;
+                    primaryHolderTransform = localPlayer.transform;
                 }
                 else
                 {
                     List<Player> allPlayers = Player.GetAllPlayers();
                     if (allPlayers != null)
                     {
-                        string primaryPeerId = ClientHotPotatoHolderPeerIds[0];
                         for (int i = 0; i < allPlayers.Count; i++)
                         {
                             Player candidate = allPlayers[i];
@@ -1578,17 +1588,61 @@ namespace ValheimDeathrun.Match
                             if (!string.IsNullOrEmpty(candidateKey) && DeathrunPeerIdHelper.AreSamePeer(candidateKey, primaryPeerId))
                             {
                                 primaryHolder = candidate;
+                                primaryHolderTransform = candidate.transform;
                                 break;
                             }
                         }
                     }
+
+                    if (primaryHolderTransform == null)
+                    {
+                        DeathrunBotController.TryGetBotVisualTransform(primaryPeerId, out primaryHolderTransform);
+                    }
                 }
 
-                DeathrunMovementAndGadgets.UpdateHotPotatoOverheadCore(primaryHolder, HotPotatoFuseRemaining, HotPotatoFuseMax);
+                DeathrunMovementAndGadgets.UpdateHotPotatoOverheadCore(
+                    primaryHolderTransform,
+                    primaryHolder,
+                    HotPotatoFuseRemaining,
+                    HotPotatoFuseMax);
             }
             else if (CurrentMode != DeathrunGameMode.HotPotato || CurrentPhase != DeathrunPhase.DerbyActive)
             {
                 DeathrunMovementAndGadgets.UpdateHotPotatoOverheadCore(null, 0f, 1f);
+            }
+
+            // Live mode HUD state updates (Spleef intact floes, Hot Potato holder/fuse/juke, Siege Aegis Pyre)
+            if (IsMatchActive)
+            {
+                if (CurrentMode == DeathrunGameMode.RunicSpleef)
+                {
+                    int intactTiles = _derbyGrid != null
+                        ? (_derbyGrid.IsGlacierArchipelago
+                            ? _derbyGrid.CountAliveCells(0)
+                            : (_derbyGrid.CountAliveCells(0) + _derbyGrid.CountAliveCells(1) + _derbyGrid.CountAliveCells(2)))
+                        : 0;
+                    int totalTiles = _derbyGrid != null && _derbyGrid.IsGlacierArchipelago
+                        ? GlacierArchipelagoMath.ArchipelagoFloeCount
+                        : (DerbyGridSimulation.DefaultTiers * DerbyGridSimulation.DefaultRows * DerbyGridSimulation.DefaultCols);
+                    DeathrunHudOverlay.SetSpleefHudState(LocalSpleefChiselCooldown, intactTiles, totalTiles);
+                }
+                else if (CurrentMode == DeathrunGameMode.HotPotato)
+                {
+                    string holderPeerId = ClientHotPotatoHolderPeerIds.Count > 0 ? ClientHotPotatoHolderPeerIds[0] : string.Empty;
+                    string holderName = ResolveDisplayNameForPeerId(holderPeerId);
+                    bool jukeReady = LocalJukeCooldown <= 0.05f && !ClientHotPotatoUsedJukePeerIds.Contains(GetLocalPeerKey());
+                    DeathrunHudOverlay.SetHotPotatoHudState(
+                        IsLocalHotPotatoHolder,
+                        holderName,
+                        HotPotatoFuseRemaining,
+                        HotPotatoFuseMax,
+                        jukeReady,
+                        Mathf.Max(0, _lastClientHotPotatoCycleIndex));
+                }
+                else if (CurrentMode == DeathrunGameMode.DraugrSiege)
+                {
+                    DeathrunHudOverlay.SetSiegeAegisPyreIntegrity(SiegeAegisPyreIntegrityPct);
+                }
             }
 
             if (!IsMatchActive)
@@ -2032,16 +2086,80 @@ namespace ValheimDeathrun.Match
         {
             if (CurrentMode == DeathrunGameMode.LokisGauntlet)
             {
-                if (LocalRole == DeathrunRole.Runner && DeathrunMovementAndGadgets.AimedGrappleAnchor != null)
+                if (LocalRole == DeathrunRole.Runner)
                 {
-                    DeathrunHudOverlay.SetReticleHint("[L] GRAPPLE SWING", true);
-                    return;
+                    bool hasGrappleHint = DeathrunMovementAndGadgets.AimedGrappleAnchor != null;
+                    if (!hasGrappleHint && localPlayer != null)
+                    {
+                        IReadOnlyList<GrapplingPoint> grapples = DeathrunCourseManager.ActiveGrapples;
+                        if (grapples != null && grapples.Count > 0)
+                        {
+                            Vector3 playerPos = localPlayer.transform.position;
+                            Vector3 lookDir = localPlayer.GetLookDir();
+                            for (int i = 0; i < grapples.Count; i++)
+                            {
+                                GrapplingPoint gp = grapples[i];
+                                if (gp == null)
+                                {
+                                    continue;
+                                }
+
+                                Vector3 delta = gp.transform.position - playerPos;
+                                float dist = delta.magnitude;
+                                if (dist <= 16f && dist > 0.5f && (dist <= 10.5f || Vector3.Dot(lookDir, delta / dist) >= 0.35f))
+                                {
+                                    hasGrappleHint = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasGrappleHint)
+                    {
+                        DeathrunHudOverlay.SetReticleHint("[L] GRAPPLE SWING", true);
+                        return;
+                    }
                 }
 
-                if (LocalRole == DeathrunRole.Loki && TrapController.TryFindAimedLever(localPlayer, 14f, out int trapId))
+                if (LocalRole == DeathrunRole.Loki && localPlayer != null)
                 {
-                    DeathrunHudOverlay.SetReticleHint($"[L] / [E] FIRE TRAP: {TrapController.GetTrapKey(trapId)}", true);
-                    return;
+                    if (TrapController.TryFindNearestPedestalTrap(
+                        localPlayer.transform.position,
+                        4.2f,
+                        out int nearTrapId,
+                        out string nearName,
+                        out bool nearReady,
+                        out bool nearActive,
+                        out bool nearSpent,
+                        out float nearCd))
+                    {
+                        if (nearReady)
+                        {
+                            DeathrunHudOverlay.SetReticleHint($"[L] / [E] FIRE TRAP: {nearName} (READY)", true);
+                        }
+                        else if (nearActive)
+                        {
+                            DeathrunHudOverlay.SetReticleHint($"TRAP ACTIVE: {nearName}", false);
+                        }
+                        else if (nearSpent)
+                        {
+                            DeathrunHudOverlay.SetReticleHint($"TRAP SPENT: {nearName}", false);
+                        }
+                        else
+                        {
+                            DeathrunHudOverlay.SetReticleHint($"TRAP COOLING: {nearName} ({nearCd:0.0}s)", false);
+                        }
+
+                        return;
+                    }
+
+                    if (TrapController.TryFindAimedLever(localPlayer, 14f, out int trapId))
+                    {
+                        string disp = TrapController.GetTrapDisplayName(trapId);
+                        DeathrunHudOverlay.SetReticleHint($"[L] / [E] FIRE TRAP: {disp} (READY)", true);
+                        return;
+                    }
                 }
             }
             else if (CurrentMode == DeathrunGameMode.DraugrSiege && LocalRole == DeathrunRole.Survivor)
@@ -2853,6 +2971,17 @@ namespace ValheimDeathrun.Match
                     }
                     break;
                 }
+
+                case DeathrunRpcBus.BarricadeOpStokeAegisPyre:
+                {
+                    if (HandleStokeAegisPyreServer(peerId))
+                    {
+                        rec.NailsRemaining = SiegeNails.GetNails(peerId);
+                        BroadcastCurrentMatchState();
+                        BroadcastCurrentScoreboard();
+                    }
+                    break;
+                }
             }
         }
 
@@ -3396,6 +3525,141 @@ namespace ValheimDeathrun.Match
             LocalJukeCooldown = 0f;
             _lastHotPotatoPassArcId = 0;
             _lastClientHotPotatoCycleIndex = -1;
+            ResetSiegeAegisPyreState();
+        }
+
+        private static void ResetSiegeAegisPyreState()
+        {
+            _siegeAegisPyreHp = SiegeAegisPyreMaxHp;
+            SiegeAegisPyreIntegrityPct = 100;
+            if (!GUIManager.IsHeadless())
+            {
+                DeathrunHudOverlay.SetSiegeAegisPyreIntegrity(100);
+            }
+        }
+
+        public static void ApplySyncedSiegeAegisPyreIntegrityClient(int integrityPct)
+        {
+            SiegeAegisPyreIntegrityPct = Mathf.Clamp(integrityPct, 0, 100);
+            if (!GUIManager.IsHeadless())
+            {
+                DeathrunHudOverlay.SetSiegeAegisPyreIntegrity(SiegeAegisPyreIntegrityPct);
+            }
+        }
+
+        public static void DamageSiegeAegisPyreServer(float damage)
+        {
+            if ((ZNet.instance != null && !ZNet.instance.IsServer()) ||
+                CurrentMode != DeathrunGameMode.DraugrSiege ||
+                CurrentPhase != DeathrunPhase.Siege ||
+                damage <= 0f ||
+                _siegeAegisPyreHp <= 0f)
+            {
+                return;
+            }
+
+            int prevPct = SiegeAegisPyreIntegrityPct;
+            _siegeAegisPyreHp = Mathf.Max(0f, _siegeAegisPyreHp - damage);
+            SiegeAegisPyreIntegrityPct = Mathf.Clamp(Mathf.RoundToInt((_siegeAegisPyreHp / SiegeAegisPyreMaxHp) * 100f), 0, 100);
+
+            if (!GUIManager.IsHeadless())
+            {
+                DeathrunHudOverlay.SetSiegeAegisPyreIntegrity(SiegeAegisPyreIntegrityPct);
+            }
+
+            if (SiegeAegisPyreIntegrityPct != prevPct)
+            {
+                BroadcastCurrentMatchState();
+            }
+
+            if (_siegeAegisPyreHp <= 0f)
+            {
+                DeathrunBalanceData bal = DeathrunBalanceConfig.Current ?? new DeathrunBalanceData();
+                AwardRoleWins(DeathrunRole.Undead);
+                EnterRoundEndServer(DeathrunRole.Undead, "Aegis Pyre Extinguished — Undead Horde Wins", bal);
+                NotifyLocalBannerAndToast("THE AEGIS PYRE HAS FALLEN — UNDEAD HORDE WINS!");
+            }
+        }
+
+        public static bool RequestStokeAegisPyreLocal(Player localPlayer)
+        {
+            if (localPlayer == null || localPlayer.IsDead())
+            {
+                return false;
+            }
+
+            if (!IsMatchActive ||
+                CurrentMode != DeathrunGameMode.DraugrSiege ||
+                (CurrentPhase != DeathrunPhase.Fortify && CurrentPhase != DeathrunPhase.Siege) ||
+                LocalRole != DeathrunRole.Survivor)
+            {
+                return false;
+            }
+
+            if (SiegeAegisPyreIntegrityPct >= 100)
+            {
+                ShowLocalMessage(localPlayer, "Aegis Pyre is already at 100% integrity!");
+                return false;
+            }
+
+            if (LocalNailsRemaining < SiegeAegisPyreInteractable.StokeNailCost)
+            {
+                ShowLocalMessage(localPlayer, $"Need {SiegeAegisPyreInteractable.StokeNailCost} Nails to stoke the Aegis Pyre!");
+                return false;
+            }
+
+            localPlayer.m_zanim?.SetTrigger("interact");
+            DeathrunRpcBus.SendBarricadeActionReq(
+                DeathrunRpcBus.BarricadeOpStokeAegisPyre,
+                "aegis_pyre",
+                ZDOID.None,
+                localPlayer.transform.position);
+            ShowLocalMessage(localPlayer, "Stoked the Valkyrie Aegis Pyre (+15% Integrity)!");
+            return true;
+        }
+
+        private static bool HandleStokeAegisPyreServer(string peerId)
+        {
+            if ((ZNet.instance != null && !ZNet.instance.IsServer()) ||
+                CurrentMode != DeathrunGameMode.DraugrSiege ||
+                (CurrentPhase != DeathrunPhase.Fortify && CurrentPhase != DeathrunPhase.Siege) ||
+                _siegeAegisPyreHp >= (SiegeAegisPyreMaxHp - 1f))
+            {
+                return false;
+            }
+
+            if (!TrySpendRawSiegeNailsServer(peerId, SiegeAegisPyreInteractable.StokeNailCost))
+            {
+                return false;
+            }
+
+            _siegeAegisPyreHp = Mathf.Min(SiegeAegisPyreMaxHp, _siegeAegisPyreHp + (SiegeAegisPyreMaxHp * 0.15f));
+            SiegeAegisPyreIntegrityPct = Mathf.Clamp(Mathf.RoundToInt((_siegeAegisPyreHp / SiegeAegisPyreMaxHp) * 100f), 0, 100);
+            if (!GUIManager.IsHeadless())
+            {
+                DeathrunHudOverlay.SetSiegeAegisPyreIntegrity(SiegeAegisPyreIntegrityPct);
+            }
+
+            return true;
+        }
+
+        private static string ResolveDisplayNameForPeerId(string peerId)
+        {
+            if (string.IsNullOrWhiteSpace(peerId))
+            {
+                return string.Empty;
+            }
+
+            for (int i = 0; i < CachedScoreboard.Count; i++)
+            {
+                PlayerRecord rec = CachedScoreboard[i];
+                if (rec != null && DeathrunPeerIdHelper.AreSamePeer(rec.PeerId, peerId) && !string.IsNullOrWhiteSpace(rec.DisplayName))
+                {
+                    return rec.DisplayName;
+                }
+            }
+
+            return peerId;
         }
 
         private static void HandleTrapImpulsePeerRequestedServer(long peerUid, Vector3 impulse, float stunSec)
@@ -3635,8 +3899,10 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
+            // Broadcast molten-ice tremor/crumble warning BEFORE removing the floe from tracking so
+            // SpleefTileCrumbleRunner visibly shakes, glows, and tumbles the chiseled ice floe into the sea!
+            DeathrunRpcBus.BroadcastSpleefTileWarn(chiseledIdx, 0.42f);
             DeathrunCourseManager.DestroyDerbyTileVisualServer(tier, row, col);
-            DeathrunRpcBus.BroadcastSpleefTileWarn(chiseledIdx, 0f);
 
             // Mild non-lethal knockback shove to rivals near the chiseled cell
             Vector3 cellPos = new Vector3(chiseled.WorldX, chiseled.WorldY, chiseled.WorldZ);

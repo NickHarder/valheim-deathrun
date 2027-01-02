@@ -4547,5 +4547,23 @@ namespace ValheimDeathrun.Core
                     return "RUNNER — Dash [L] & Grapple across the coastal viaduct to reach the Finale Arena! Dodge Loki's traps!";
             }
         }
+
+        public static string FormatFinaleDuelCue(DeathrunFinaleMode finale, int aliveCount)
+        {
+            switch (finale)
+            {
+                case DeathrunFinaleMode.CatapultBasketDuel:
+                    return $"CATAPULT DUEL — Load BombSiege/Stone with [E] & launch over the bastion! • {aliveCount} Duelists Alive";
+                case DeathrunFinaleMode.CrowbarShoveBridge:
+                    return $"CROWBAR BRIDGE — Smash your rival off the narrow sea-bridge! • {aliveCount} Duelists Alive";
+                case DeathrunFinaleMode.InstagibArbalest:
+                    return $"INSTAGIB ARBALEST — One-shot crossbow duel across the bastion! • {aliveCount} Duelists Alive";
+                case DeathrunFinaleMode.AsksvinSkyJoust:
+                    return $"ASKSVIN SKY JOUST — Mount up [E] & lance your rival off the ledge! • {aliveCount} Duelists Alive";
+                case DeathrunFinaleMode.VikingKnifePit:
+                default:
+                    return $"VIKING KNIFE PIT — Close-quarters steel duel to the finish! • {aliveCount} Duelists Alive";
+            }
+        }
     }
 }

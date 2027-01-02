@@ -65,6 +65,7 @@ namespace ValheimDeathrun.Arena
         private Light _stateLight;
         private ParticleSystem _stateMotes;
         private LineRenderer _fallbackHandleLine;
+        private LokiPedestalVisualAnimator _pairedPedestal;
         private readonly List<Material> _tintedMaterials = new List<Material>(8);
         private readonly List<Material> _ownedMaterials = new List<Material>(8);
 
@@ -145,6 +146,43 @@ namespace ValheimDeathrun.Arena
 
             EnsureLeverGeometry();
             RefreshVisualColor();
+            SyncPairedPedestalAnimator(justTriggered: _isPulledState && !prevPulled && (IsTelegraphing || IsActive));
+        }
+
+        internal void TriggerPairedPedestalThrow()
+        {
+            LokiPedestalVisualAnimator pedestal = ResolvePairedPedestal();
+            pedestal?.TriggerThrow();
+        }
+
+        private LokiPedestalVisualAnimator ResolvePairedPedestal()
+        {
+            if (_pairedPedestal == null && !GUIManager.IsHeadless())
+            {
+                _pairedPedestal = LokiPedestalVisualAnimator.FindForTrap(TrapId, transform.position);
+            }
+
+            return _pairedPedestal;
+        }
+
+        private void SyncPairedPedestalAnimator(bool justTriggered)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            LokiPedestalVisualAnimator pedestal = ResolvePairedPedestal();
+            if (pedestal == null)
+            {
+                return;
+            }
+
+            pedestal.ApplyTrapState(IsTelegraphing, IsActive, CooldownRemaining, IsSpent);
+            if (justTriggered)
+            {
+                pedestal.TriggerThrow();
+            }
         }
 
         public string GetHoverText()
@@ -523,6 +561,12 @@ namespace ValheimDeathrun.Arena
                     mat.SetColor("_EmissionColor", stateColor * (IsSpent ? 0.2f : 1.3f));
                 }
             }
+
+            LokiPedestalVisualAnimator pedestal = ResolvePairedPedestal();
+            if (pedestal != null)
+            {
+                pedestal.ApplyTrapState(IsTelegraphing, IsActive, CooldownRemaining, IsSpent);
+            }
         }
     }
 
@@ -759,6 +803,130 @@ namespace ValheimDeathrun.Arena
             }
 
             return trapId.ToString();
+        }
+
+        public static string GetTrapDisplayName(int trapId)
+        {
+            if (StationById.TryGetValue(trapId, out TrapRuntimeStation station) && station.Def != null)
+            {
+                string raw = !string.IsNullOrEmpty(station.Def.DisplayName)
+                    ? station.Def.DisplayName
+                    : (station.Def.TrapId ?? station.Def.Archetype.ToString());
+                return DeathrunHudOverlay.FormatTrapDisplayName(raw);
+            }
+
+            return "Trap " + trapId;
+        }
+
+        public static void TriggerPedestalThrowForTrap(int trapId)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (StationById.TryGetValue(trapId, out TrapRuntimeStation station) && station != null)
+            {
+                if (station.Lever != null)
+                {
+                    station.Lever.TriggerPairedPedestalThrow();
+                    return;
+                }
+
+                LokiPedestalVisualAnimator pedestal = LokiPedestalVisualAnimator.FindForTrap(trapId, station.LeverWorldPos);
+                pedestal?.TriggerThrow();
+            }
+        }
+
+        public static bool TryFindNearestReadyTrap(Vector3 worldPos, out int trapId, out string displayName)
+        {
+            trapId = -1;
+            displayName = string.Empty;
+            if (_freeRunActive || Stations.Count == 0)
+            {
+                return false;
+            }
+
+            float bestDistSq = float.MaxValue;
+            TrapRuntimeStation best = null;
+            for (int i = 0; i < Stations.Count; i++)
+            {
+                TrapRuntimeStation st = Stations[i];
+                if (st == null || st.Def == null || st.IsSpent || st.IsTelegraphing || st.IsActive || st.CooldownRemaining > 0.05f)
+                {
+                    continue;
+                }
+
+                float distSq = (st.LeverWorldPos - worldPos).sqrMagnitude;
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    best = st;
+                }
+            }
+
+            if (best == null)
+            {
+                return false;
+            }
+
+            trapId = best.TrapId;
+            displayName = GetTrapDisplayName(best.TrapId);
+            return true;
+        }
+
+        public static bool TryFindNearestPedestalTrap(
+            Vector3 worldPos,
+            float maxRange,
+            out int trapId,
+            out string displayName,
+            out bool isReady,
+            out bool isActiveOrTelegraph,
+            out bool isSpent,
+            out float cooldownSec)
+        {
+            trapId = -1;
+            displayName = string.Empty;
+            isReady = false;
+            isActiveOrTelegraph = false;
+            isSpent = false;
+            cooldownSec = 0f;
+
+            if (Stations.Count == 0)
+            {
+                return false;
+            }
+
+            float bestDistSq = maxRange * maxRange;
+            TrapRuntimeStation best = null;
+            for (int i = 0; i < Stations.Count; i++)
+            {
+                TrapRuntimeStation st = Stations[i];
+                if (st == null || st.Def == null)
+                {
+                    continue;
+                }
+
+                float distSq = (st.LeverWorldPos - worldPos).sqrMagnitude;
+                if (distSq <= bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    best = st;
+                }
+            }
+
+            if (best == null)
+            {
+                return false;
+            }
+
+            trapId = best.TrapId;
+            displayName = GetTrapDisplayName(best.TrapId);
+            isSpent = best.IsSpent;
+            isActiveOrTelegraph = best.IsTelegraphing || best.IsActive;
+            cooldownSec = Mathf.Max(0f, best.CooldownRemaining);
+            isReady = !_freeRunActive && !isSpent && !isActiveOrTelegraph && cooldownSec <= 0.05f;
+            return true;
         }
 
         // --------------------------------------------------------------------
@@ -1000,6 +1168,7 @@ namespace ValheimDeathrun.Arena
             SpawnTelegraphVisual(station);
             SyncStationZdoState(station, active: true);
             TryFireLocalLokiInteractForStation(station);
+            TriggerPedestalThrowForTrap(station.TrapId);
             NotifyStationState(station);
             return true;
         }
@@ -1109,6 +1278,11 @@ namespace ValheimDeathrun.Arena
             if (!wasTelegraphing && isTelegraphing)
             {
                 TryFireLocalLokiInteractForStation(station);
+                TriggerPedestalThrowForTrap(station.TrapId);
+            }
+            else if (!wasActive && isActive && !wasTelegraphing)
+            {
+                TriggerPedestalThrowForTrap(station.TrapId);
             }
 
             if (isTelegraphing && station.TelegraphBeacon == null)
@@ -1265,9 +1439,9 @@ namespace ValheimDeathrun.Arena
             float localX = def.LeverOffset.X;
             if (course != null && string.Equals(course.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase))
             {
-                // Offset BifrostRun Loki trap levers flush beside the right stone parapet (X=12.28m)
-                // so they align 1:1 with LokiPedestal visuals and leave Loki's center walkway clear.
-                localX = 12.28f;
+                // Seat BifrostRun Loki trap levers cleanly inward at X=11.98m so the monumental
+                // r=0.72m plinth sits 100% flush on the wood_floor planks with zero railing clip.
+                localX = 11.98f;
             }
 
             return origin + new Vector3(localX, def.LeverOffset.Y, def.LeverOffset.Z);
@@ -1277,12 +1451,18 @@ namespace ValheimDeathrun.Arena
         {
             var leverObj = new GameObject("Deathrun_LokiLever_" + station.TrapId);
             leverObj.hideFlags = HideFlags.HideAndDontSave;
+            int pieceLayer = LayerMask.NameToLayer("piece");
+            if (pieceLayer >= 0)
+            {
+                leverObj.layer = pieceLayer;
+            }
+
             leverObj.transform.position = station.LeverWorldPos - new Vector3(0f, 0.55f, 0f);
             leverObj.transform.localScale = Vector3.one;
 
             BoxCollider col = leverObj.AddComponent<BoxCollider>();
-            col.center = new Vector3(0f, 0.65f, 0f);
-            col.size = new Vector3(0.60f, 1.35f, 0.60f);
+            col.center = new Vector3(-0.32f, 1.05f, 0f);
+            col.size = new Vector3(1.65f, 2.15f, 1.35f);
 
             LokiTrapLever lever = leverObj.AddComponent<LokiTrapLever>();
             lever.TrapId = station.TrapId;

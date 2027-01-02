@@ -6,6 +6,7 @@ using System.Text;
 using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
+using ValheimDeathrun.Combat;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
 using ValheimDeathrun.Match;
@@ -442,6 +443,20 @@ namespace ValheimDeathrun.Arena
 
         public static IReadOnlyList<GrapplingPoint> ActiveGrapples => ActiveGrapplePoints;
         public static IReadOnlyList<Vector3> SiegeApproachPortals => ActiveSiegeApproachPortals;
+        public static Vector3 ActiveSiegeAegisPyreWorldPos { get; private set; }
+        public static bool HasActiveSiegeAegisPyre { get; private set; }
+
+        public static Vector3 GetSiegeAegisPyreWorldPos()
+        {
+            if (HasActiveSiegeAegisPyre)
+            {
+                return ActiveSiegeAegisPyreWorldPos;
+            }
+
+            bool isMeadhall = ActiveCourse != null &&
+                              string.Equals(ActiveCourse.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
+            return CourseOrigin + (isMeadhall ? new Vector3(0f, 0.34f, 2.6f) : new Vector3(0f, 0.05f, 3.4f));
+        }
 
         public static float GetActiveDerbyTileSpacing()
         {
@@ -1485,6 +1500,16 @@ namespace ValheimDeathrun.Arena
                             out floeScale,
                             out variantIndex);
                         ApplyTightGlacierMosaicPose(cell.Row, cell.Col, origin, ref worldPos, ref floeScale);
+                        float prevScale = cell.FloeScale > 0.01f ? cell.FloeScale : 1f;
+                        cell.WorldX = worldPos.x;
+                        cell.WorldY = worldPos.y;
+                        cell.WorldZ = worldPos.z;
+                        cell.FloeScale = floeScale.x;
+                        if (cell.FloeRadius > 0.01f)
+                        {
+                            cell.FloeRadius *= (floeScale.x / prevScale);
+                        }
+
                         worldRot = Quaternion.Euler(0f, yawDeg, 0f);
                     }
                     else
@@ -1579,7 +1604,7 @@ namespace ValheimDeathrun.Arena
                             if (DerbyTileObjects.TryGetValue(key, out GameObject obj))
                             {
                                 DerbyTileObjects.Remove(key);
-                                if (obj != null)
+                                if (obj != null && !DeathrunMovementAndGadgets.HasActiveSpleefCrumbler(obj))
                                 {
                                     UnityEngine.Object.Destroy(obj);
                                 }
@@ -1622,7 +1647,7 @@ namespace ValheimDeathrun.Arena
             if (DerbyTileObjects.TryGetValue(key, out GameObject obj))
             {
                 DerbyTileObjects.Remove(key);
-                if (obj != null)
+                if (obj != null && !DeathrunMovementAndGadgets.HasActiveSpleefCrumbler(obj))
                 {
                     UnityEngine.Object.Destroy(obj);
                 }
@@ -3049,12 +3074,38 @@ namespace ValheimDeathrun.Arena
                 pyrePos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(pyrePos, 0.02f), hearthCenter, 0.65f);
             }
 
-            DeathrunCustomModelBuilder.CreateSiegeAegisPyreInstance(
+            GameObject pyreObj = DeathrunCustomModelBuilder.CreateSiegeAegisPyreInstance(
                 root,
                 pyrePos,
                 Quaternion.Euler(0f, 180f, 0f),
                 new Vector3(1.15f, 1.15f, 1.15f),
                 "Deathrun_SiegeAegisPyre_Centerpiece");
+
+            ActiveSiegeAegisPyreWorldPos = pyrePos;
+            HasActiveSiegeAegisPyre = true;
+
+            if (pyreObj != null)
+            {
+                int pieceLayer = LayerMask.NameToLayer("piece");
+                if (pieceLayer >= 0)
+                {
+                    pyreObj.layer = pieceLayer;
+                }
+
+                BoxCollider pyreCol = pyreObj.GetComponent<BoxCollider>();
+                if (pyreCol == null)
+                {
+                    pyreCol = pyreObj.AddComponent<BoxCollider>();
+                }
+
+                pyreCol.center = new Vector3(0f, 1.15f, 0f);
+                pyreCol.size = new Vector3(1.85f, 2.35f, 1.85f);
+
+                if (pyreObj.GetComponent<SiegeAegisPyreInteractable>() == null)
+                {
+                    pyreObj.AddComponent<SiegeAegisPyreInteractable>();
+                }
+            }
 
             // Balanced warm hearth-fire courtyard fill (~35% softer than R6 so stone tiles retain carved texture)
             Color hearthWarmGlow = new Color(1.0f, 0.54f, 0.18f);
@@ -3765,19 +3816,39 @@ namespace ValheimDeathrun.Arena
             // Loki's timber bridge deck toward the viaduct roadway!
             Quaternion faceViaduct = Quaternion.Euler(0f, 180f, 0f);
 
-            // On BifrostRun, offset Loki pedestals flush beside the right stone parapet (X=12.28m)
-            // so the entire center walkway stays unobstructed for sprinting!
-            // Each LokiPedestal instance now includes its own subtle emerald rim light (range=2.4, intensity=1.15).
-            float commandX = isBifrostRun ? 12.28f : 11.30f;
+            // Seat BifrostRun pedestals cleanly inward at X=11.98m with uniform scale = Vector3.one
+            // so the monumental r=0.72m plinth sits 100% flush on the wood_floor planks with zero railing clip!
+            float commandX = isBifrostRun ? 11.98f : 11.30f;
             Vector3 commandPos = origin + new Vector3(commandX, 6.33f, sidecar.LokiSpawn.Z + 2.20f);
-            DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
+            GameObject commandPedestal = DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
                 root,
                 commandPos,
                 faceViaduct,
-                new Vector3(1.12f, 1.12f, 1.12f),
+                Vector3.one,
                 "Deathrun_LokiPedestal_Command");
 
-            // Upgraded Loki v3 lever-arm pedestals seated flush at each trap control station along Loki's deck
+            if (commandPedestal != null)
+            {
+                int pieceLayer = LayerMask.NameToLayer("piece");
+                if (pieceLayer >= 0)
+                {
+                    commandPedestal.layer = pieceLayer;
+                }
+
+                BoxCollider cmdCol = commandPedestal.AddComponent<BoxCollider>();
+                cmdCol.center = new Vector3(-0.20f, 1.05f, 0f);
+                cmdCol.size = new Vector3(1.65f, 2.15f, 1.35f);
+
+                commandPedestal.AddComponent<LokiCommandPedestalInteractable>();
+
+                LokiPedestalVisualAnimator cmdAnim = commandPedestal.GetComponent<LokiPedestalVisualAnimator>();
+                if (cmdAnim != null)
+                {
+                    cmdAnim.IsCommandPedestal = true;
+                }
+            }
+
+            // Monumental Loki articulated lever-arm pedestals seated flush at each trap control station along Loki's deck
             if (sidecar.Traps != null)
             {
                 for (int i = 0; i < sidecar.Traps.Count; i++)
@@ -3788,18 +3859,27 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
-                    float trapPedestalX = isBifrostRun ? 12.28f : trap.LeverOffset.X;
+                    float trapPedestalX = isBifrostRun ? 11.98f : trap.LeverOffset.X;
                     Vector3 pedestalPos = origin + new Vector3(
                         trapPedestalX,
                         trap.LeverOffset.Y - 0.50f,
                         trap.LeverOffset.Z);
 
-                    DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
+                    GameObject trapPedestal = DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
                         root,
                         pedestalPos,
                         faceViaduct,
                         Vector3.one,
                         "Deathrun_LokiPedestal_Trap_" + i);
+
+                    if (trapPedestal != null)
+                    {
+                        LokiPedestalVisualAnimator trapAnim = trapPedestal.GetComponent<LokiPedestalVisualAnimator>();
+                        if (trapAnim != null)
+                        {
+                            trapAnim.BoundTrapId = i;
+                        }
+                    }
                 }
             }
         }
@@ -4331,14 +4411,23 @@ namespace ValheimDeathrun.Arena
                 GameObject anchorObj;
                 if (isBifrostRun)
                 {
-                    // BifrostRun chasms sit over open fjord sky with no overhead roof structure —
-                    // preserve the functional GrapplingPoint & rope renderer cleanly collider-free
-                    // while skipping floating piece_brazierceiling01 sky visuals so ZERO unattached
-                    // braziers ever float in empty sky.
-                    anchorObj = new GameObject(anchorName);
-                    anchorObj.hideFlags = HideFlags.HideAndDontSave;
-                    anchorObj.transform.position = worldPos;
-                    anchorObj.transform.rotation = Quaternion.identity;
+                    // Visible overhead glowing lantern/brazier grapple hook so Runners immediately read
+                    // sky grapple swing anchors along the BifrostRun viaduct.
+                    string[] bifrostGrapplePrefabs = { "piece_brazierceiling01", "piece_dvergr_lantern" };
+                    anchorObj = SpawnZeroZdoValheimProp(
+                        bifrostGrapplePrefabs,
+                        worldPos,
+                        Quaternion.identity,
+                        new Vector3(1.05f, 1.05f, 1.05f),
+                        anchorName,
+                        parent: null,
+                        stripColliders: true,
+                        checkObjectDbItems: false,
+                        pointLightColor: new Color(1.0f, 0.82f, 0.25f),
+                        lightRange: 7.5f,
+                        lightIntensity: 1.25f,
+                        lightLocalOffset: Vector3.zero,
+                        addFallbackBeaconParticles: true);
                 }
                 else
                 {
@@ -4690,6 +4779,8 @@ namespace ValheimDeathrun.Arena
             ActiveGrapplePoints.Clear();
             ActiveSiegeApproachPortals.Clear();
             _activeExtractionPortal = null;
+            HasActiveSiegeAegisPyre = false;
+            ActiveSiegeAegisPyreWorldPos = Vector3.zero;
             _spawnedInteractablesCourseKey = string.Empty;
             if (_diegeticDecorRoot != null)
             {
@@ -5503,6 +5594,7 @@ namespace ValheimDeathrun.Arena
                     {
                         __instance.m_maxShieldRadius = Mathf.Max(__instance.m_maxShieldRadius, 22f);
                         __instance.m_radius = Mathf.Max(__instance.m_radius, 22f);
+                        DeathrunMythicTwistsController.AttachNailRefuelOverlay(__instance);
                     }
                 }
             }

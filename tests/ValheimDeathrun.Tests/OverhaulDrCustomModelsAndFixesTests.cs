@@ -754,7 +754,7 @@ namespace ValheimDeathrun.Tests
                 .ToHashSet(StringComparer.Ordinal);
             Assert.Contains("_headerScrimTex", topHudFields);
 
-            // 2. DeathrunCustomModelBuilder: subtle emerald rim light inside LokiPedestal rune belt (y=0.56, range=1.30, intensity=0.48),
+            // 2. DeathrunCustomModelBuilder: subtle emerald rim light inside monumental LokiPedestal rune belt (y=0.96, range=1.65, intensity=0.48),
             //    paler milky glacier ice tint (0.93, 0.98, 1.0), and reduced SiegeAegisPyre lights (2.10, 0.85).
             TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
             Assert.NotNull(builderType);
@@ -771,8 +771,8 @@ namespace ValheimDeathrun.Tests
                 .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
                 .Select(i => (float)i.Operand)
                 .ToList();
-            Assert.Contains(0.56f, lokiFloats);
-            Assert.Contains(1.30f, lokiFloats);
+            Assert.Contains(0.96f, lokiFloats);
+            Assert.Contains(1.65f, lokiFloats);
             Assert.Contains(0.48f, lokiFloats);
             Assert.Contains(0.28f, lokiFloats);
             Assert.Contains(0.95f, lokiFloats);
@@ -953,6 +953,107 @@ namespace ValheimDeathrun.Tests
                 .Select(i => (string)i.Operand)
                 .ToList();
             Assert.DoesNotContain(syncRowStrings, s => s.IndexOf("[BOT]", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        [Fact]
+        public void Round11MonumentalLokiAnimationsAndSiegeSwarmsTests()
+        {
+            // 1. Monumental deathrun_loki_pedestal.obj bounds check (MaxY >= 1.95f and MaxX >= 1.05f)
+            string repoRoot = HookCheckTests.FindRepoRoot();
+            string lokiObjPath = Path.Combine(repoRoot, "src", "ValheimDeathrun", "Assets", "CustomModels", "deathrun_loki_pedestal.obj");
+            Assert.True(File.Exists(lokiObjPath), $"Missing monumental Loki pedestal OBJ: {lokiObjPath}");
+
+            ObjBoundsSummary lokiBounds = ParseAndValidateUnityLhObj(
+                File.ReadAllText(lokiObjPath, Encoding.UTF8),
+                "deathrun_loki_pedestal.obj");
+            Assert.True(lokiBounds.MaxY >= 1.95f, $"Expected monumental Loki pedestal MaxY >= 1.95f, got {lokiBounds.MaxY:0.00}m.");
+            Assert.True(lokiBounds.MaxX >= 1.05f, $"Expected monumental Loki pedestal MaxX >= 1.05f, got {lokiBounds.MaxX:0.00}m.");
+
+            // 2. Static Mono.Cecil audit of articulated animators, interactables, 3-method Hoverable, and HUD wiring
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            TypeDefinition? lokiAnimatorType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.LokiPedestalVisualAnimator");
+            Assert.NotNull(lokiAnimatorType);
+
+            TypeDefinition? pendulumAnimatorType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.PendulumAxeSwingAnimator");
+            Assert.NotNull(pendulumAnimatorType);
+
+            TypeDefinition? commandInteractType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.LokiCommandPedestalInteractable");
+            Assert.NotNull(commandInteractType);
+            Assert.Contains(commandInteractType!.Interfaces, iface => iface.InterfaceType.Name == "Hoverable");
+            Assert.Contains(commandInteractType.Methods, m => m.Name == "GetHoverText");
+            Assert.Contains(commandInteractType.Methods, m => m.Name == "GetHoverName");
+            Assert.Contains(commandInteractType.Methods, m => m.Name == "GetHoverOffset");
+
+            TypeDefinition? pyreInteractType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.SiegeAegisPyreInteractable");
+            Assert.NotNull(pyreInteractType);
+            Assert.Contains(pyreInteractType!.Interfaces, iface => iface.InterfaceType.Name == "Hoverable");
+            Assert.Contains(pyreInteractType.Methods, m => m.Name == "GetHoverText");
+            Assert.Contains(pyreInteractType.Methods, m => m.Name == "GetHoverName");
+            Assert.Contains(pyreInteractType.Methods, m => m.Name == "GetHoverOffset");
+
+            TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
+            Assert.NotNull(builderType);
+            var builderStrings = builderType!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("Deathrun_LokiPedestal_LeverArmPivot", builderStrings);
+            Assert.Contains("PendulumAxeSwingPivot", builderStrings);
+
+            // 3. Verify SetSpleefHudState and SetSiegeAegisPyreIntegrity are actually called from DeathrunStateMachine/DeathrunBotController
+            TypeDefinition? stateMachineType = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunStateMachine");
+            TypeDefinition? botControllerType = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunBotController");
+            Assert.NotNull(stateMachineType);
+            Assert.NotNull(botControllerType);
+
+            var matchCalls = stateMachineType!.Methods
+                .Concat(botControllerType!.Methods)
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Select(i => i.Operand)
+                .OfType<MethodReference>()
+                .Select(r => r.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("SetSpleefHudState", matchCalls);
+            Assert.Contains("SetSiegeAegisPyreIntegrity", matchCalls);
+
+            // 4. Confirm ZERO Queue<T> and ZERO GameObject.CreatePrimitive anywhere in compiled mod
+            foreach (TypeDefinition type in CollectAllTypes(modAssembly.MainModule))
+            {
+                foreach (FieldDefinition field in type.Fields)
+                {
+                    Assert.DoesNotContain("System.Collections.Generic.Queue", field.FieldType.FullName, StringComparison.Ordinal);
+                }
+
+                foreach (MethodDefinition method in type.Methods)
+                {
+                    if (!method.HasBody)
+                    {
+                        continue;
+                    }
+
+                    foreach (VariableDefinition variable in method.Body.Variables)
+                    {
+                        Assert.DoesNotContain("System.Collections.Generic.Queue", variable.VariableType.FullName, StringComparison.Ordinal);
+                    }
+
+                    foreach (Instruction instr in method.Body.Instructions)
+                    {
+                        string opText = instr.Operand?.ToString() ?? string.Empty;
+                        Assert.DoesNotContain("System.Collections.Generic.Queue", opText, StringComparison.Ordinal);
+                        if (instr.Operand is MethodReference mr)
+                        {
+                            Assert.False(
+                                mr.DeclaringType.Name == "GameObject" && mr.Name == "CreatePrimitive",
+                                $"Forbidden GameObject.CreatePrimitive call found in {type.FullName}.{method.Name}.");
+                        }
+                    }
+                }
+            }
         }
 
         private static IEnumerable<TypeDefinition> CollectAllTypes(ModuleDefinition module)

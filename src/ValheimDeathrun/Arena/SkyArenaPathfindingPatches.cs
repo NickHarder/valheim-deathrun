@@ -32,13 +32,25 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
-            pf.PokeArea(center, Pathfinding.AgentType.Humanoid);
-            pf.PokeArea(center + new Vector3(24f, 0f, 24f), Pathfinding.AgentType.Humanoid);
-            pf.PokeArea(center + new Vector3(-24f, 0f, 24f), Pathfinding.AgentType.Humanoid);
-            pf.PokeArea(center + new Vector3(24f, 0f, -24f), Pathfinding.AgentType.Humanoid);
-            pf.PokeArea(center + new Vector3(-24f, 0f, -24f), Pathfinding.AgentType.Humanoid);
-            pf.PokeArea(center + new Vector3(0f, 0f, 36f), Pathfinding.AgentType.Humanoid);
-            pf.PokeArea(center + new Vector3(0f, 0f, -36f), Pathfinding.AgentType.Humanoid);
+            Vector3[] offsets =
+            {
+                Vector3.zero,
+                new Vector3(24f, 0f, 24f),
+                new Vector3(-24f, 0f, 24f),
+                new Vector3(24f, 0f, -24f),
+                new Vector3(-24f, 0f, -24f),
+                new Vector3(0f, 0f, 36f),
+                new Vector3(0f, 0f, -18f),
+                new Vector3(0f, 0f, -26f),
+                new Vector3(0f, 0f, -36f)
+            };
+
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                Vector3 pt = center + offsets[i];
+                pf.PokeArea(pt, Pathfinding.AgentType.Humanoid);
+                pf.PokeArea(pt, Pathfinding.AgentType.TrollSize);
+            }
         }
 
         private static bool IsSkyCourseNavUnlocked()

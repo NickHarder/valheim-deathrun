@@ -51,7 +51,7 @@ namespace ValheimDeathrun.Combat
         private static Vector3 _hotPotatoCoreBaseScale = Vector3.one;
         private static ParticleSystem _hotPotatoCoreEmbers;
         private static Light _hotPotatoCoreLight;
-        private static Player _lastHotPotatoHolder;
+        private static Transform _lastHotPotatoHolderTransform;
         private static float _hotPotatoAnimTime;
         private static float _hotPotatoSpinDeg;
         private static float _lastBasaltClutchVfxTime = -10f;
@@ -427,6 +427,11 @@ namespace ValheimDeathrun.Combat
         /// XZ jitter (±0.09m) + ±3.5° wobble, then disables colliders and runs a 0.7s accelerating
         /// tumbling free-fall.
         /// </summary>
+        public static bool HasActiveSpleefCrumbler(GameObject tileGo)
+        {
+            return tileGo != null && tileGo.GetComponent<SpleefTileCrumbleRunner>() != null;
+        }
+
         public static void TriggerSpleefTileWarningAndCrumble(GameObject tileGo, float warningSec = 0.55f)
         {
             if (GUIManager.IsHeadless() || tileGo == null)
@@ -450,31 +455,41 @@ namespace ValheimDeathrun.Combat
         /// </summary>
         public static void UpdateHotPotatoOverheadCore(Player holder, float fuseRemaining, float fuseMax)
         {
+            Transform holderTransform = holder != null && !holder.IsDead() ? holder.transform : null;
+            UpdateHotPotatoOverheadCore(holderTransform, holder, fuseRemaining, fuseMax);
+        }
+
+        public static void UpdateHotPotatoOverheadCore(
+            Transform holderTransform,
+            Player holderPlayer,
+            float fuseRemaining,
+            float fuseMax)
+        {
             if (GUIManager.IsHeadless())
             {
                 return;
             }
 
-            if (holder == null || holder.IsDead() || fuseRemaining <= 0f)
+            if (holderTransform == null || (holderPlayer != null && holderPlayer.IsDead()) || fuseRemaining <= 0f)
             {
                 DestroyHotPotatoCoreVisual();
-                _lastHotPotatoHolder = null;
+                _lastHotPotatoHolderTransform = null;
                 return;
             }
 
-            if (_lastHotPotatoHolder != holder)
+            if (_lastHotPotatoHolderTransform != holderTransform)
             {
-                if (_lastHotPotatoHolder != null)
+                if (_lastHotPotatoHolderTransform != null && holderPlayer != null)
                 {
-                    TriggerPlayerAnimIfOwned(holder, "stagger");
+                    TriggerPlayerAnimIfOwned(holderPlayer, "stagger");
                 }
 
-                _lastHotPotatoHolder = holder;
+                _lastHotPotatoHolderTransform = holderTransform;
             }
 
             if (_hotPotatoCoreRoot == null)
             {
-                BuildHotPotatoCoreVisual(holder.transform.position + new Vector3(0f, HotPotatoCoreOffsetY, 0f));
+                BuildHotPotatoCoreVisual(holderTransform.position + new Vector3(0f, HotPotatoCoreOffsetY, 0f));
             }
 
             if (_hotPotatoCoreRoot == null)
@@ -491,7 +506,7 @@ namespace ValheimDeathrun.Combat
             _hotPotatoSpinDeg += Mathf.Lerp(140f, 620f, urgency) * dt;
 
             float bobY = Mathf.Sin(_hotPotatoAnimTime * Mathf.Lerp(3.0f, 11.0f, urgency)) * 0.08f;
-            _hotPotatoCoreRoot.transform.position = holder.transform.position + new Vector3(0f, HotPotatoCoreOffsetY + bobY, 0f);
+            _hotPotatoCoreRoot.transform.position = holderTransform.position + new Vector3(0f, HotPotatoCoreOffsetY + bobY, 0f);
 
             if (_hotPotatoCoreVisual != null)
             {
@@ -589,7 +604,7 @@ namespace ValheimDeathrun.Combat
         public static void CleanupArcadeModeVisuals()
         {
             DestroyHotPotatoCoreVisual();
-            _lastHotPotatoHolder = null;
+            _lastHotPotatoHolderTransform = null;
             _hotPotatoAnimTime = 0f;
             _hotPotatoSpinDeg = 0f;
 
@@ -1906,6 +1921,8 @@ namespace ValheimDeathrun.Combat
                     else
                     {
                         gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(gameObject);
+                        return;
                     }
 
                     UnityEngine.Object.Destroy(this);

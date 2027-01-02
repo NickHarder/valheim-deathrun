@@ -1041,7 +1041,7 @@ namespace ValheimDeathrun.UI
 
             if (phase == DeathrunPhase.FinaleDuel)
             {
-                _cachedSubCueText = $"{FormatFinaleShortName(finale)} • {aliveCount} Duelists Alive";
+                _cachedSubCueText = DeathrunHudObjectiveHelper.FormatFinaleDuelCue(finale, aliveCount);
                 return;
             }
 

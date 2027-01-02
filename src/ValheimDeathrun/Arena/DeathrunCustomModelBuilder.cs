@@ -7,9 +7,542 @@ using System.Text;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.Rendering;
+using ValheimDeathrun.Core;
+using ValheimDeathrun.Match;
 
 namespace ValheimDeathrun.Arena
 {
+    /// <summary>
+    /// Zero-alloc articulated 3D lever throw and proximity/state emission driver for monumental
+    /// <c>deathrun_loki_pedestal</c> stations. Headless-gated and never uses Queue&lt;T&gt;.
+    /// </summary>
+    public sealed class LokiPedestalVisualAnimator : MonoBehaviour
+    {
+        private const float ProximityHighlightRangeMeters = 4.2f;
+        private const float SlamDurationSec = 0.12f;
+        private const float RecoilOutEndSec = 0.23f;
+        private const float RecoilSettleEndSec = 0.34f;
+        private const float PeakSlamAngleDeg = -68f;
+        private const float RecoilBounceAngleDeg = -54f;
+        private const float HeldAngleDeg = -58f;
+
+        private static readonly int EmissionColorPropId = Shader.PropertyToID("_EmissionColor");
+        private static readonly List<LokiPedestalVisualAnimator> ActiveAnimators = new List<LokiPedestalVisualAnimator>(16);
+
+        public int BoundTrapId { get; set; } = -1;
+        public bool IsCommandPedestal { get; set; }
+        public float CurrentLeverAngleDeg => _currentAngleDeg;
+
+        private Transform _leverPivot;
+        private Light _rimLight;
+        private Renderer[] _renderers;
+        private MaterialPropertyBlock _mpb;
+        private Color _baseEmissionColor = new Color(0.22f, 1.0f, 0.48f, 1f) * 1.9f;
+        private float _phaseOffset;
+
+        private bool _isTelegraphing;
+        private bool _isActive;
+        private bool _isSpent;
+        private float _cooldownRemaining;
+        private float _cooldownTotal;
+
+        private bool _throwAnimActive;
+        private float _throwElapsed;
+        private float _commandHoldRemaining;
+        private float _currentAngleDeg;
+        private float _fromAngleDeg;
+
+        public static LokiPedestalVisualAnimator FindForTrap(int trapId, Vector3 worldPos, float maxDist = 2.6f)
+        {
+            for (int i = 0; i < ActiveAnimators.Count; i++)
+            {
+                LokiPedestalVisualAnimator anim = ActiveAnimators[i];
+                if (anim != null && !anim.IsCommandPedestal && anim.BoundTrapId == trapId)
+                {
+                    return anim;
+                }
+            }
+
+            LokiPedestalVisualAnimator nearest = null;
+            float bestDistSq = maxDist * maxDist;
+            for (int i = 0; i < ActiveAnimators.Count; i++)
+            {
+                LokiPedestalVisualAnimator anim = ActiveAnimators[i];
+                if (anim == null || anim.IsCommandPedestal)
+                {
+                    continue;
+                }
+
+                Vector3 delta = anim.transform.position - worldPos;
+                delta.y = 0f;
+                float distSq = delta.sqrMagnitude;
+                if (distSq <= bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    nearest = anim;
+                }
+            }
+
+            return nearest;
+        }
+
+        public static LokiPedestalVisualAnimator FindNearest(Vector3 worldPos, float maxDist = ProximityHighlightRangeMeters)
+        {
+            LokiPedestalVisualAnimator nearest = null;
+            float bestDistSq = maxDist * maxDist;
+            for (int i = 0; i < ActiveAnimators.Count; i++)
+            {
+                LokiPedestalVisualAnimator anim = ActiveAnimators[i];
+                if (anim == null)
+                {
+                    continue;
+                }
+
+                float distSq = (anim.transform.position - worldPos).sqrMagnitude;
+                if (distSq <= bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    nearest = anim;
+                }
+            }
+
+            return nearest;
+        }
+
+        public void Initialize(Transform leverPivot, Light rimLight, Color baseEmissionColor)
+        {
+            _leverPivot = leverPivot;
+            _rimLight = rimLight;
+            _baseEmissionColor = baseEmissionColor;
+            _renderers = GetComponentsInChildren<Renderer>(true);
+            if (_mpb == null)
+            {
+                _mpb = new MaterialPropertyBlock();
+            }
+
+            _phaseOffset = (GetInstanceID() & 255) * 0.173f;
+        }
+
+        public void TriggerThrow(float commandHoldSec = 1.15f)
+        {
+            _throwAnimActive = true;
+            _throwElapsed = 0f;
+            _fromAngleDeg = _currentAngleDeg;
+            if (IsCommandPedestal)
+            {
+                _commandHoldRemaining = Mathf.Max(0.45f, commandHoldSec);
+            }
+        }
+
+        public void ApplyTrapState(bool isTelegraphing, bool isActive, float cooldownRemaining, bool isSpent)
+        {
+            bool wasTriggered = _isTelegraphing || _isActive;
+            bool nowTriggered = isTelegraphing || isActive;
+            bool wasCooling = _cooldownRemaining > 0.05f;
+            bool nowCooling = !nowTriggered && !isSpent && cooldownRemaining > 0.05f;
+
+            _isTelegraphing = isTelegraphing;
+            _isActive = isActive;
+            _isSpent = isSpent;
+            _cooldownRemaining = Mathf.Max(0f, cooldownRemaining);
+
+            if (nowTriggered && !wasTriggered)
+            {
+                TriggerThrow();
+            }
+
+            if (nowCooling)
+            {
+                if (!wasCooling || _cooldownRemaining > _cooldownTotal)
+                {
+                    _cooldownTotal = Mathf.Max(0.5f, _cooldownRemaining);
+                }
+            }
+            else if (!nowTriggered)
+            {
+                _cooldownTotal = 0f;
+            }
+        }
+
+        private void OnEnable()
+        {
+            if (!ActiveAnimators.Contains(this))
+            {
+                ActiveAnimators.Add(this);
+            }
+        }
+
+        private void OnDisable()
+        {
+            ActiveAnimators.Remove(this);
+        }
+
+        private void OnDestroy()
+        {
+            ActiveAnimators.Remove(this);
+        }
+
+        private void Update()
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            UpdateLeverAngle(dt);
+            UpdateEmissionAndRimLight();
+        }
+
+        private void UpdateLeverAngle(float dt)
+        {
+            if (_leverPivot == null)
+            {
+                return;
+            }
+
+            if (_commandHoldRemaining > 0f)
+            {
+                _commandHoldRemaining = Mathf.Max(0f, _commandHoldRemaining - dt);
+            }
+
+            if (_throwAnimActive)
+            {
+                _throwElapsed += dt;
+                if (_throwElapsed < SlamDurationSec)
+                {
+                    float u = Mathf.Clamp01(_throwElapsed / SlamDurationSec);
+                    float eased = u * u;
+                    _currentAngleDeg = Mathf.Lerp(_fromAngleDeg, PeakSlamAngleDeg, eased);
+                }
+                else if (_throwElapsed < RecoilOutEndSec)
+                {
+                    float u = Mathf.Clamp01((_throwElapsed - SlamDurationSec) / (RecoilOutEndSec - SlamDurationSec));
+                    _currentAngleDeg = Mathf.Lerp(PeakSlamAngleDeg, RecoilBounceAngleDeg, u);
+                }
+                else if (_throwElapsed < RecoilSettleEndSec)
+                {
+                    float u = Mathf.Clamp01((_throwElapsed - RecoilOutEndSec) / (RecoilSettleEndSec - RecoilOutEndSec));
+                    _currentAngleDeg = Mathf.Lerp(RecoilBounceAngleDeg, HeldAngleDeg, u);
+                }
+                else
+                {
+                    _currentAngleDeg = HeldAngleDeg;
+                    _throwAnimActive = false;
+                }
+            }
+            else if (_isTelegraphing || _isActive || _isSpent || _commandHoldRemaining > 0f)
+            {
+                _currentAngleDeg = Mathf.MoveTowards(_currentAngleDeg, HeldAngleDeg, 180f * dt);
+            }
+            else if (_cooldownRemaining > 0.05f && _cooldownTotal > 0.05f)
+            {
+                float progress = 1f - Mathf.Clamp01(_cooldownRemaining / _cooldownTotal);
+                float targetAngle = Mathf.Lerp(HeldAngleDeg, 0f, progress);
+                _currentAngleDeg = Mathf.MoveTowards(_currentAngleDeg, targetAngle, 95f * dt);
+            }
+            else
+            {
+                _currentAngleDeg = Mathf.MoveTowards(_currentAngleDeg, 0f, 110f * dt);
+            }
+
+            _leverPivot.localRotation = Quaternion.Euler(0f, 0f, _currentAngleDeg);
+        }
+
+        private void UpdateEmissionAndRimLight()
+        {
+            if (_renderers == null || _renderers.Length == 0)
+            {
+                return;
+            }
+
+            if (_mpb == null)
+            {
+                _mpb = new MaterialPropertyBlock();
+            }
+
+            bool isNearPlayer = false;
+            Player local = Player.m_localPlayer;
+            if (local != null && !local.IsDead())
+            {
+                float distSq = (local.transform.position - transform.position).sqrMagnitude;
+                isNearPlayer = distSq <= (ProximityHighlightRangeMeters * ProximityHighlightRangeMeters);
+            }
+
+            float t = Time.time + _phaseOffset;
+            Color targetEmission;
+            float rimIntensity = 0.48f;
+            Color rimColor = new Color(0.28f, 0.95f, 0.62f);
+
+            if (_isSpent)
+            {
+                targetEmission = new Color(0.22f, 0.28f, 0.26f, 1f) * 0.12f;
+                rimIntensity = 0.10f;
+                rimColor = new Color(0.32f, 0.36f, 0.34f);
+            }
+            else if (_isActive || _isTelegraphing || _commandHoldRemaining > 0f)
+            {
+                float flash = 2.2f + (0.22f * Mathf.Sin(t * 14f));
+                targetEmission = _baseEmissionColor * flash;
+                rimIntensity = 0.85f;
+                rimColor = _isActive ? new Color(1.0f, 0.36f, 0.20f) : new Color(1.0f, 0.86f, 0.24f);
+            }
+            else if (_cooldownRemaining > 0.05f)
+            {
+                targetEmission = new Color(1.0f, 0.62f, 0.18f, 1f) * (1.9f * 0.45f);
+                rimIntensity = 0.26f;
+                rimColor = new Color(0.95f, 0.56f, 0.18f);
+            }
+            else if (isNearPlayer)
+            {
+                Color warmEmeraldGold = Color.Lerp(_baseEmissionColor, new Color(0.72f, 1.0f, 0.34f, 1f) * 1.9f, 0.42f);
+                targetEmission = warmEmeraldGold * 1.55f;
+                rimIntensity = 0.64f;
+                rimColor = new Color(0.54f, 1.0f, 0.52f);
+            }
+            else
+            {
+                float breath = Mathf.Lerp(0.92f, 1.15f, 0.5f + (0.5f * Mathf.Sin(t * 2.1f)));
+                targetEmission = _baseEmissionColor * breath;
+                rimIntensity = 0.48f;
+            }
+
+            _mpb.SetColor(EmissionColorPropId, targetEmission);
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                if (_renderers[i] != null)
+                {
+                    _renderers[i].SetPropertyBlock(_mpb);
+                }
+            }
+
+            if (_rimLight != null)
+            {
+                _rimLight.color = rimColor;
+                _rimLight.intensity = rimIntensity;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Interactive Master Trap Pedestal mounted on Loki's overlook command station.
+    /// Implements all 3 Valheim 1.0 Hoverable methods + Interactable, pulling the nearest
+    /// Ready viaduct trap and animating its articulated 3D lever arm.
+    /// </summary>
+    public sealed class LokiCommandPedestalInteractable : MonoBehaviour, Hoverable, Interactable
+    {
+        public string GetHoverText()
+        {
+            if (TrapController.TryFindNearestReadyTrap(transform.position, out _, out string readyName))
+            {
+                return $"Loki Master Trap Pedestal\nNext Ready: <color=#55FF77>{readyName}</color>\n[<color=yellow><b>E</b></color>] Pull Master Lever";
+            }
+
+            return "Loki Master Trap Pedestal\n<color=#FF9933>All Viaduct Traps Cooling Down</color>";
+        }
+
+        public string GetHoverName() => "Loki Master Trap Pedestal";
+
+        public float GetHoverOffset() => 1.15f;
+
+        public bool Interact(Humanoid user, bool hold, bool alt)
+        {
+            if (hold || user != Player.m_localPlayer)
+            {
+                return false;
+            }
+
+            if (!TrapController.TryFindNearestReadyTrap(transform.position, out int trapId, out _))
+            {
+                if (user is Player p)
+                {
+                    p.Message(MessageHud.MessageType.Center, "No Ready viaduct traps right now!", 0, null, false);
+                }
+
+                return false;
+            }
+
+            user.m_zanim?.SetTrigger("interact");
+            TrapController.NotifyLocalLeverInteractAnimationFired();
+            GetComponent<LokiPedestalVisualAnimator>()?.TriggerThrow();
+            TrapController.OnLocalLeverActivated?.Invoke(trapId);
+            return true;
+        }
+
+        public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
+    }
+
+    /// <summary>
+    /// Swinging Z-axis guillotine axe blade driver for <c>deathrun_pendulum_axe_arch</c>.
+    /// Applies deterministic local Runner slash knockback when a Runner steps directly
+    /// into the sweeping blade arc during an active Gauntlet run.
+    /// </summary>
+    public sealed class PendulumAxeSwingAnimator : MonoBehaviour
+    {
+        public float PhaseOffset { get; set; }
+
+        private Transform _swingPivot;
+        private float _localSlashCooldownSec;
+
+        public void Initialize(Transform swingPivot, float phaseOffset)
+        {
+            _swingPivot = swingPivot;
+            PhaseOffset = phaseOffset;
+        }
+
+        private void Update()
+        {
+            if (GUIManager.IsHeadless() || _swingPivot == null)
+            {
+                return;
+            }
+
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (_localSlashCooldownSec > 0f)
+            {
+                _localSlashCooldownSec = Mathf.Max(0f, _localSlashCooldownSec - dt);
+            }
+
+            float phase = (Time.time * 2.15f) + PhaseOffset;
+            float angleDeg = Mathf.Sin(phase) * 36f;
+            _swingPivot.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
+
+            if (_localSlashCooldownSec > 0f ||
+                !DeathrunStateMachine.IsMatchActive ||
+                DeathrunStateMachine.CurrentMode != DeathrunGameMode.LokisGauntlet ||
+                DeathrunStateMachine.CurrentPhase != DeathrunPhase.Running ||
+                DeathrunStateMachine.IsFreeRunActive ||
+                DeathrunStateMachine.LocalRole != DeathrunRole.Runner)
+            {
+                return;
+            }
+
+            Player local = Player.m_localPlayer;
+            if (local == null || local.IsDead())
+            {
+                return;
+            }
+
+            Vector3 runnerCenter = local.transform.position + (Vector3.up * 1.0f);
+            Vector3 bladeHead = _swingPivot.TransformPoint(new Vector3(0f, -2.45f, 0f));
+            Vector3 bladeMid = _swingPivot.TransformPoint(new Vector3(0f, -1.85f, 0f));
+            if ((runnerCenter - bladeHead).sqrMagnitude <= (1.22f * 1.22f) ||
+                (runnerCenter - bladeMid).sqrMagnitude <= (1.05f * 1.05f))
+            {
+                _localSlashCooldownSec = 0.85f;
+                float swingSign = Mathf.Cos(phase) >= 0f ? 1f : -1f;
+                Vector3 pushDir = ((transform.right * swingSign) + (Vector3.up * 0.35f)).normalized;
+
+                var hit = new HitData();
+                hit.m_damage.m_slash = 28f;
+                hit.m_point = runnerCenter;
+                hit.m_dir = pushDir;
+                hit.m_pushForce = 12f;
+                local.Damage(hit);
+                local.ApplyPushback(pushDir, 12.5f);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Interactive Siege Valkyrie Aegis Pyre implementing all 3 Valheim 1.0 Hoverable methods
+    /// + Interactable ([E] Stoke Aegis Pyre: -15 Nails -> +15% Integrity) and zero-alloc
+    /// 3.8m proximity warm-ember MaterialPropertyBlock highlight.
+    /// </summary>
+    public sealed class SiegeAegisPyreInteractable : MonoBehaviour, Hoverable, Interactable
+    {
+        public const int StokeNailCost = 15;
+        public const float ProximityHighlightRangeMeters = 3.8f;
+
+        private static readonly int EmissionColorPropId = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color BasePyreEmission = new Color(0.95f, 0.82f, 0.72f, 1f) * 1.85f;
+        private static readonly Color WarmEmberHighlight = new Color(1.0f, 0.56f, 0.16f, 1f) * 2.65f;
+
+        private Renderer[] _renderers;
+        private MaterialPropertyBlock _mpb;
+
+        private void Awake()
+        {
+            _renderers = GetComponentsInChildren<Renderer>(true);
+            _mpb = new MaterialPropertyBlock();
+        }
+
+        private void Update()
+        {
+            if (GUIManager.IsHeadless() || _renderers == null || _renderers.Length == 0)
+            {
+                return;
+            }
+
+            if (_mpb == null)
+            {
+                _mpb = new MaterialPropertyBlock();
+            }
+
+            float integrityFrac = Mathf.Clamp01(DeathrunStateMachine.SiegeAegisPyreIntegrityPct / 100f);
+            bool nearPlayer = false;
+            Player local = Player.m_localPlayer;
+            if (local != null && !local.IsDead())
+            {
+                nearPlayer = (local.transform.position - transform.position).sqrMagnitude <=
+                             (ProximityHighlightRangeMeters * ProximityHighlightRangeMeters);
+            }
+
+            Color emission;
+            if (nearPlayer)
+            {
+                float pulse = 0.92f + (0.16f * Mathf.Sin(Time.time * 5.2f));
+                emission = Color.Lerp(BasePyreEmission, WarmEmberHighlight, 0.65f) * (Mathf.Max(0.45f, integrityFrac) * pulse);
+            }
+            else
+            {
+                emission = BasePyreEmission * Mathf.Lerp(0.22f, 1.0f, integrityFrac);
+            }
+
+            _mpb.SetColor(EmissionColorPropId, emission);
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                if (_renderers[i] != null)
+                {
+                    _renderers[i].SetPropertyBlock(_mpb);
+                }
+            }
+        }
+
+        public string GetHoverText()
+        {
+            int pct = Mathf.Clamp(DeathrunStateMachine.SiegeAegisPyreIntegrityPct, 0, 100);
+            if (pct >= 100)
+            {
+                return $"Valkyrie Aegis Pyre ({pct}% Integrity)\n<color=#88FFAA>Aegis Flame Burning Strong</color>";
+            }
+
+            return $"Valkyrie Aegis Pyre ({pct}% Integrity)\n[<color=yellow><b>E</b></color>] Stoke Aegis Pyre (-{StokeNailCost} Nails -> +15% Integrity)";
+        }
+
+        public string GetHoverName() => "Valkyrie Aegis Pyre";
+
+        public float GetHoverOffset() => 1.45f;
+
+        public bool Interact(Humanoid user, bool hold, bool alt)
+        {
+            if (hold || !(user is Player player) || player.IsDead())
+            {
+                return false;
+            }
+
+            if (!DeathrunStateMachine.IsMatchActive ||
+                DeathrunStateMachine.CurrentMode != DeathrunGameMode.DraugrSiege)
+            {
+                return false;
+            }
+
+            return DeathrunStateMachine.RequestStokeAegisPyreLocal(player);
+        }
+
+        public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
+    }
+
     /// <summary>
     /// Lightweight zero-ZDO client flicker driver for the Valkyrie Hearth-Aegis War Pyre.
     /// Headless-gated and strictly allocation-free (no Queue&lt;T&gt;).
@@ -124,9 +657,19 @@ namespace ValheimDeathrun.Arena
         private static readonly Dictionary<string, CachedCustomModel> ModelCache =
             new Dictionary<string, CachedCustomModel>(StringComparer.OrdinalIgnoreCase);
 
+        private static Mesh _lokiPedestalBodyMesh;
+        private static Mesh _lokiPedestalLeverArmMesh;
+        private static Vector3 _lokiPedestalLeverPivotOffset = new Vector3(0.580f, 1.440f, 0f);
+        private static bool _lokiPedestalSplitAttempted;
+
+        private static Mesh _pendulumArchFrameMesh;
+        private static Mesh _pendulumAxeBladeMesh;
+        private static bool _pendulumArchSplitAttempted;
+
         private sealed class CachedCustomModel
         {
             public Mesh Mesh;
+            public ParsedObjMeshData Parsed;
             public Texture2D AlbedoTex;
             public Texture2D NormalTex;
             public Texture2D EmissionTex;
@@ -226,18 +769,54 @@ namespace ValheimDeathrun.Arena
             {
                 go.name = resolvedName;
 
-                // Tight cool-emerald accent light centered snugly inside the lower emerald rune belt
-                // so ONLY the rune belt glows while the forged-iron lever box and wood stay rich & crisp.
+                Transform leverPivotTransform = null;
+                if (ModelCache.TryGetValue(LokiPedestalModelId, out CachedCustomModel cached) &&
+                    cached != null &&
+                    cached.Material != null)
+                {
+                    EnsureLokiPedestalSplitMeshes(cached);
+                    if (_lokiPedestalBodyMesh != null && _lokiPedestalLeverArmMesh != null)
+                    {
+                        MeshFilter rootMf = go.GetComponent<MeshFilter>();
+                        if (rootMf != null)
+                        {
+                            rootMf.sharedMesh = _lokiPedestalBodyMesh;
+                        }
+
+                        var pivotObj = new GameObject("Deathrun_LokiPedestal_LeverArmPivot");
+                        pivotObj.hideFlags = HideFlags.HideAndDontSave;
+                        pivotObj.transform.SetParent(go.transform, false);
+                        pivotObj.transform.localPosition = _lokiPedestalLeverPivotOffset;
+                        pivotObj.transform.localRotation = Quaternion.identity;
+                        pivotObj.transform.localScale = Vector3.one;
+
+                        MeshFilter leverMf = pivotObj.AddComponent<MeshFilter>();
+                        leverMf.sharedMesh = _lokiPedestalLeverArmMesh;
+
+                        MeshRenderer leverMr = pivotObj.AddComponent<MeshRenderer>();
+                        leverMr.sharedMaterial = cached.Material;
+                        leverMr.shadowCastingMode = ShadowCastingMode.On;
+                        leverMr.receiveShadows = true;
+
+                        leverPivotTransform = pivotObj.transform;
+                    }
+                }
+
+                // Tight cool-emerald accent light centered snugly inside the monumental emerald rune belt
+                // so ONLY the rune belt glows while the forged-iron lever box and oak stay rich & crisp.
                 var rimLightObj = new GameObject("Deathrun_LokiPedestal_EmeraldRimLight");
                 rimLightObj.hideFlags = HideFlags.HideAndDontSave;
                 rimLightObj.transform.SetParent(go.transform, false);
-                rimLightObj.transform.localPosition = new Vector3(0.0f, 0.56f, 0.0f);
+                rimLightObj.transform.localPosition = new Vector3(0.0f, 0.96f, 0.0f);
                 Light rimLight = rimLightObj.AddComponent<Light>();
                 rimLight.type = LightType.Point;
                 rimLight.color = new Color(0.28f, 0.95f, 0.62f);
-                rimLight.range = 1.30f;
+                rimLight.range = 1.65f;
                 rimLight.intensity = 0.48f;
                 rimLight.shadows = LightShadows.None;
+
+                LokiPedestalVisualAnimator animator = go.AddComponent<LokiPedestalVisualAnimator>();
+                animator.Initialize(leverPivotTransform, rimLight, LokiPedestalEmissionColor);
             }
 
             return go;
@@ -322,8 +901,9 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            // Strictly visual collider-free arch so runners sprint cleanly underneath with zero snagging.
-            return TryInstantiateModel(
+            // Strictly visual collider-free arch so runners sprint cleanly underneath with zero snagging;
+            // articulated central guillotine axe swings continuously via PendulumAxeSwingAnimator.
+            GameObject go = TryInstantiateModel(
                 PendulumAxeArchModelId,
                 PendulumAxeArchTemplatePrefab,
                 PendulumAxeArchEmissionColor,
@@ -332,6 +912,42 @@ namespace ValheimDeathrun.Arena
                 localScale ?? Vector3.one,
                 string.IsNullOrEmpty(instanceName) ? "Deathrun_PendulumAxeArch" : instanceName,
                 parent);
+
+            if (go != null &&
+                ModelCache.TryGetValue(PendulumAxeArchModelId, out CachedCustomModel cached) &&
+                cached != null &&
+                cached.Material != null)
+            {
+                EnsurePendulumAxeSplitMeshes(cached);
+                if (_pendulumArchFrameMesh != null && _pendulumAxeBladeMesh != null)
+                {
+                    MeshFilter rootMf = go.GetComponent<MeshFilter>();
+                    if (rootMf != null)
+                    {
+                        rootMf.sharedMesh = _pendulumArchFrameMesh;
+                    }
+
+                    var pivotObj = new GameObject("PendulumAxeSwingPivot");
+                    pivotObj.hideFlags = HideFlags.HideAndDontSave;
+                    pivotObj.transform.SetParent(go.transform, false);
+                    pivotObj.transform.localPosition = new Vector3(0f, 3.55f, 0f);
+                    pivotObj.transform.localRotation = Quaternion.identity;
+                    pivotObj.transform.localScale = Vector3.one;
+
+                    MeshFilter bladeMf = pivotObj.AddComponent<MeshFilter>();
+                    bladeMf.sharedMesh = _pendulumAxeBladeMesh;
+
+                    MeshRenderer bladeMr = pivotObj.AddComponent<MeshRenderer>();
+                    bladeMr.sharedMaterial = cached.Material;
+                    bladeMr.shadowCastingMode = ShadowCastingMode.On;
+                    bladeMr.receiveShadows = true;
+
+                    PendulumAxeSwingAnimator swing = go.AddComponent<PendulumAxeSwingAnimator>();
+                    swing.Initialize(pivotObj.transform, Mathf.Abs(worldPos.z) * 0.21f);
+                }
+            }
+
+            return go;
         }
 
         public static GameObject CreateSiegeAegisPyreInstance(
@@ -497,6 +1113,217 @@ namespace ValheimDeathrun.Arena
             }
 
             ModelCache.Clear();
+
+            if (_lokiPedestalBodyMesh != null)
+            {
+                UnityEngine.Object.Destroy(_lokiPedestalBodyMesh);
+                _lokiPedestalBodyMesh = null;
+            }
+
+            if (_lokiPedestalLeverArmMesh != null)
+            {
+                UnityEngine.Object.Destroy(_lokiPedestalLeverArmMesh);
+                _lokiPedestalLeverArmMesh = null;
+            }
+
+            _lokiPedestalSplitAttempted = false;
+
+            if (_pendulumArchFrameMesh != null)
+            {
+                UnityEngine.Object.Destroy(_pendulumArchFrameMesh);
+                _pendulumArchFrameMesh = null;
+            }
+
+            if (_pendulumAxeBladeMesh != null)
+            {
+                UnityEngine.Object.Destroy(_pendulumAxeBladeMesh);
+                _pendulumAxeBladeMesh = null;
+            }
+
+            _pendulumArchSplitAttempted = false;
+        }
+
+        private static void EnsureLokiPedestalSplitMeshes(CachedCustomModel cached)
+        {
+            if (_lokiPedestalSplitAttempted || cached == null || cached.Parsed == null || cached.Mesh == null)
+            {
+                return;
+            }
+
+            _lokiPedestalSplitAttempted = true;
+            bool isMonumental = cached.Mesh.bounds.max.y >= 1.65f;
+            _lokiPedestalLeverPivotOffset = isMonumental
+                ? new Vector3(0.580f, 1.440f, 0f)
+                : new Vector3(0.375f, 0.860f, 0f);
+
+            Func<float, float, float, bool> predicate = isMonumental
+                ? (Func<float, float, float, bool>)((cx, cy, cz) => cx > 0.595f && Mathf.Abs(cz) < 0.095f && cy > 1.38f)
+                : (Func<float, float, float, bool>)((cx, cy, cz) => cx > 0.385f && Mathf.Abs(cz) < 0.065f && cy > 0.84f);
+
+            BuildPartitionedMeshes(
+                cached.Parsed,
+                predicate,
+                _lokiPedestalLeverPivotOffset,
+                LokiPedestalModelId + "_BodyMesh",
+                LokiPedestalModelId + "_LeverArmMesh",
+                out _lokiPedestalBodyMesh,
+                out _lokiPedestalLeverArmMesh);
+        }
+
+        private static void EnsurePendulumAxeSplitMeshes(CachedCustomModel cached)
+        {
+            if (_pendulumArchSplitAttempted || cached == null || cached.Parsed == null)
+            {
+                return;
+            }
+
+            _pendulumArchSplitAttempted = true;
+            BuildPartitionedMeshes(
+                cached.Parsed,
+                (cx, cy, cz) => Mathf.Abs(cx) < 0.92f && cy < 3.42f,
+                new Vector3(0f, 3.55f, 0f),
+                PendulumAxeArchModelId + "_FrameMesh",
+                PendulumAxeArchModelId + "_AxeBladeMesh",
+                out _pendulumArchFrameMesh,
+                out _pendulumAxeBladeMesh);
+        }
+
+        private static void BuildPartitionedMeshes(
+            ParsedObjMeshData parsed,
+            Func<float, float, float, bool> isSecondaryTri,
+            Vector3 secondaryPivotOffset,
+            string primaryName,
+            string secondaryName,
+            out Mesh primaryMesh,
+            out Mesh secondaryMesh)
+        {
+            primaryMesh = null;
+            secondaryMesh = null;
+            if (parsed == null || parsed.Positions == null || parsed.Triangles == null || isSecondaryTri == null)
+            {
+                return;
+            }
+
+            int triCount = parsed.TriangleCount;
+            if (triCount <= 0)
+            {
+                return;
+            }
+
+            var primPos = new List<Vector3>(parsed.VertexCount);
+            var primUv = new List<Vector2>(parsed.VertexCount);
+            var primNorm = parsed.HasNormals ? new List<Vector3>(parsed.VertexCount) : null;
+            var primTris = new List<int>(parsed.Triangles.Length);
+            var primMap = new Dictionary<int, int>(parsed.VertexCount);
+
+            var secPos = new List<Vector3>(256);
+            var secUv = new List<Vector2>(256);
+            var secNorm = parsed.HasNormals ? new List<Vector3>(256) : null;
+            var secTris = new List<int>(512);
+            var secMap = new Dictionary<int, int>(256);
+
+            int[] tris = parsed.Triangles;
+            float[] pos = parsed.Positions;
+            float[] uvs = parsed.Uvs;
+            float[] norms = parsed.Normals;
+
+            for (int t = 0; t < triCount; t++)
+            {
+                int baseIdx = t * 3;
+                int i0 = tris[baseIdx];
+                int i1 = tris[baseIdx + 1];
+                int i2 = tris[baseIdx + 2];
+
+                int p0 = i0 * 3;
+                int p1 = i1 * 3;
+                int p2 = i2 * 3;
+
+                float cx = (pos[p0] + pos[p1] + pos[p2]) * (1f / 3f);
+                float cy = (pos[p0 + 1] + pos[p1 + 1] + pos[p2 + 1]) * (1f / 3f);
+                float cz = (pos[p0 + 2] + pos[p1 + 2] + pos[p2 + 2]) * (1f / 3f);
+
+                if (isSecondaryTri(cx, cy, cz))
+                {
+                    AppendRemappedVertex(i0, pos, uvs, norms, secPos, secUv, secNorm, secTris, secMap, secondaryPivotOffset);
+                    AppendRemappedVertex(i1, pos, uvs, norms, secPos, secUv, secNorm, secTris, secMap, secondaryPivotOffset);
+                    AppendRemappedVertex(i2, pos, uvs, norms, secPos, secUv, secNorm, secTris, secMap, secondaryPivotOffset);
+                }
+                else
+                {
+                    AppendRemappedVertex(i0, pos, uvs, norms, primPos, primUv, primNorm, primTris, primMap, Vector3.zero);
+                    AppendRemappedVertex(i1, pos, uvs, norms, primPos, primUv, primNorm, primTris, primMap, Vector3.zero);
+                    AppendRemappedVertex(i2, pos, uvs, norms, primPos, primUv, primNorm, primTris, primMap, Vector3.zero);
+                }
+            }
+
+            if (secTris.Count == 0 || primTris.Count == 0)
+            {
+                return;
+            }
+
+            primaryMesh = FinalizePartitionedMesh(primaryName, primPos, primUv, primNorm, primTris);
+            secondaryMesh = FinalizePartitionedMesh(secondaryName, secPos, secUv, secNorm, secTris);
+        }
+
+        private static void AppendRemappedVertex(
+            int origIdx,
+            float[] pos,
+            float[] uvs,
+            float[] norms,
+            List<Vector3> outPos,
+            List<Vector2> outUv,
+            List<Vector3> outNorm,
+            List<int> outTris,
+            Dictionary<int, int> indexMap,
+            Vector3 pivotOffset)
+        {
+            if (!indexMap.TryGetValue(origIdx, out int mapped))
+            {
+                mapped = outPos.Count;
+                indexMap[origIdx] = mapped;
+
+                int p3 = origIdx * 3;
+                int p2 = origIdx * 2;
+                outPos.Add(new Vector3(pos[p3] - pivotOffset.x, pos[p3 + 1] - pivotOffset.y, pos[p3 + 2] - pivotOffset.z));
+                outUv.Add(new Vector2(uvs[p2], uvs[p2 + 1]));
+                if (outNorm != null)
+                {
+                    outNorm.Add(new Vector3(norms[p3], norms[p3 + 1], norms[p3 + 2]));
+                }
+            }
+
+            outTris.Add(mapped);
+        }
+
+        private static Mesh FinalizePartitionedMesh(
+            string meshName,
+            List<Vector3> vertices,
+            List<Vector2> uvs,
+            List<Vector3> normals,
+            List<int> triangles)
+        {
+            var mesh = new Mesh
+            {
+                name = meshName,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uvs);
+            if (normals != null)
+            {
+                mesh.SetNormals(normals);
+            }
+
+            mesh.SetTriangles(triangles, 0);
+            if (normals == null)
+            {
+                mesh.RecalculateNormals();
+            }
+
+            mesh.RecalculateBounds();
+            mesh.RecalculateTangents();
+            return mesh;
         }
 
         private static CachedCustomModel GetOrLoadModelAssets(
@@ -561,6 +1388,7 @@ namespace ValheimDeathrun.Arena
             var cached = new CachedCustomModel
             {
                 Mesh = mesh,
+                Parsed = parsed,
                 AlbedoTex = albedoTex,
                 NormalTex = normalTex,
                 EmissionTex = emissionTex,

@@ -920,7 +920,7 @@ namespace ValheimDeathrun.Combat
         // Private Helpers & Remote Client ShieldGenerator Overlay Hook
         // -----------------------------------------------------------------
 
-        private static void AttachNailRefuelOverlay(ShieldGenerator gen)
+        internal static void AttachNailRefuelOverlay(ShieldGenerator gen)
         {
             if (gen == null)
             {

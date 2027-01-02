@@ -99,10 +99,10 @@ namespace ValheimDeathrun.Match
 
         private const int AiLokiBotId = 900;
 
-        private static readonly string[] Wave1Prefabs = { "Draugr", "Draugr_Ranged" };
-        private static readonly string[] Wave2Prefabs = { "Draugr_Elite", "BlobElite", "Draugr_Ranged" };
-        private static readonly string[] Wave3Prefabs = { "Fenring", "Draugr_Elite", "BlobElite" };
-        private static readonly string[] Wave4Prefabs = { "Troll", "Draugr_Elite", "Fenring", "BlobElite" };
+        private static readonly string[] Wave1Prefabs = { "Skeleton", "Draugr", "Draugr_Ranged", "Skeleton_Hildir" };
+        private static readonly string[] Wave2Prefabs = { "Skeleton_Hildir", "Draugr_Elite", "Draugr", "Draugr_Ranged", "Skeleton", "BlobElite" };
+        private static readonly string[] Wave3Prefabs = { "Fenring", "Draugr_Elite", "Skeleton_Hildir", "BlobElite" };
+        private static readonly string[] Wave4Prefabs = { "Troll", "Draugr_Elite", "Fenring", "Skeleton_Hildir" };
 
         private static readonly string[] HairNames = { "Hair1", "Hair3", "Hair6", "Hair11", "Hair14" };
         private static readonly string[] BeardNames = { "Beard1", "Beard4", "Beard6", "Beard9", "Beard10" };
@@ -174,12 +174,20 @@ namespace ValheimDeathrun.Match
             public float AttackCooldownSec;
             public float AttackFlagTimerSec;
             public float BombThrowFlagTimerSec;
+            public float InteractFlagTimerSec;
             public float RepairCooldownSec;
             public float RepairFlagTimerSec;
             public float EmoteLaughTimerSec;
             public float EmoteChallengeTimerSec;
             public float DuelStrafePhase;
             public int PatrolIndex;
+
+            // Parabolic Voronoi ice-floe jump state (Spleef / HotPotato inter-floe ocean gaps)
+            public bool IsFloeJumping;
+            public float FloeJumpElapsedSec;
+            public float FloeJumpDurationSec = 0.42f;
+            public Vector3 FloeJumpStartPos;
+            public Vector3 FloeJumpEndPos;
 
             // Grounded Bot Navigation 3.0 state (zero Queue<T>)
             public Vector3 StuckCheckOrigin;
@@ -254,11 +262,13 @@ namespace ValheimDeathrun.Match
         private static bool _aiLokiEnabled;
         private static int _configuredBotCount;
         private static float _siegeSpawnTimerSec;
+        private static float _siegeSwarmDriverTimerSec;
         private static int _lastAnnouncedWave;
         private static float _simElapsedSec;
         private static float _botSyncAccumSec;
         private static SimulatedBotState _aiLokiBot;
         private static DeathrunFinaleMode _activeFinaleMode = DeathrunFinaleMode.CrowbarShoveBridge;
+        private static Material _einherjarArrowTracerMat;
 
         public static IReadOnlyList<SimulatedBotState> Bots => ActiveBots;
         public static bool IsAiLokiEnabled => _aiLokiEnabled;
@@ -296,6 +306,75 @@ namespace ValheimDeathrun.Match
                 if (bot != null && DeathrunPeerIdHelper.AreSamePeer(bot.BotPeerId, botPeerId))
                 {
                     position = bot.Position;
+                    return true;
+                }
+            }
+
+            if (TryGetBotVisualTransform(botPeerId, out Transform visualTr) && visualTr != null)
+            {
+                position = visualTr.position;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool TryGetBotVisualTransform(string botPeerId, out Transform botTransform)
+        {
+            botTransform = null;
+            if (string.IsNullOrWhiteSpace(botPeerId))
+            {
+                return false;
+            }
+
+            string trimmed = botPeerId.Trim();
+            if (trimmed.StartsWith("bot_", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(trimmed.Substring(4), out int parsedId))
+            {
+                if (ClientProxies.TryGetValue(parsedId, out VikingVisualCloneFactory.VikingVisualProxy proxy) &&
+                    proxy != null &&
+                    proxy.Root != null &&
+                    proxy.Root.activeInHierarchy)
+                {
+                    botTransform = proxy.Root.transform;
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < ActiveBots.Count; i++)
+            {
+                SimulatedBotState bot = ActiveBots[i];
+                if (bot == null || !bot.IsAlive || !DeathrunPeerIdHelper.AreSamePeer(bot.BotPeerId, trimmed))
+                {
+                    continue;
+                }
+
+                if (ClientProxies.TryGetValue(bot.BotId, out VikingVisualCloneFactory.VikingVisualProxy proxy) &&
+                    proxy != null &&
+                    proxy.Root != null &&
+                    proxy.Root.activeInHierarchy)
+                {
+                    botTransform = proxy.Root.transform;
+                    return true;
+                }
+
+                if (bot.Avatar != null && bot.Avatar.gameObject != null)
+                {
+                    botTransform = bot.Avatar.transform;
+                    return true;
+                }
+            }
+
+            foreach (KeyValuePair<int, VikingVisualCloneFactory.VikingVisualProxy> kv in ClientProxies)
+            {
+                VikingVisualCloneFactory.VikingVisualProxy proxy = kv.Value;
+                if (proxy != null &&
+                    proxy.Root != null &&
+                    proxy.Root.activeInHierarchy &&
+                    !string.IsNullOrEmpty(proxy.DisplayName) &&
+                    string.Equals(proxy.DisplayName, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    botTransform = proxy.Root.transform;
                     return true;
                 }
             }
@@ -362,6 +441,7 @@ namespace ValheimDeathrun.Match
             _configuredBotCount = Math.Max(0, botCount);
             _aiLokiEnabled = aiLokiEnabled;
             _siegeSpawnTimerSec = 1.5f;
+            _siegeSwarmDriverTimerSec = 0f;
             _lastAnnouncedWave = 0;
             _simElapsedSec = 0f;
             _botSyncAccumSec = 0f;
@@ -597,12 +677,12 @@ namespace ValheimDeathrun.Match
                     if (phase == DeathrunPhase.Siege)
                     {
                         TickSiegeHordeDirector(safeDt, phaseElapsedSec, cfg);
-                        TickEinherjarGuards(safeDt, isCombatPhase: true);
+                        TickEinherjarGuards(safeDt, phase);
                     }
                     else if (phase == DeathrunPhase.Fortify || phase == DeathrunPhase.Extraction)
                     {
                         PruneDeadSiegeZdos();
-                        TickEinherjarGuards(safeDt, isCombatPhase: phase == DeathrunPhase.Extraction);
+                        TickEinherjarGuards(safeDt, phase);
                     }
                     break;
 
@@ -759,6 +839,11 @@ namespace ValheimDeathrun.Match
 
             ClientProxies.Clear();
             VikingVisualCloneFactory.DisposeAll();
+            if (_einherjarArrowTracerMat != null)
+            {
+                UnityEngine.Object.Destroy(_einherjarArrowTracerMat);
+                _einherjarArrowTracerMat = null;
+            }
         }
 
         public static void CopyBotRadarBlips(List<DeathrunRadarBlip> dest)
@@ -1005,27 +1090,6 @@ namespace ValheimDeathrun.Match
                 }
             }
 
-            // Expressive catwalk Loki avatar tracks the leading Runner
-            if (_aiLokiBot != null && _aiLokiBot.IsAlive && LokiRunnersScratch.Count > 0)
-            {
-                Vector3 targetCatwalk = new Vector3(
-                    _courseOrigin.x + _course.LokiSpawn.X,
-                    _courseOrigin.y + _course.LokiSpawn.Y,
-                    leadingRunner.z);
-                float maxSpeed = 7.0f * Mathf.Clamp(cfg.LokiCatwalkSpeedMultiplier, 1.0f, 3.0f);
-                Vector3 prevPos = _aiLokiBot.Position;
-                _aiLokiBot.Position = Vector3.MoveTowards(prevPos, targetCatwalk, maxSpeed * dt);
-                Vector3 moveDelta = _aiLokiBot.Position - prevPos;
-                _aiLokiBot.Speed = dt > 0.0001f ? moveDelta.magnitude / dt : 0f;
-
-                Vector3 lookAtRunner = leadingRunner - _aiLokiBot.Position;
-                lookAtRunner.y = 0f;
-                if (lookAtRunner.sqrMagnitude > 0.01f)
-                {
-                    _aiLokiBot.YawDeg = Quaternion.LookRotation(lookAtRunner.normalized, Vector3.up).eulerAngles.y;
-                }
-            }
-
             if (LokiRunnersScratch.Count == 0)
             {
                 return;
@@ -1055,13 +1119,100 @@ namespace ValheimDeathrun.Match
                 reactionDelay,
                 _simElapsedSec);
 
+            bool hasDecisionTrap = false;
+            TrapStationInfo decisionTrapInfo = default;
+            if (decision.ShouldTrigger && !string.IsNullOrEmpty(decision.TrapId))
+            {
+                for (int i = 0; i < TrapInfoScratch.Count; i++)
+                {
+                    if (string.Equals(TrapInfoScratch[i].TrapId, decision.TrapId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        decisionTrapInfo = TrapInfoScratch[i];
+                        hasDecisionTrap = true;
+                        break;
+                    }
+                }
+            }
+
+            // Expressive catwalk Loki avatar walks along Loki's catwalk (X = 11.45f on BifrostRun, ground-snapped Y)
+            // directly to the target trap's pedestal lever, faces +X, and physically pulls the lever!
+            if (_aiLokiBot != null && _aiLokiBot.IsAlive)
+            {
+                bool isBifrostRun = string.Equals(_course.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase);
+                float catwalkX = _courseOrigin.x + (isBifrostRun ? 11.45f : _course.LokiSpawn.X);
+                float targetZ = leadingRunner.z;
+                Vector3 leverTargetPos = new Vector3(_courseOrigin.x + (isBifrostRun ? 11.98f : _course.LokiSpawn.X), _courseOrigin.y + _course.LokiSpawn.Y, leadingRunner.z);
+
+                if (hasDecisionTrap)
+                {
+                    targetZ = decisionTrapInfo.LeverPos.z;
+                    leverTargetPos = decisionTrapInfo.LeverPos;
+                }
+                else
+                {
+                    float bestLeverDist = float.MaxValue;
+                    for (int i = 0; i < TrapInfoScratch.Count; i++)
+                    {
+                        TrapStationInfo info = TrapInfoScratch[i];
+                        if (!info.CanTrigger)
+                        {
+                            continue;
+                        }
+
+                        float dz = Mathf.Abs(info.Center.z - leadingRunner.z);
+                        if (dz < bestLeverDist)
+                        {
+                            bestLeverDist = dz;
+                            targetZ = info.LeverPos.z;
+                            leverTargetPos = info.LeverPos;
+                        }
+                    }
+                }
+
+                Vector3 probeTarget = new Vector3(catwalkX, _aiLokiBot.Position.y, targetZ);
+                float snappedY = HasGroundAt(_aiLokiBot, probeTarget, out float deckY)
+                    ? deckY
+                    : (_courseOrigin.y + _course.LokiSpawn.Y);
+                Vector3 targetCatwalk = new Vector3(catwalkX, snappedY, targetZ);
+
+                float maxSpeed = 7.5f * Mathf.Clamp(cfg.LokiCatwalkSpeedMultiplier, 1.0f, 3.0f);
+                Vector3 prevPos = _aiLokiBot.Position;
+                _aiLokiBot.Position = Vector3.MoveTowards(prevPos, targetCatwalk, maxSpeed * dt);
+                Vector3 moveDelta = _aiLokiBot.Position - prevPos;
+                _aiLokiBot.Speed = dt > 0.0001f ? moveDelta.magnitude / dt : 0f;
+
+                if (_aiLokiBot.InteractFlagTimerSec > 0f || hasDecisionTrap)
+                {
+                    Vector3 facePedestal = leverTargetPos - _aiLokiBot.Position;
+                    facePedestal.y = 0f;
+                    _aiLokiBot.YawDeg = facePedestal.sqrMagnitude > 0.005f
+                        ? Quaternion.LookRotation(facePedestal.normalized, Vector3.up).eulerAngles.y
+                        : 90f;
+                }
+                else
+                {
+                    Vector3 lookAtRunner = leadingRunner - _aiLokiBot.Position;
+                    lookAtRunner.y = 0f;
+                    if (lookAtRunner.sqrMagnitude > 0.01f)
+                    {
+                        _aiLokiBot.YawDeg = Quaternion.LookRotation(lookAtRunner.normalized, Vector3.up).eulerAngles.y;
+                    }
+                }
+            }
+
             if (decision.ShouldTrigger && !string.IsNullOrEmpty(decision.TrapId))
             {
                 if (TryTriggerTrapCallback != null && TryTriggerTrapCallback(decision.TrapId))
                 {
                     if (_aiLokiBot != null)
                     {
-                        _aiLokiBot.AttackFlagTimerSec = 0.45f;
+                        _aiLokiBot.InteractFlagTimerSec = 0.65f;
+                        _aiLokiBot.YawDeg = 90f;
+                    }
+
+                    if (hasDecisionTrap)
+                    {
+                        TrapController.TriggerPedestalThrowForTrap(decisionTrapInfo.TrapIndex);
                     }
                 }
             }
@@ -1580,11 +1731,21 @@ namespace ValheimDeathrun.Match
 
             PruneDeadSiegeZdos();
 
+            // 2.0 Hz Siege Swarm Breach Driver: steers stalled/outside mobs through the south breach gate
+            // (0, y, -9.0f) and then toward living defenders or the Valkyrie Aegis Pyre, applying melee Pyre damage!
+            _siegeSwarmDriverTimerSec -= dt;
+            if (_siegeSwarmDriverTimerSec <= 0f)
+            {
+                _siegeSwarmDriverTimerSec = 0.5f;
+                TickSiegeSwarmBreachDriverServer(0.5f);
+            }
+
             int wave = ComputeSiegeWaveNumber(phaseElapsedSec, cfg.SiegeNightDurationSec);
             CurrentWaveNumber = wave;
             if (wave != _lastAnnouncedWave)
             {
                 _lastAnnouncedWave = wave;
+                SkyArenaPathfindingPatches.PokeArenaNavMesh(_courseOrigin);
                 OnSiegeWaveAdvanced?.Invoke(wave);
             }
 
@@ -1605,6 +1766,9 @@ namespace ValheimDeathrun.Match
                 return;
             }
 
+            bool isMeadhallHoldout = _course != null &&
+                                     string.Equals(_course.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
+
             int spawnCount = Math.Min(desiredBatch, remainingCap);
             string[] pool = GetPrefabsForWave(wave);
             for (int i = 0; i < spawnCount; i++)
@@ -1616,7 +1780,24 @@ namespace ValheimDeathrun.Match
                     (float)(BotRng.NextDouble() * 2.0 - 1.0));
 
                 Vector3 spawnPos;
-                if (useDryLandPortals && ResolvedSiegeApproachPortals.Count > 0)
+                if (isMeadhallHoldout && BotRng.NextDouble() < 0.78)
+                {
+                    // Bias MeadhallHoldout spawns strongly toward the south causeway approach (Z=-18..-30m, X=-4..+4m)
+                    // so Skeleton/Draugr/Troll swarms pour cleanly up the southern breach lane!
+                    float southX = (float)((BotRng.NextDouble() * 8.0) - 4.0);
+                    float southZ = (float)(-18.0 - (BotRng.NextDouble() * 12.0));
+                    spawnPos = new Vector3(_courseOrigin.x + southX, _courseOrigin.y + 0.35f, _courseOrigin.z + southZ);
+                    if (ZoneSystem.instance != null && ZoneSystem.instance.GetGroundHeight(spawnPos, out float groundY))
+                    {
+                        spawnPos.y = Mathf.Max(groundY, DeathrunGroundedMath.SiegeApproachMinDryGroundY) + 0.35f;
+                    }
+                    else if (WorldGenerator.instance != null)
+                    {
+                        float wgY = WorldGenerator.instance.GetHeight(spawnPos.x, spawnPos.z);
+                        spawnPos.y = Mathf.Max(wgY, DeathrunGroundedMath.SiegeApproachMinDryGroundY) + 0.35f;
+                    }
+                }
+                else if (useDryLandPortals && ResolvedSiegeApproachPortals.Count > 0)
                 {
                     Vector3 portal = ResolvedSiegeApproachPortals[BotRng.Next(0, ResolvedSiegeApproachPortals.Count)];
                     spawnPos = new Vector3(portal.x + jitter.x, portal.y + 0.35f, portal.z + jitter.z);
@@ -1637,6 +1818,123 @@ namespace ValheimDeathrun.Match
                 }
 
                 SpawnSiegeCreatureServer(prefabName, spawnPos);
+            }
+        }
+
+        private static void TickSiegeSwarmBreachDriverServer(float driverStepSec)
+        {
+            if (ZDOMan.instance == null || ZNetScene.instance == null || SpawnedSiegeZdos.Count == 0)
+            {
+                return;
+            }
+
+            Vector3 pyrePos = DeathrunCourseManager.GetSiegeAegisPyreWorldPos();
+            Vector3 southBreachGate = new Vector3(_courseOrigin.x, _courseOrigin.y + 0.4f, _courseOrigin.z - 9.0f);
+            bool isMeadhall = _course != null &&
+                              string.Equals(_course.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
+
+            List<Player> allPlayers = Player.GetAllPlayers();
+
+            for (int i = 0; i < SpawnedSiegeZdos.Count; i++)
+            {
+                ZDO zdo = ZDOMan.instance.GetZDO(SpawnedSiegeZdos[i]);
+                if (zdo == null || !zdo.IsValid())
+                {
+                    continue;
+                }
+
+                ZNetView nv = ZNetScene.instance.FindInstance(zdo);
+                if (nv == null)
+                {
+                    continue;
+                }
+
+                Character ch = nv.GetComponent<Character>();
+                if (ch == null || ch.IsDead())
+                {
+                    continue;
+                }
+
+                MonsterAI ai = nv.GetComponent<MonsterAI>();
+                if (ai == null)
+                {
+                    continue;
+                }
+
+                ai.SetHuntPlayer(true);
+                ai.m_attackPlayerObjects = true;
+                ai.m_alertRange = 80f;
+                ai.m_viewRange = 80f;
+                ai.SetAlerted(true);
+
+                Vector3 mobPos = ch.transform.position;
+
+                // Alerted Siege monsters within 2.8m of the Aegis Pyre deal Siege integrity damage!
+                if ((mobPos - pyrePos).sqrMagnitude <= (2.8f * 2.8f))
+                {
+                    string mobName = nv.gameObject != null ? nv.gameObject.name : string.Empty;
+                    bool isHeavy = mobName.IndexOf("Troll", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   mobName.IndexOf("Fenring", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   mobName.IndexOf("Elite", StringComparison.OrdinalIgnoreCase) >= 0;
+                    float pyreDamage = (isHeavy ? 18f : 9f) * (driverStepSec / 0.5f);
+                    DeathrunStateMachine.DamageSiegeAegisPyreServer(pyreDamage);
+                    ai.m_lastKnownTargetPos = pyrePos;
+                    continue;
+                }
+
+                // Determine breach steering target: south breach gate first when outside MeadhallHoldout,
+                // then nearest living Defender or the Aegis Pyre centerpiece!
+                bool outsideSouthGate = isMeadhall && (mobPos.z - _courseOrigin.z) < -9.5f;
+                if (outsideSouthGate)
+                {
+                    ai.m_lastKnownTargetPos = southBreachGate;
+                    ai.SetPatrolPoint(southBreachGate);
+                    ai.MoveTo(driverStepSec, southBreachGate, 1.5f, true);
+                    continue;
+                }
+
+                Player nearestDefender = null;
+                float nearestDefDistSq = 16.0f * 16.0f;
+                if (allPlayers != null)
+                {
+                    Func<string, DeathrunRole> roleResolver = DeathrunCombatFirewall.ResolvePlayerRole;
+                    for (int p = 0; p < allPlayers.Count; p++)
+                    {
+                        Player cand = allPlayers[p];
+                        if (cand == null || cand.IsDead())
+                        {
+                            continue;
+                        }
+
+                        if (roleResolver != null)
+                        {
+                            string pid = DeathrunCombatFirewall.ResolveNormalizedPeerId(cand);
+                            if (roleResolver(pid) == DeathrunRole.Undead || roleResolver(pid) == DeathrunRole.Spectator)
+                            {
+                                continue;
+                            }
+                        }
+
+                        float dSq = (cand.transform.position - mobPos).sqrMagnitude;
+                        if (dSq < nearestDefDistSq)
+                        {
+                            nearestDefDistSq = dSq;
+                            nearestDefender = cand;
+                        }
+                    }
+                }
+
+                if (nearestDefender != null)
+                {
+                    ai.SetTarget(nearestDefender);
+                    ai.m_lastKnownTargetPos = nearestDefender.transform.position;
+                }
+                else
+                {
+                    ai.m_lastKnownTargetPos = pyrePos;
+                    ai.SetPatrolPoint(pyrePos);
+                    ai.MoveTo(driverStepSec, pyrePos, 2.0f, true);
+                }
             }
         }
 
@@ -1724,15 +2022,26 @@ namespace ValheimDeathrun.Match
             }
         }
 
-        private static void TickEinherjarGuards(float dt, bool isCombatPhase)
+        private static void TickEinherjarGuards(float dt, DeathrunPhase phase)
         {
+            bool isCombatPhase = phase == DeathrunPhase.Siege || phase == DeathrunPhase.Extraction;
+            bool isExtraction = phase == DeathrunPhase.Extraction;
+            Vector3 extractionTarget = _course != null
+                ? ToWorld(_course.ExtractionOffset)
+                : (_courseOrigin + new Vector3(0f, 0.5f, -24f));
+
+            // Courtyard patrol anchors biased near the south breach gate & Aegis Pyre
             Vector3[] patrolOffsets =
             {
-                new Vector3(-5.0f, 0.5f, 5.0f),
-                new Vector3(5.0f, 0.5f, 5.0f),
-                new Vector3(5.0f, 0.5f, -5.0f),
-                new Vector3(-5.0f, 0.5f, -5.0f)
+                new Vector3(-3.5f, 0.5f, -5.5f),
+                new Vector3(3.5f, 0.5f, -5.5f),
+                new Vector3(4.5f, 0.5f, 3.0f),
+                new Vector3(-4.5f, 0.5f, 3.0f)
             };
+
+            int meleeAxeHash = SafeItemHash("AxeBlackMetal", "AxeIron");
+            int shieldHash = SafeItemHash("ShieldBlackmetal", "ShieldWood");
+            int bowHash = SafeItemHash("BowHuntsman", "Bow");
 
             for (int i = 0; i < ActiveBots.Count; i++)
             {
@@ -1756,6 +2065,27 @@ namespace ValheimDeathrun.Match
                     out float clampedWaterY);
                 guard.IsRecoveringFromWater = recoveringFromWater;
 
+                float threatDist = float.MaxValue;
+                Character threat = isCombatPhase
+                    ? FindNearestSiegeThreatWithinRange(guard.Position, EinherjarBowRangeMeters, out threatDist)
+                    : null;
+                if (threat == null)
+                {
+                    threatDist = float.MaxValue;
+                }
+
+                bool closeMeleeThreat = threat != null && threatDist <= 6.0f;
+                if (closeMeleeThreat)
+                {
+                    guard.WeaponHash = meleeAxeHash;
+                    guard.ShieldHash = shieldHash;
+                }
+                else if (threatDist > 6.5f)
+                {
+                    guard.WeaponHash = bowHash;
+                    guard.ShieldHash = shieldHash;
+                }
+
                 if (recoveringFromWater)
                 {
                     guard.Position.y = clampedWaterY;
@@ -1774,6 +2104,45 @@ namespace ValheimDeathrun.Match
                     guard.Velocity.x = steeredUphill.x * EinherjarMoveSpeed;
                     guard.Velocity.z = steeredUphill.z * EinherjarMoveSpeed;
                     UpdateYawFromVector(guard, steeredUphill);
+                }
+                else if (isExtraction)
+                {
+                    // Retreat to ValkyrieExtractionPortal during Extraction phase!
+                    Vector3 toExtract = extractionTarget - guard.Position;
+                    toExtract.y = 0f;
+                    if (toExtract.magnitude > 2.0f)
+                    {
+                        Vector3 rawDir = toExtract.normalized;
+                        Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, rawDir, dt, allowProgressTracking: true);
+                        guard.Velocity.x = steeredDir.x * EinherjarMoveSpeed;
+                        guard.Velocity.z = steeredDir.z * EinherjarMoveSpeed;
+                        UpdateYawFromVector(guard, steeredDir);
+                    }
+                    else
+                    {
+                        guard.Velocity.x = 0f;
+                        guard.Velocity.z = 0f;
+                    }
+                }
+                else if (closeMeleeThreat)
+                {
+                    // Close-quarters melee interception facing the south breach & incoming Draugr/Undead
+                    Vector3 toThreat = threat.transform.position - guard.Position;
+                    toThreat.y = 0f;
+                    if (toThreat.magnitude > 2.1f)
+                    {
+                        Vector3 rawDir = toThreat.normalized;
+                        Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, rawDir, dt, allowProgressTracking: true);
+                        guard.Velocity.x = steeredDir.x * EinherjarMoveSpeed;
+                        guard.Velocity.z = steeredDir.z * EinherjarMoveSpeed;
+                        UpdateYawFromVector(guard, steeredDir);
+                    }
+                    else
+                    {
+                        guard.Velocity.x = 0f;
+                        guard.Velocity.z = 0f;
+                        UpdateYawFromVector(guard, toThreat);
+                    }
                 }
                 else
                 {
@@ -1830,20 +2199,39 @@ namespace ValheimDeathrun.Match
                     }
                 }
 
-                // Shoot incoming Siege horde creatures within 22m
-                if (isCombatPhase && guard.AttackCooldownSec <= 0f)
+                // Combat execution: melee axe cleave within 6m (hit <= 2.8m) OR LOS-verified bow volley (6..22m)
+                if (isCombatPhase && threat != null && guard.AttackCooldownSec <= 0f)
                 {
-                    Character mob = FindNearestSiegeCreatureWithinRange(guard.Position, EinherjarBowRangeMeters);
-                    if (mob != null)
+                    Vector3 eyePos = guard.Position + (Vector3.up * 1.45f);
+                    Vector3 targetCenter = threat.transform.position + (Vector3.up * 1.15f);
+                    Vector3 aim = threat.transform.position - guard.Position;
+
+                    if (closeMeleeThreat)
                     {
-                        Vector3 aim = mob.transform.position - guard.Position;
+                        if (threatDist <= 2.8f)
+                        {
+                            UpdateYawFromVector(guard, aim);
+                            var meleeHit = new HitData();
+                            meleeHit.m_damage.m_slash = 32f;
+                            meleeHit.m_point = targetCenter;
+                            meleeHit.m_dir = aim.sqrMagnitude > 0.001f ? aim.normalized : Vector3.forward;
+                            meleeHit.m_pushForce = 6.5f;
+                            threat.Damage(meleeHit);
+
+                            guard.AttackCooldownSec = 1.15f;
+                            guard.AttackFlagTimerSec = 0.45f;
+                        }
+                    }
+                    else if (HasClearEinherjarLineOfSight(eyePos, targetCenter))
+                    {
                         UpdateYawFromVector(guard, aim);
                         var hit = new HitData();
                         hit.m_damage.m_pierce = EinherjarBowDamage;
-                        hit.m_point = mob.transform.position + Vector3.up;
+                        hit.m_point = targetCenter;
                         hit.m_dir = aim.sqrMagnitude > 0.001f ? aim.normalized : Vector3.forward;
                         hit.m_pushForce = 5.0f;
-                        mob.Damage(hit);
+                        threat.Damage(hit);
+                        SpawnEinherjarArrowVisual(eyePos, targetCenter);
 
                         guard.AttackCooldownSec = EinherjarBowCadenceSec;
                         guard.AttackFlagTimerSec = 0.55f;
@@ -1854,53 +2242,148 @@ namespace ValheimDeathrun.Match
             }
         }
 
-        private static Character FindNearestSiegeCreatureWithinRange(Vector3 origin, float maxRange)
+        private static bool HasClearEinherjarLineOfSight(Vector3 fromPos, Vector3 toPos)
         {
-            if (ZDOMan.instance == null || ZNetScene.instance == null)
+            int solidMask = LayerMask.GetMask("Default", "static_solid", "Default_small", "piece", "terrain");
+            if (solidMask == 0)
             {
-                return null;
+                solidMask = ~0;
             }
 
+            if (Physics.Linecast(fromPos, toPos, out RaycastHit hit, solidMask, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.collider != null &&
+                    hit.collider.GetComponentInParent<Character>() == null &&
+                    hit.collider.GetComponentInParent<DeathrunBotAvatar>() == null)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void SpawnEinherjarArrowVisual(Vector3 fromPos, Vector3 toPos)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            if (_einherjarArrowTracerMat == null)
+            {
+                Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+                if (shader != null)
+                {
+                    _einherjarArrowTracerMat = new Material(shader);
+                    _einherjarArrowTracerMat.name = "Deathrun_EinherjarArrowMat";
+                    _einherjarArrowTracerMat.hideFlags = HideFlags.HideAndDontSave;
+                    _einherjarArrowTracerMat.color = new Color(1.0f, 0.88f, 0.52f, 0.92f);
+                }
+            }
+
+            var boltObj = new GameObject("Deathrun_EinherjarArrowVisual");
+            boltObj.hideFlags = HideFlags.HideAndDontSave;
+            LineRenderer lr = boltObj.AddComponent<LineRenderer>();
+            lr.useWorldSpace = true;
+            lr.positionCount = 2;
+            lr.SetPosition(0, fromPos);
+            lr.SetPosition(1, toPos);
+            lr.startWidth = 0.045f;
+            lr.endWidth = 0.025f;
+            lr.startColor = new Color(1.0f, 0.92f, 0.62f, 0.95f);
+            lr.endColor = new Color(1.0f, 0.72f, 0.28f, 0.25f);
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            if (_einherjarArrowTracerMat != null)
+            {
+                lr.sharedMaterial = _einherjarArrowTracerMat;
+            }
+
+            UnityEngine.Object.Destroy(boltObj, 0.16f);
+        }
+
+        private static Character FindNearestSiegeThreatWithinRange(Vector3 origin, float maxRange, out float distMeters)
+        {
+            distMeters = float.MaxValue;
             float bestScore = float.MaxValue;
             Character best = null;
             float maxRangeSq = maxRange * maxRange;
 
-            for (int i = 0; i < SpawnedSiegeZdos.Count; i++)
+            // 1. Scan spawned Siege horde monsters
+            if (ZDOMan.instance != null && ZNetScene.instance != null)
             {
-                ZDO zdo = ZDOMan.instance.GetZDO(SpawnedSiegeZdos[i]);
-                if (zdo == null || !zdo.IsValid())
+                for (int i = 0; i < SpawnedSiegeZdos.Count; i++)
                 {
-                    continue;
-                }
+                    ZDO zdo = ZDOMan.instance.GetZDO(SpawnedSiegeZdos[i]);
+                    if (zdo == null || !zdo.IsValid())
+                    {
+                        continue;
+                    }
 
-                Vector3 pos = zdo.GetPosition();
-                float distSq = (pos - origin).sqrMagnitude;
-                if (distSq > maxRangeSq)
-                {
-                    continue;
-                }
+                    Vector3 pos = zdo.GetPosition();
+                    float distSq = (pos - origin).sqrMagnitude;
+                    if (distSq > maxRangeSq)
+                    {
+                        continue;
+                    }
 
-                // VERIFIED VALHEIM 1.0: ZNetScene.FindInstance(zdo) returns ZNetView (NOT GameObject!)
-                ZNetView nv = ZNetScene.instance.FindInstance(zdo);
-                if (nv == null)
-                {
-                    continue;
-                }
+                    ZNetView nv = ZNetScene.instance.FindInstance(zdo);
+                    if (nv == null)
+                    {
+                        continue;
+                    }
 
-                Character ch = nv.GetComponent<Character>();
-                if (ch == null || ch.IsDead())
-                {
-                    continue;
-                }
+                    Character ch = nv.GetComponent<Character>();
+                    if (ch == null || ch.IsDead())
+                    {
+                        continue;
+                    }
 
-                // Prioritize Fenring / Draugr breachers
-                string name = nv.gameObject != null ? nv.gameObject.name : string.Empty;
-                float priorityBias = name.IndexOf("Fenring", StringComparison.OrdinalIgnoreCase) >= 0 ? 0.65f : 1.0f;
-                float score = distSq * priorityBias;
-                if (score < bestScore)
+                    string name = nv.gameObject != null ? nv.gameObject.name : string.Empty;
+                    float priorityBias = name.IndexOf("Fenring", StringComparison.OrdinalIgnoreCase) >= 0 ? 0.65f : 1.0f;
+                    float score = distSq * priorityBias;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        best = ch;
+                        distMeters = Mathf.Sqrt(distSq);
+                    }
+                }
+            }
+
+            // 2. Also target living DeathrunRole.Undead players!
+            List<Player> players = Player.GetAllPlayers();
+            Func<string, DeathrunRole> roleResolver = DeathrunCombatFirewall.ResolvePlayerRole;
+            if (players != null && roleResolver != null)
+            {
+                for (int i = 0; i < players.Count; i++)
                 {
-                    bestScore = score;
-                    best = ch;
+                    Player p = players[i];
+                    if (p == null || p.IsDead())
+                    {
+                        continue;
+                    }
+
+                    string pid = DeathrunCombatFirewall.ResolveNormalizedPeerId(p);
+                    if (roleResolver(pid) != DeathrunRole.Undead)
+                    {
+                        continue;
+                    }
+
+                    float distSq = (p.transform.position - origin).sqrMagnitude;
+                    if (distSq > maxRangeSq)
+                    {
+                        continue;
+                    }
+
+                    float score = distSq * 0.72f;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        best = p;
+                        distMeters = Mathf.Sqrt(distSq);
+                    }
                 }
             }
 
@@ -2186,6 +2669,11 @@ namespace ValheimDeathrun.Match
                     ? new Vector3(targetCell.WorldX, targetCell.WorldY, targetCell.WorldZ)
                     : new Vector3(_courseOrigin.x, bot.Position.y, _courseOrigin.z);
 
+                if (TickVoronoiFloeJumpOrMove(bot, grid, currentCell, targetCell, targetWorld, RunnerBotBaseSpeed, dt))
+                {
+                    continue;
+                }
+
                 Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
                 Vector3 desiredHoriz = toTarget.sqrMagnitude > 0.04f
                     ? toTarget.normalized * RunnerBotBaseSpeed
@@ -2291,6 +2779,12 @@ namespace ValheimDeathrun.Match
                     : new Vector3(_courseOrigin.x, bot.Position.y, _courseOrigin.z);
 
                 float moveSpeed = RunnerBotBaseSpeed * (isHolder ? hpSim.HolderSprintMultiplier : 1.0f);
+                DerbyGridCell currentHpCell = grid.GetCell(curTier, curRow, curCol);
+                if (TickVoronoiFloeJumpOrMove(bot, grid, currentHpCell, targetCell, targetWorld, moveSpeed, dt))
+                {
+                    continue;
+                }
+
                 Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
                 Vector3 desiredHoriz = toTarget.sqrMagnitude > 0.04f
                     ? toTarget.normalized * moveSpeed
@@ -2307,6 +2801,102 @@ namespace ValheimDeathrun.Match
 
                 IntegrateGravityAndGround(bot, dt);
             }
+        }
+
+        private static bool TickVoronoiFloeJumpOrMove(
+            SimulatedBotState bot,
+            DerbyGridSimulation grid,
+            DerbyGridCell currentCell,
+            DerbyGridCell targetCell,
+            Vector3 targetWorld,
+            float moveSpeed,
+            float dt)
+        {
+            if (bot == null || grid == null)
+            {
+                return false;
+            }
+
+            if (bot.IsFloeJumping)
+            {
+                bot.FloeJumpElapsedSec += dt;
+                float dur = Mathf.Max(0.25f, bot.FloeJumpDurationSec);
+                float t = Mathf.Clamp01(bot.FloeJumpElapsedSec / dur);
+                Vector3 flat = Vector3.Lerp(bot.FloeJumpStartPos, bot.FloeJumpEndPos, t);
+                float arcY = Mathf.Sin(t * Mathf.PI) * 0.95f;
+                bot.Position = new Vector3(flat.x, flat.y + arcY, flat.z);
+                bot.IsGrounded = false;
+                bot.Speed = moveSpeed;
+
+                Vector3 jumpDir = bot.FloeJumpEndPos - bot.FloeJumpStartPos;
+                UpdateYawFromVector(bot, jumpDir);
+
+                if (t >= 1f)
+                {
+                    bot.IsFloeJumping = false;
+                    bot.Position = bot.FloeJumpEndPos;
+                    bot.Velocity.y = 0f;
+                    bot.IsGrounded = true;
+                }
+
+                return true;
+            }
+
+            if (!bot.IsGrounded || targetCell == null || targetCell.IsDestroyed)
+            {
+                return false;
+            }
+
+            bool hoppingCellToCell = targetCell.Row != bot.DerbyRow || targetCell.Col != bot.DerbyCol;
+            if (!hoppingCellToCell)
+            {
+                return false;
+            }
+
+            Vector3 toTarget = new Vector3(targetWorld.x - bot.Position.x, 0f, targetWorld.z - bot.Position.z);
+            float dist = toTarget.magnitude;
+            if (dist < 1.15f || dist > 9.8f)
+            {
+                return false;
+            }
+
+            Vector3 dir = toTarget / dist;
+            bool onIntactFloe = grid.TryGetCellAtWorldPos(bot.Position.x, bot.Position.y, bot.Position.z, out DerbyGridCell standing, intactOnly: true);
+            bool offIntactByGap = !onIntactFloe;
+            if (onIntactFloe && standing != null)
+            {
+                float radial = Mathf.Sqrt(
+                    ((bot.Position.x - standing.WorldX) * (bot.Position.x - standing.WorldX)) +
+                    ((bot.Position.z - standing.WorldZ) * (bot.Position.z - standing.WorldZ)));
+                float floeEdge = standing.FloeRadius > 0.5f ? standing.FloeRadius : (DerbyGridSimulation.DefaultTileSpacing * 0.5f);
+                if (radial > (floeEdge - 0.35f))
+                {
+                    offIntactByGap = true;
+                }
+            }
+
+            Vector3 probeAhead = bot.Position + (dir * 0.85f);
+            bool aheadIsGap = !grid.TryGetCellAtWorldPos(probeAhead.x, probeAhead.y, probeAhead.z, out _, intactOnly: true);
+
+            if (grid.IsGlacierArchipelago || offIntactByGap || aheadIsGap)
+            {
+                if (offIntactByGap || aheadIsGap)
+                {
+                    bot.IsFloeJumping = true;
+                    bot.FloeJumpElapsedSec = 0f;
+                    bot.FloeJumpDurationSec = 0.42f;
+                    bot.FloeJumpStartPos = bot.Position;
+                    bot.FloeJumpEndPos = new Vector3(targetWorld.x, targetWorld.y + 0.08f, targetWorld.z);
+                    bot.IsGrounded = false;
+                    bot.Velocity.x = dir.x * moveSpeed;
+                    bot.Velocity.z = dir.z * moveSpeed;
+                    bot.Velocity.y = 6.5f;
+                    UpdateYawFromVector(bot, dir);
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static void PopulateHotPotatoParticipants(DerbyGridSimulation grid, HotPotatoSimulation hpSim)
@@ -2933,6 +3523,7 @@ namespace ValheimDeathrun.Match
         {
             if (bot.AttackFlagTimerSec > 0f) bot.AttackFlagTimerSec = Mathf.Max(0f, bot.AttackFlagTimerSec - dt);
             if (bot.BombThrowFlagTimerSec > 0f) bot.BombThrowFlagTimerSec = Mathf.Max(0f, bot.BombThrowFlagTimerSec - dt);
+            if (bot.InteractFlagTimerSec > 0f) bot.InteractFlagTimerSec = Mathf.Max(0f, bot.InteractFlagTimerSec - dt);
             if (bot.RepairFlagTimerSec > 0f) bot.RepairFlagTimerSec = Mathf.Max(0f, bot.RepairFlagTimerSec - dt);
             if (bot.EmoteLaughTimerSec > 0f) bot.EmoteLaughTimerSec = Mathf.Max(0f, bot.EmoteLaughTimerSec - dt);
             if (bot.EmoteChallengeTimerSec > 0f) bot.EmoteChallengeTimerSec = Mathf.Max(0f, bot.EmoteChallengeTimerSec - dt);
@@ -2945,6 +3536,7 @@ namespace ValheimDeathrun.Match
             if (bot.EmoteLaughTimerSec > 0f) flags |= VikingVisualCloneFactory.ActionFlagEmoteLaugh;
             if (bot.EmoteChallengeTimerSec > 0f) flags |= VikingVisualCloneFactory.ActionFlagEmoteChallenge;
             if (bot.BombThrowFlagTimerSec > 0f) flags |= VikingVisualCloneFactory.ActionFlagBombThrow;
+            if (bot.InteractFlagTimerSec > 0f) flags |= VikingVisualCloneFactory.ActionFlagInteracting;
             bot.ActionFlags = flags;
         }
 
@@ -3311,6 +3903,52 @@ namespace ValheimDeathrun.Match
             out int row,
             out int col)
         {
+            if (grid != null && grid.IsGlacierArchipelago)
+            {
+                if (grid.TryGetCellAtWorldPos(worldPos.x, worldPos.y, worldPos.z, out DerbyGridCell hit, intactOnly: false) &&
+                    hit != null)
+                {
+                    tier = hit.Tier;
+                    row = hit.Row;
+                    col = hit.Col;
+                    return;
+                }
+
+                // Fallback: nearest active Tier-0 archipelago floe when mid-leap over an ocean channel
+                tier = 0;
+                row = grid.Rows / 2;
+                col = grid.Cols / 2;
+                float bestDistSq = float.MaxValue;
+                for (int r = 0; r < grid.Rows; r++)
+                {
+                    for (int c = 0; c < grid.Cols; c++)
+                    {
+                        if (!GlacierArchipelagoMath.IsActiveArchipelagoCell(0, r, c))
+                        {
+                            continue;
+                        }
+
+                        DerbyGridCell cell = grid.GetCell(0, r, c);
+                        if (cell == null)
+                        {
+                            continue;
+                        }
+
+                        float dx = worldPos.x - cell.WorldX;
+                        float dz = worldPos.z - cell.WorldZ;
+                        float dSq = (dx * dx) + (dz * dz);
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            row = r;
+                            col = c;
+                        }
+                    }
+                }
+
+                return;
+            }
+
             float spacing = DeathrunCourseManager.GetActiveDerbyTileSpacing();
             float tierSpacing = DerbyGridSimulation.DefaultTierSpacingY;
             float relY = worldPos.y - _courseOrigin.y;

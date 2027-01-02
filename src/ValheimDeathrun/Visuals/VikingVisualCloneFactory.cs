@@ -24,6 +24,7 @@ namespace ValheimDeathrun.Visuals
         public const byte ActionFlagEmoteLaugh = 1 << 4;
         public const byte ActionFlagEmoteChallenge = 1 << 5;
         public const byte ActionFlagBombThrow = 1 << 6;
+        public const byte ActionFlagInteracting = 1 << 7;
 
         private static readonly int HashForwardSpeed = Animator.StringToHash("forward_speed");
         private static readonly int HashSidewaySpeed = Animator.StringToHash("sideway_speed");
@@ -244,11 +245,13 @@ namespace ValheimDeathrun.Visuals
                 bool emoteLaugh = (actionFlags & ActionFlagEmoteLaugh) != 0;
                 bool emoteChallenge = (actionFlags & ActionFlagEmoteChallenge) != 0;
                 bool bombThrow = (actionFlags & ActionFlagBombThrow) != 0;
+                bool interacting = (actionFlags & ActionFlagInteracting) != 0;
 
                 bool wasJumping = (_prevActionFlags & ActionFlagJumping) != 0;
                 bool wasAttacking = (_prevActionFlags & ActionFlagAttacking) != 0;
                 bool wasGrappling = (_prevActionFlags & ActionFlagGrappling) != 0;
                 bool wasBombThrow = (_prevActionFlags & ActionFlagBombThrow) != 0;
+                bool wasInteracting = (_prevActionFlags & ActionFlagInteracting) != 0;
                 bool wasLaugh = (_prevActionFlags & ActionFlagEmoteLaugh) != 0;
                 bool wasChallenge = (_prevActionFlags & ActionFlagEmoteChallenge) != 0;
 
@@ -342,6 +345,11 @@ namespace ValheimDeathrun.Visuals
                         }
                     }
 
+                    if (interacting && !wasInteracting && valid.Contains(HashInteract))
+                    {
+                        Animator.SetTrigger(HashInteract);
+                    }
+
                     if (bombThrow && !wasBombThrow)
                     {
                         int throwTrigger = valid.Contains(HashThrowBomb) ? HashThrowBomb : HashSwingLongsword0;
@@ -397,7 +405,11 @@ namespace ValheimDeathrun.Visuals
                 }
                 else if (FallbackArmPivot != null)
                 {
-                    if (attacking || repairing || bombThrow)
+                    if (interacting)
+                    {
+                        FallbackArmPivot.localRotation = Quaternion.Euler(-52f + Mathf.Sin(_animPhase * 6.0f) * 18f, 0f, 0f);
+                    }
+                    else if (attacking || repairing || bombThrow)
                     {
                         FallbackArmPivot.localRotation = Quaternion.Euler(-32f + Mathf.Sin(_animPhase * 4.5f) * 16f, 0f, 0f);
                     }

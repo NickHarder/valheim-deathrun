@@ -32,6 +32,7 @@ namespace ValheimDeathrun.Match
         public const int BarricadeOpRefund = 2;
         public const int BarricadeOpShieldRefuel = 3;
         public const int BarricadeOpShieldOvercharge = 4;
+        public const int BarricadeOpStokeAegisPyre = 5;
 
         // DR_ObjectiveReq opCodes (v1.1.2 remote objectives + v1.2.0 Spleef/HotPotato actions)
         public const byte ObjectiveOpValhallaPortalReached = 0;
@@ -354,6 +355,9 @@ namespace ValheimDeathrun.Match
             pkg.Write(origin.x);
             pkg.Write(origin.y);
             pkg.Write(origin.z);
+
+            // Backward-compatible trailing Siege Aegis Pyre integrity percent (4 bytes)
+            pkg.Write(DeathrunStateMachine.SiegeAegisPyreIntegrityPct);
 
             BroadcastMatchState(pkg);
         }
@@ -1010,6 +1014,13 @@ namespace ValheimDeathrun.Match
                     }
 
                     OnCourseOriginSyncClient?.Invoke(syncedOrigin);
+                }
+
+                // Backward-compatible trailing Siege Aegis Pyre integrity percent (4 bytes)
+                if (pkg.GetPos() + 4 <= pkg.Size())
+                {
+                    int pyrePct = Mathf.Clamp(pkg.ReadInt(), 0, 100);
+                    DeathrunStateMachine.ApplySyncedSiegeAegisPyreIntegrityClient(pyrePct);
                 }
 
                 if (OnMatchStateReceived != null)
