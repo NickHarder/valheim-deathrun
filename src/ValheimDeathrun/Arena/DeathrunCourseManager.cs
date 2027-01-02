@@ -276,6 +276,13 @@ namespace ValheimDeathrun.Arena
                        ?? ZNetScene.instance.GetPrefab("stone_pillar");
             }
 
+            if (string.Equals(canonical, "piece_stakewall", StringComparison.OrdinalIgnoreCase))
+            {
+                return ZNetScene.instance.GetPrefab("stake_wall")
+                       ?? ZNetScene.instance.GetPrefab("piece_sharpstakes")
+                       ?? ZNetScene.instance.GetPrefab("wood_wall_log");
+            }
+
             return null;
         }
 
@@ -4862,10 +4869,16 @@ namespace ValheimDeathrun.Arena
         }
 
         /// <summary>
-        /// Cleans up legacy blueprint layout collisions for Draugr Siege courtyards:
-        /// 1. Removes floating sideways wood_stair planks (and orphan corner landing tabs) jutting beside Meadhall palisade walls.
-        /// 2. Offsets any ground-level burning floor brazier that falls within 2.2m XZ of a wooden roof support pillar
-        ///    so zero wooden pillars sit inside burning braziers, and defers ground-snapping onto stone slabs.
+        /// <summary>
+        /// Cleans up and upgrades legacy blueprint layout pieces for Draugr Siege courtyards:
+        /// 1. Filters out malformed numeric / "0" prefab rows cleanly.
+        /// 2. Removes floating sideways wood_stair planks, orphan corner landings, and obstructive
+        ///    south-facing low wooden porch posts (X &gt; +4, Z &lt;= +4.25) crowding the courtyard.
+        /// 3. Upgrades plain flat MeadhallHoldout woodwall perimeter panels into solid stone_wall_4x2
+        ///    bastion curtain walls, retires thin corner wood_pole2 stacks (replaced by stone_pillar quoins),
+        ///    and widens the south gatehouse opening to a clean 4.5m defended breach choke.
+        /// 4. Offsets any ground-level burning floor brazier that falls within 2.2m XZ of a wooden roof
+        ///    support pillar so zero wooden pillars sit inside burning braziers.
         /// </summary>
         internal static bool AdjustSiegeBlueprintPieceForCleanLayout(
             string courseName,
@@ -4882,11 +4895,19 @@ namespace ValheimDeathrun.Arena
             }
 
             string prefab = row.PrefabName.Trim();
+
+            // 1. Filter out malformed "0" / numeric-only prefab rows cleanly
+            if (string.Equals(prefab, "0", StringComparison.Ordinal) ||
+                (prefab.Length > 0 && char.IsDigit(prefab[0])))
+            {
+                return false;
+            }
+
             bool isMeadhallHoldout = string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
 
             if (isMeadhallHoldout)
             {
-                // Remove sideways floating wood_stair planks jutting near the X=+-11 palisades
+                // Remove sideways floating wood_stair planks jutting near the X=+-11 bastions
                 if (string.Equals(prefab, "wood_stair", StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
@@ -4898,6 +4919,70 @@ namespace ValheimDeathrun.Arena
                     Mathf.Abs(row.PosX) >= 7.5f)
                 {
                     return false;
+                }
+
+                // Trim obstructive south-facing low wooden porch posts / floor / roof crowding right courtyard (X > +4, Z < +4 / Z = +4 overhang)
+                bool isPorchTimber =
+                    string.Equals(prefab, "wood_pole2", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(prefab, "wood_floor", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(prefab, "wood_roof", StringComparison.OrdinalIgnoreCase);
+                if (isPorchTimber && row.PosX > 4.0f && row.PosZ <= 4.25f)
+                {
+                    return false;
+                }
+
+                // Replace thin corner wood_pole2 stacks at (+-11, *, +-9) with solid stone_pillar bastion quoins
+                if (string.Equals(prefab, "wood_pole2", StringComparison.OrdinalIgnoreCase) &&
+                    Mathf.Abs(row.PosX) >= 10.5f &&
+                    Mathf.Abs(row.PosZ) >= 8.5f)
+                {
+                    return false;
+                }
+
+                // Upgrade plain flat woodwall perimeter panels into solid 4m stone_wall_4x2 bastion curtain walls
+                if (string.Equals(prefab, "woodwall", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(prefab, "wood_wall", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Mathf.Abs(row.PosZ) >= 6.5f)
+                    {
+                        float centerZ = row.PosZ < 0f ? -6.0f : 6.0f;
+                        adjustedRow = new BlueprintPieceRow
+                        {
+                            PrefabName = "stone_wall_4x2",
+                            Category = row.Category,
+                            PosX = row.PosX,
+                            PosY = row.PosY,
+                            PosZ = centerZ,
+                            RotX = row.RotX,
+                            RotY = row.RotY,
+                            RotZ = row.RotZ,
+                            RotW = row.RotW
+                        };
+                        return true;
+                    }
+
+                    // Skip the adjacent Z=+-5 woodwall panel since the upgraded 4m stone_wall_4x2 spans Z=+-4..+-8
+                    return false;
+                }
+
+                // Slightly widen south gatehouse inner stone_wall_4x2 panels (+-4.0 -> +-4.25) for a clean 4.5m breach choke
+                if (string.Equals(prefab, "stone_wall_4x2", StringComparison.OrdinalIgnoreCase) &&
+                    Mathf.Abs(row.PosZ + 9.0f) < 0.25f &&
+                    Mathf.Abs(Mathf.Abs(row.PosX) - 4.0f) < 0.25f)
+                {
+                    adjustedRow = new BlueprintPieceRow
+                    {
+                        PrefabName = row.PrefabName,
+                        Category = row.Category,
+                        PosX = row.PosX < 0f ? -4.25f : 4.25f,
+                        PosY = row.PosY,
+                        PosZ = row.PosZ,
+                        RotX = row.RotX,
+                        RotY = row.RotY,
+                        RotZ = row.RotZ,
+                        RotW = row.RotW
+                    };
+                    return true;
                 }
             }
 
@@ -5091,6 +5176,243 @@ namespace ValheimDeathrun.Arena
                     if (!capId.IsNone())
                     {
                         ActiveCourseZdoIds.Add(capId);
+                        spawned++;
+                    }
+                }
+            }
+
+            // 4. Solid stone_pillar corner bastion quoins & gatehouse towers sealing all corner sky/void gaps
+            float[] cornerTowerYs = { 0f, 2f, 4f, 6f };
+            float[] sealQuoinYs = { 0f, 2f, 4f };
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    for (int yi = 0; yi < cornerTowerYs.Length; yi++)
+                    {
+                        SpawnCoursePieceServer(
+                            "stone_pillar",
+                            origin + new Vector3(sx * 11.0f, cornerTowerYs[yi], sz * 9.0f),
+                            Quaternion.identity,
+                            instanceId,
+                            out ZDOID cornerId);
+                        if (!cornerId.IsNone())
+                        {
+                            ActiveCourseZdoIds.Add(cornerId);
+                            spawned++;
+                        }
+                    }
+
+                    // Diagonal inner corner seal block closing the 1m seam between N/S walls (|X|<=10) and E/W walls (|Z|<=8)
+                    for (int yi = 0; yi < sealQuoinYs.Length; yi++)
+                    {
+                        SpawnCoursePieceServer(
+                            "stone_pillar",
+                            origin + new Vector3(sx * 10.35f, sealQuoinYs[yi], sz * 8.55f),
+                            Quaternion.identity,
+                            instanceId,
+                            out ZDOID sealId);
+                        if (!sealId.IsNone())
+                        {
+                            ActiveCourseZdoIds.Add(sealId);
+                            spawned++;
+                        }
+                    }
+
+                    // East/west flank wall-end bastion jamb pillars
+                    for (int yi = 0; yi < sealQuoinYs.Length; yi++)
+                    {
+                        SpawnCoursePieceServer(
+                            "stone_pillar",
+                            origin + new Vector3(sx * 11.0f, sealQuoinYs[yi], sz * 3.85f),
+                            Quaternion.identity,
+                            instanceId,
+                            out ZDOID jambId);
+                        if (!jambId.IsNone())
+                        {
+                            ActiveCourseZdoIds.Add(jambId);
+                            spawned++;
+                        }
+                    }
+                }
+
+                // South gatehouse bastion quoin pillars (X = +-2.75 -> clean 4.5m inner breach choke)
+                for (int yi = 0; yi < sealQuoinYs.Length; yi++)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_pillar",
+                        origin + new Vector3(sx * 2.75f, sealQuoinYs[yi], -9.0f),
+                        Quaternion.identity,
+                        instanceId,
+                        out ZDOID gateQuoinId);
+                    if (!gateQuoinId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(gateQuoinId);
+                        spawned++;
+                    }
+                }
+            }
+
+            // 5. Crenellated stone_wall_1x1 merlons crowning all four stone bastion curtain walls (Y = 4.45m)
+            float[] nsMerlonXs = { -9.5f, -7.5f, -5.5f, -3.5f, 3.5f, 5.5f, 7.5f, 9.5f };
+            for (int xi = 0; xi < nsMerlonXs.Length; xi++)
+            {
+                float mx = nsMerlonXs[xi];
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_wall_1x1",
+                        origin + new Vector3(mx, 4.45f, sz * 9.0f),
+                        Quaternion.identity,
+                        instanceId,
+                        out ZDOID merlonId);
+                    if (!merlonId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(merlonId);
+                        spawned++;
+                    }
+                }
+            }
+
+            float[] ewMerlonZs = { -7.5f, -5.5f, -4.0f, 4.0f, 5.5f, 7.5f };
+            for (int zi = 0; zi < ewMerlonZs.Length; zi++)
+            {
+                float mz = ewMerlonZs[zi];
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_wall_1x1",
+                        origin + new Vector3(sx * 11.0f, 4.45f, mz),
+                        rot90,
+                        instanceId,
+                        out ZDOID merlonId);
+                    if (!merlonId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(merlonId);
+                        spawned++;
+                    }
+                }
+            }
+
+            // 6. Angled spiked Viking piece_stakewall siege breastworks fronting the south gatehouse (Z = -8..-10)
+            //    leaving the 4.5m defended breach choke (X = -2.25..+2.25) wide open for combat
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                SpawnCoursePieceServer(
+                    "piece_stakewall",
+                    origin + new Vector3(sx * 3.85f, 0.02f, -9.85f),
+                    Quaternion.Euler(0f, sx * 20f, 0f),
+                    instanceId,
+                    out ZDOID innerStakeId);
+                if (!innerStakeId.IsNone())
+                {
+                    ActiveCourseZdoIds.Add(innerStakeId);
+                    spawned++;
+                }
+
+                SpawnCoursePieceServer(
+                    "piece_stakewall",
+                    origin + new Vector3(sx * 6.35f, 0.02f, -10.15f),
+                    Quaternion.Euler(0f, sx * 12f, 0f),
+                    instanceId,
+                    out ZDOID outerStakeId);
+                if (!outerStakeId.IsNone())
+                {
+                    ActiveCourseZdoIds.Add(outerStakeId);
+                    spawned++;
+                }
+            }
+
+            // 7. Norse war banners (piece_banner01, piece_banner03) draped on the south bastion gatehouse pillars
+            Quaternion faceSouth = Quaternion.Euler(0f, 180f, 0f);
+            SpawnCoursePieceServer("piece_banner01", origin + new Vector3(-2.75f, 4.25f, -8.42f), Quaternion.identity, instanceId, out ZDOID b1Id);
+            if (!b1Id.IsNone()) { ActiveCourseZdoIds.Add(b1Id); spawned++; }
+
+            SpawnCoursePieceServer("piece_banner03", origin + new Vector3(2.75f, 4.25f, -8.42f), Quaternion.identity, instanceId, out ZDOID b2Id);
+            if (!b2Id.IsNone()) { ActiveCourseZdoIds.Add(b2Id); spawned++; }
+
+            SpawnCoursePieceServer("piece_banner03", origin + new Vector3(-2.75f, 4.25f, -9.58f), faceSouth, instanceId, out ZDOID b3Id);
+            if (!b3Id.IsNone()) { ActiveCourseZdoIds.Add(b3Id); spawned++; }
+
+            SpawnCoursePieceServer("piece_banner01", origin + new Vector3(2.75f, 4.25f, -9.58f), faceSouth, instanceId, out ZDOID b4Id);
+            if (!b4Id.IsNone()) { ActiveCourseZdoIds.Add(b4Id); spawned++; }
+
+            SpawnCoursePieceServer("piece_banner03", origin + new Vector3(-6.2f, 3.95f, -8.45f), Quaternion.identity, instanceId, out ZDOID b5Id);
+            if (!b5Id.IsNone()) { ActiveCourseZdoIds.Add(b5Id); spawned++; }
+
+            SpawnCoursePieceServer("piece_banner01", origin + new Vector3(6.2f, 3.95f, -8.45f), Quaternion.identity, instanceId, out ZDOID b6Id);
+            if (!b6Id.IsNone()) { ActiveCourseZdoIds.Add(b6Id); spawned++; }
+
+            // 8. Eliminate bright horizontal white seam across south causeway (Z = -10..-18):
+            //    continuous staggered under-slab stone_floor_2x2 tiles + sunken dark stone_wall_2x1 threshold curbing
+            float[] seamBackingZs = { -9f, -11f, -13f, -15f, -17f };
+            float[] causewayXs = { -2f, 0f, 2f };
+            for (int zi = 0; zi < seamBackingZs.Length; zi++)
+            {
+                float bz = seamBackingZs[zi];
+                for (int xi = 0; xi < causewayXs.Length; xi++)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_floor_2x2",
+                        origin + new Vector3(causewayXs[xi], -0.14f, bz),
+                        Quaternion.identity,
+                        instanceId,
+                        out ZDOID backingId);
+                    if (!backingId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(backingId);
+                        spawned++;
+                    }
+                }
+            }
+
+            float[] thresholdJointZs = { -9.0f, -13.0f, -17.0f };
+            for (int zi = 0; zi < thresholdJointZs.Length; zi++)
+            {
+                float tz = thresholdJointZs[zi];
+                for (int xi = 0; xi < causewayXs.Length; xi++)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_wall_2x1",
+                        origin + new Vector3(causewayXs[xi], -0.46f, tz),
+                        Quaternion.identity,
+                        instanceId,
+                        out ZDOID threshId);
+                    if (!threshId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(threshId);
+                        spawned++;
+                    }
+                }
+            }
+
+            // 9. Four blazing wrought-iron piece_brazierfloor01 torches lining both shoulders of the south
+            //    approach causeway (X = +-3.1, Z = -12, -17) illuminating the incoming Draugr breach lane
+            float[] causewayTorchZs = { -12.0f, -17.0f };
+            for (int zi = 0; zi < causewayTorchZs.Length; zi++)
+            {
+                float torchZ = causewayTorchZs[zi];
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    GameObject brazierObj = SpawnCoursePieceServer(
+                        "piece_brazierfloor01",
+                        origin + new Vector3(sx * 3.1f, 0.85f, torchZ),
+                        Quaternion.identity,
+                        instanceId,
+                        out ZDOID torchId);
+                    if (brazierObj != null)
+                    {
+                        Fireplace fp = brazierObj.GetComponent<Fireplace>();
+                        if (fp != null)
+                        {
+                            fp.m_infiniteFuel = true;
+                            fp.m_startFuel = 10f;
+                        }
+                    }
+
+                    if (!torchId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(torchId);
                         spawned++;
                     }
                 }

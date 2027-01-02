@@ -28,21 +28,21 @@ namespace ValheimDeathrun.Match
         {
             if (State == null)
             {
-                return "Viking Bot";
+                return "Norse Warrior";
             }
 
-            string roleLabel = State.Role.ToString();
+            string name = string.IsNullOrEmpty(State.DisplayName) ? "Norse Warrior" : State.DisplayName;
             string status = State.IsAlive
                 ? $"{Mathf.CeilToInt(State.Hp)}/{Mathf.CeilToInt(State.MaxHp)} HP"
-                : "Eliminated";
-            return $"{State.DisplayName} [{roleLabel}]\n{status}";
+                : "Fallen";
+            return $"{name}\n{status}";
         }
 
         public string GetHoverName()
         {
             return State != null && !string.IsNullOrEmpty(State.DisplayName)
                 ? State.DisplayName
-                : "Viking Bot";
+                : "Norse Warrior";
         }
 
         public float GetHoverOffset() => 1.85f;
@@ -106,6 +106,24 @@ namespace ValheimDeathrun.Match
 
         private static readonly string[] HairNames = { "Hair1", "Hair3", "Hair6", "Hair11", "Hair14" };
         private static readonly string[] BeardNames = { "Beard1", "Beard4", "Beard6", "Beard9", "Beard10" };
+        private static readonly string[] NorseWarriorBotNames =
+        {
+            "Ulfgar",
+            "Brynhild",
+            "Torsten",
+            "Astrid",
+            "Hakon",
+            "Freydis"
+        };
+
+        internal static string ResolveNorseBotName(int index)
+        {
+            int safeIndex = index < 0 ? 0 : index;
+            int len = NorseWarriorBotNames.Length;
+            int cycle = safeIndex / len;
+            string baseName = NorseWarriorBotNames[safeIndex % len];
+            return cycle <= 0 ? baseName : baseName + " " + (cycle + 1);
+        }
 
         public sealed class SimulatedBotState
         {
@@ -382,7 +400,7 @@ namespace ValheimDeathrun.Match
                         SimulatedBotState bot = CreateBotState(
                             100 + i,
                             "bot_runner_" + (i + 1),
-                            "RunnerBot-" + (i + 1),
+                            ResolveNorseBotName(i),
                             DeathrunRole.Runner,
                             pos,
                             maxHp: 100f);
@@ -408,7 +426,7 @@ namespace ValheimDeathrun.Match
                         SimulatedBotState guard = CreateBotState(
                             300 + i,
                             "bot_einherjar_" + (i + 1),
-                            "Einherjar-" + (i + 1),
+                            ResolveNorseBotName(i),
                             DeathrunRole.Survivor,
                             pos,
                             maxHp: 220f);
@@ -450,9 +468,7 @@ namespace ValheimDeathrun.Match
                     SimulatedBotState bot = CreateBotState(
                         200 + i,
                         "bot_derby_" + (i + 1),
-                        mode == DeathrunGameMode.RunicSpleef
-                            ? ("SpleefBot-" + (i + 1))
-                            : (mode == DeathrunGameMode.HotPotato ? ("RunnerBot-" + (i + 1)) : ("SkaterBot-" + (i + 1))),
+                        ResolveNorseBotName(i),
                         DeathrunRole.DerbySkater,
                         pos,
                         maxHp: 100f);
@@ -801,7 +817,7 @@ namespace ValheimDeathrun.Match
                         continue;
                     }
 
-                    dest.Add((new Vector3(b.PosX, b.PosY, b.PosZ), string.IsNullOrEmpty(b.DisplayName) ? "Bot" : b.DisplayName));
+                    dest.Add((new Vector3(b.PosX, b.PosY, b.PosZ), string.IsNullOrEmpty(b.DisplayName) ? "Norse Warrior" : b.DisplayName));
                 }
 
                 return;
@@ -815,7 +831,7 @@ namespace ValheimDeathrun.Match
                     continue;
                 }
 
-                dest.Add((b.Position, string.IsNullOrEmpty(b.DisplayName) ? "Bot" : b.DisplayName));
+                dest.Add((b.Position, string.IsNullOrEmpty(b.DisplayName) ? "Norse Warrior" : b.DisplayName));
             }
         }
 

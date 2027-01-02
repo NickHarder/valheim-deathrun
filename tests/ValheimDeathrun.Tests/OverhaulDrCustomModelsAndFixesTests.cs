@@ -754,7 +754,7 @@ namespace ValheimDeathrun.Tests
                 .ToHashSet(StringComparer.Ordinal);
             Assert.Contains("_headerScrimTex", topHudFields);
 
-            // 2. DeathrunCustomModelBuilder: subtle emerald rim light on LokiPedestal (range=2.4, intensity=1.15),
+            // 2. DeathrunCustomModelBuilder: subtle emerald rim light inside LokiPedestal rune belt (y=0.56, range=1.30, intensity=0.48),
             //    paler milky glacier ice tint (0.93, 0.98, 1.0), and reduced SiegeAegisPyre lights (2.10, 0.85).
             TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
             Assert.NotNull(builderType);
@@ -771,8 +771,9 @@ namespace ValheimDeathrun.Tests
                 .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
                 .Select(i => (float)i.Operand)
                 .ToList();
-            Assert.Contains(2.4f, lokiFloats);
-            Assert.Contains(1.15f, lokiFloats);
+            Assert.Contains(0.56f, lokiFloats);
+            Assert.Contains(1.30f, lokiFloats);
+            Assert.Contains(0.48f, lokiFloats);
             Assert.Contains(0.28f, lokiFloats);
             Assert.Contains(0.95f, lokiFloats);
             Assert.Contains(0.62f, lokiFloats);
@@ -824,6 +825,134 @@ namespace ValheimDeathrun.Tests
             Assert.Contains(1.25f, siegeLightFloats);
             Assert.DoesNotContain(2.15f, siegeLightFloats);
             Assert.DoesNotContain(1.95f, siegeLightFloats);
+        }
+
+        [Fact]
+        public void Round9BastionRadarAndNorseBotNames_VerifyAllUpgrades()
+        {
+            var (modPath, managedDir) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+            using var valheimAssembly = AssemblyDefinition.ReadAssembly(
+                Path.Combine(managedDir, "assembly_valheim.dll"),
+                new ReaderParameters { ReadSymbols = false });
+
+            // 1. DeathrunTacticalRadar: transparent corners, Bilinear filtering, m_windMarker + m_mapSmall frame suppression/restoration, mode-aware schematics
+            TypeDefinition? minimapType = valheimAssembly.MainModule.GetType("Minimap");
+            Assert.NotNull(minimapType);
+            Assert.Contains(minimapType!.Fields, f => f.Name == "m_windMarker");
+            Assert.Contains(minimapType.Fields, f => f.Name == "m_mapSmall");
+
+            TypeDefinition? radarType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunTacticalRadar");
+            Assert.NotNull(radarType);
+
+            MethodDefinition? suppressWind = radarType!.Methods.FirstOrDefault(m => m.Name == "SuppressVanillaWindMarker");
+            Assert.NotNull(suppressWind);
+            Assert.Contains(
+                suppressWind!.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>(),
+                f => f.DeclaringType.Name == "Minimap" && f.Name == "m_windMarker");
+
+            MethodDefinition? suppressFrames = radarType.Methods.FirstOrDefault(m => m.Name == "SuppressVanillaSmallMapFrames");
+            Assert.NotNull(suppressFrames);
+            Assert.Contains(
+                suppressFrames!.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>(),
+                f => f.DeclaringType.Name == "Minimap" && f.Name == "m_mapSmall");
+
+            MethodDefinition? restoreMap = radarType.Methods.FirstOrDefault(m => m.Name == "RestoreOriginalMap");
+            Assert.NotNull(restoreMap);
+            Assert.Contains(
+                restoreMap!.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>(),
+                f => f.DeclaringType.Name == "Minimap" && f.Name == "m_windMarker");
+
+            MethodDefinition? drawSchematic = radarType.Methods.FirstOrDefault(m => m.Name == "DrawModeArenaSchematic");
+            Assert.NotNull(drawSchematic);
+
+            MethodDefinition? ensureTex = radarType.Methods.FirstOrDefault(m => m.Name == "EnsureRadarTextureAndSwap");
+            Assert.NotNull(ensureTex);
+            // FilterMode.Bilinear == 1 passed to Texture.set_filterMode
+            bool setsBilinear = false;
+            var ensureInstrs = ensureTex!.Body.Instructions;
+            for (int i = 1; i < ensureInstrs.Count; i++)
+            {
+                if (ensureInstrs[i].Operand is MethodReference mr &&
+                    mr.Name == "set_filterMode" &&
+                    ensureInstrs[i - 1].OpCode == OpCodes.Ldc_I4_1)
+                {
+                    setsBilinear = true;
+                    break;
+                }
+            }
+            Assert.True(setsBilinear, "DeathrunTacticalRadar must configure _radarTex.filterMode = FilterMode.Bilinear.");
+
+            // 2. DeathrunCourseManager: MeadhallHoldout fortress bastion upgrades (filter "0", stone_wall_4x2, stone_pillar, stone_wall_1x1 merlons,
+            //    piece_stakewall breastworks, piece_banner01/piece_banner03, south causeway seam backing + 4 piece_brazierfloor01 torches, porch timber trim)
+            TypeDefinition? courseMgr = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCourseManager");
+            Assert.NotNull(courseMgr);
+
+            MethodDefinition? adjustSiege = courseMgr!.Methods.FirstOrDefault(m => m.Name == "AdjustSiegeBlueprintPieceForCleanLayout");
+            Assert.NotNull(adjustSiege);
+            var adjustStrings = adjustSiege!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("0", adjustStrings);
+            Assert.Contains("woodwall", adjustStrings);
+            Assert.Contains("stone_wall_4x2", adjustStrings);
+            Assert.Contains("wood_pole2", adjustStrings);
+            Assert.Contains("wood_floor", adjustStrings);
+            Assert.Contains("wood_roof", adjustStrings);
+
+            MethodDefinition? spawnBastion = courseMgr.Methods.FirstOrDefault(m => m.Name == "SpawnMeadhallCourtyardCurbAndDaisServer");
+            Assert.NotNull(spawnBastion);
+            var bastionStrings = spawnBastion!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("stone_pillar", bastionStrings);
+            Assert.Contains("stone_wall_1x1", bastionStrings);
+            Assert.Contains("stone_wall_2x1", bastionStrings);
+            Assert.Contains("stone_floor_2x2", bastionStrings);
+            Assert.Contains("piece_stakewall", bastionStrings);
+            Assert.Contains("piece_banner01", bastionStrings);
+            Assert.Contains("piece_banner03", bastionStrings);
+            Assert.Contains("piece_brazierfloor01", bastionStrings);
+
+            // 3. DeathrunBotController & DeathrunHudOverlay: authentic Norse warrior names & zero debug bracket tags
+            TypeDefinition? botCtrl = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunBotController");
+            Assert.NotNull(botCtrl);
+            var botAllStrings = botCtrl!.Methods
+                .Where(m => m.HasBody)
+                .SelectMany(m => m.Body.Instructions)
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (string norseName in new[] { "Ulfgar", "Brynhild", "Torsten", "Astrid", "Hakon", "Freydis" })
+            {
+                Assert.Contains(norseName, botAllStrings);
+            }
+            Assert.DoesNotContain("Einherjar-", botAllStrings);
+            Assert.DoesNotContain("RunnerBot-", botAllStrings);
+            Assert.DoesNotContain("SpleefBot-", botAllStrings);
+            Assert.DoesNotContain("SkaterBot-", botAllStrings);
+
+            TypeDefinition? botAvatar = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunBotAvatar");
+            Assert.NotNull(botAvatar);
+            MethodDefinition? avatarHover = botAvatar!.Methods.FirstOrDefault(m => m.Name == "GetHoverText");
+            Assert.NotNull(avatarHover);
+            var avatarHoverStrings = avatarHover!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToList();
+            Assert.DoesNotContain(avatarHoverStrings, s => s.IndexOf('[') >= 0 || s.IndexOf(']') >= 0);
+
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
+            Assert.NotNull(hudType);
+            MethodDefinition? syncRows = hudType!.Methods.FirstOrDefault(m => m.Name == "SyncCachedScoreboardRows");
+            Assert.NotNull(syncRows);
+            var syncRowStrings = syncRows!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToList();
+            Assert.DoesNotContain(syncRowStrings, s => s.IndexOf("[BOT]", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private static IEnumerable<TypeDefinition> CollectAllTypes(ModuleDefinition module)

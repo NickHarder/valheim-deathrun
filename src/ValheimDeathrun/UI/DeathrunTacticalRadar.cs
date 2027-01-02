@@ -4,6 +4,8 @@ using HarmonyLib;
 using Jotunn.Managers;
 using UnityEngine;
 using UnityEngine.UI;
+using ValheimDeathrun.Core;
+using ValheimDeathrun.Match;
 
 namespace ValheimDeathrun.UI
 {
@@ -48,17 +50,43 @@ namespace ValheimDeathrun.UI
 
         private const float UpdateIntervalSec = 0.25f; // 4 Hz
         private const float RadarCenterCoord = 63.5f;
-        private const float RadarUsableRadiusPx = 58f;
-        private const float RadarOuterRadiusSq = 62.5f * 62.5f;
-        private const float RadarMaskRadiusSq = 60.0f * 60.0f;
+        private const float RadarUsableRadiusPx = 56f;
+        private const float RadarOuterRadius = 63.5f;
+        private const float RadarMaskRadiusSq = 57.6f * 57.6f;
 
-        private static readonly Color32 OuterMaskColor = new Color32(14, 10, 7, 252);
-        private static readonly Color32 BezelColor = new Color32(138, 112, 58, 240);
-        private static readonly Color32 BackgroundColor = new Color32(14, 18, 28, 232);
-        private static readonly Color32 RangeRingColor = new Color32(30, 42, 62, 232);
-        private static readonly Color32 CrosshairColor = new Color32(24, 34, 50, 232);
-        private static readonly Color32 NorthTickColor = new Color32(236, 212, 134, 255);
+        private static readonly Color32 OuterMaskColor = new Color32(0, 0, 0, 0);
+        private static readonly Color32 OuterBezelShadowColor = new Color32(42, 28, 12, 240);
+        private static readonly Color32 BezelBronzeDarkColor = new Color32(106, 80, 36, 250);
+        private static readonly Color32 BezelBronzeLightColor = new Color32(194, 156, 78, 252);
+        private static readonly Color32 BezelGrooveColor = new Color32(30, 20, 11, 244);
+        private static readonly Color32 BezelInnerLipColor = new Color32(178, 142, 68, 248);
+        private static readonly Color32 BackgroundColor = new Color32(12, 17, 27, 208);
+        private static readonly Color32 RangeRingColor = new Color32(34, 48, 70, 214);
+        private static readonly Color32 CrosshairColor = new Color32(26, 38, 56, 208);
+        private static readonly Color32 NorthTickColor = new Color32(252, 226, 134, 255);
+        private static readonly Color32 CardinalTickColor = new Color32(224, 188, 98, 252);
+        private static readonly Color32 BezelRivetColor = new Color32(214, 176, 92, 248);
         private static readonly Color32 DarkOutlineColor = new Color32(10, 12, 18, 244);
+
+        // Mode-aware arena schematic tints (subtle so blips always dominate)
+        private static readonly Color32 GauntletDeckFillColor = new Color32(34, 44, 62, 214);
+        private static readonly Color32 GauntletDeckEdgeColor = new Color32(118, 130, 148, 224);
+        private static readonly Color32 GauntletRibColor = new Color32(58, 72, 94, 216);
+        private static readonly Color32 LokiCatwalkFillColor = new Color32(70, 28, 42, 214);
+        private static readonly Color32 LokiCatwalkEdgeColor = new Color32(162, 66, 92, 226);
+
+        private static readonly Color32 RinkIceFillColor = new Color32(26, 52, 72, 206);
+        private static readonly Color32 RinkInnerRingColor = new Color32(72, 126, 154, 214);
+        private static readonly Color32 RinkBoundaryColor = new Color32(154, 222, 246, 234);
+        private static readonly Color32 ObeliskMarkerColor = new Color32(188, 238, 255, 244);
+
+        private static readonly Color32 BastionFloorFillColor = new Color32(36, 33, 29, 212);
+        private static readonly Color32 BastionWallColor = new Color32(148, 140, 128, 236);
+        private static readonly Color32 BastionCausewayFillColor = new Color32(44, 40, 35, 212);
+        private static readonly Color32 BastionCausewayCurbColor = new Color32(118, 110, 98, 226);
+        private static readonly Color32 AegisPyreAuraColor = new Color32(218, 162, 54, 222);
+        private static readonly Color32 AegisPyreGoldColor = new Color32(255, 208, 76, 255);
+        private static readonly Color32 AegisPyreCoreColor = new Color32(255, 246, 188, 255);
 
         private static readonly Color32 LocalPlayerWhiteColor = new Color32(255, 255, 255, 255);
         private static readonly Color32 RunnerGreenColor = new Color32(72, 238, 114, 255);
@@ -74,6 +102,10 @@ namespace ValheimDeathrun.UI
         private static readonly Color32[] PixelBuffer = new Color32[RadarTextureSize * RadarTextureSize];
         private static readonly Color32[] BackgroundTemplate = BuildBackgroundTemplate();
         private static readonly Rect FullUvRect = new Rect(0f, 0f, 1f, 1f);
+        private static readonly List<Image> SuppressedSmallMapImages = new List<Image>(8);
+        private static readonly List<bool> SuppressedSmallMapImageStates = new List<bool>(8);
+        private static readonly List<Mask> SuppressedSmallMapMasks = new List<Mask>(4);
+        private static readonly List<bool> SuppressedSmallMapMaskStates = new List<bool>(4);
 
         private static Texture2D _radarTex;
         private static Texture _originalSmallMapTex;
@@ -86,6 +118,9 @@ namespace ValheimDeathrun.UI
         private static bool _hasSavedPinRootSmallState;
         private static bool _originalPinNameRootSmallActive = true;
         private static bool _hasSavedPinNameRootSmallState;
+        private static bool _originalWindMarkerActive = true;
+        private static bool _hasSavedWindMarkerState;
+        private static bool _hasSuppressedSmallMapFrames;
         private static bool _isSwapped;
         private static bool _suppressWorldMapExplore;
         private static float _accumSec;
@@ -166,6 +201,8 @@ namespace ValheimDeathrun.UI
             EnforceRadarRawImageLock(Minimap.instance.m_mapImageSmall);
             SuppressVanillaBiomeText(Minimap.instance);
             SuppressVanillaSmallPins(Minimap.instance);
+            SuppressVanillaWindMarker(Minimap.instance);
+            SuppressVanillaSmallMapFrames(Minimap.instance);
 
             _accumSec += dt > 0f ? dt : 0f;
             if (!justSwapped && _accumSec < UpdateIntervalSec)
@@ -219,7 +256,36 @@ namespace ValheimDeathrun.UI
                 {
                     Minimap.instance.m_pinNameRootSmall.gameObject.SetActive(_originalPinNameRootSmallActive);
                 }
+
+                if (_hasSavedWindMarkerState && Minimap.instance.m_windMarker != null)
+                {
+                    Minimap.instance.m_windMarker.gameObject.SetActive(_originalWindMarkerActive);
+                }
             }
+
+            for (int i = 0; i < SuppressedSmallMapImages.Count && i < SuppressedSmallMapImageStates.Count; i++)
+            {
+                Image img = SuppressedSmallMapImages[i];
+                if (img != null)
+                {
+                    img.enabled = SuppressedSmallMapImageStates[i];
+                }
+            }
+
+            SuppressedSmallMapImages.Clear();
+            SuppressedSmallMapImageStates.Clear();
+
+            for (int i = 0; i < SuppressedSmallMapMasks.Count && i < SuppressedSmallMapMaskStates.Count; i++)
+            {
+                Mask mask = SuppressedSmallMapMasks[i];
+                if (mask != null)
+                {
+                    mask.showMaskGraphic = SuppressedSmallMapMaskStates[i];
+                }
+            }
+
+            SuppressedSmallMapMasks.Clear();
+            SuppressedSmallMapMaskStates.Clear();
 
             _isSwapped = false;
             _originalSmallMapTex = null;
@@ -228,6 +294,8 @@ namespace ValheimDeathrun.UI
             _hasSavedBiomeSmallState = false;
             _hasSavedPinRootSmallState = false;
             _hasSavedPinNameRootSmallState = false;
+            _hasSavedWindMarkerState = false;
+            _hasSuppressedSmallMapFrames = false;
         }
 
         public static void Dispose()
@@ -249,7 +317,7 @@ namespace ValheimDeathrun.UI
                 _radarTex = new Texture2D(RadarTextureSize, RadarTextureSize, TextureFormat.RGBA32, false)
                 {
                     name = "ValheimDeathrun_TacticalRadarTex",
-                    filterMode = FilterMode.Point,
+                    filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp
                 };
             }
@@ -361,6 +429,128 @@ namespace ValheimDeathrun.UI
             }
         }
 
+        private static void SuppressVanillaWindMarker(Minimap minimap)
+        {
+            if (minimap == null || minimap.m_windMarker == null)
+            {
+                return;
+            }
+
+            GameObject windGo = minimap.m_windMarker.gameObject;
+            if (!_hasSavedWindMarkerState)
+            {
+                _originalWindMarkerActive = windGo.activeSelf;
+                _hasSavedWindMarkerState = true;
+            }
+
+            if (windGo.activeSelf)
+            {
+                windGo.SetActive(false);
+            }
+        }
+
+        private static void SuppressVanillaSmallMapFrames(Minimap minimap)
+        {
+            if (minimap == null || (minimap.m_mapSmall == null && minimap.m_smallRoot == null))
+            {
+                return;
+            }
+
+            if (!_hasSuppressedSmallMapFrames)
+            {
+                SuppressedSmallMapImages.Clear();
+                SuppressedSmallMapImageStates.Clear();
+                SuppressedSmallMapMasks.Clear();
+                SuppressedSmallMapMaskStates.Clear();
+
+                GameObject rawMapGo = minimap.m_mapImageSmall != null ? minimap.m_mapImageSmall.gameObject : null;
+                CollectSmallMapFramesFromRoot(minimap.m_mapSmall, rawMapGo);
+                if (minimap.m_smallRoot != null && minimap.m_smallRoot != minimap.m_mapSmall)
+                {
+                    CollectSmallMapFramesFromRoot(minimap.m_smallRoot, rawMapGo);
+                }
+
+                _hasSuppressedSmallMapFrames = true;
+                return;
+            }
+
+            for (int i = 0; i < SuppressedSmallMapImages.Count; i++)
+            {
+                Image img = SuppressedSmallMapImages[i];
+                if (img != null && img.enabled)
+                {
+                    img.enabled = false;
+                }
+            }
+
+            for (int i = 0; i < SuppressedSmallMapMasks.Count; i++)
+            {
+                Mask mask = SuppressedSmallMapMasks[i];
+                if (mask != null && mask.showMaskGraphic)
+                {
+                    mask.showMaskGraphic = false;
+                }
+            }
+        }
+
+        private static void CollectSmallMapFramesFromRoot(GameObject root, GameObject rawMapGo)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            Image[] childImages = root.GetComponentsInChildren<Image>(true);
+            for (int i = 0; i < childImages.Length; i++)
+            {
+                Image img = childImages[i];
+                if (img == null)
+                {
+                    continue;
+                }
+
+                GameObject imgGo = img.gameObject;
+                if (rawMapGo != null && imgGo == rawMapGo)
+                {
+                    continue;
+                }
+
+                if (imgGo.GetComponent<Mask>() != null || imgGo.GetComponent<RectMask2D>() != null)
+                {
+                    continue;
+                }
+
+                if (SuppressedSmallMapImages.Contains(img))
+                {
+                    continue;
+                }
+
+                SuppressedSmallMapImages.Add(img);
+                SuppressedSmallMapImageStates.Add(img.enabled);
+                if (img.enabled)
+                {
+                    img.enabled = false;
+                }
+            }
+
+            Mask[] childMasks = root.GetComponentsInChildren<Mask>(true);
+            for (int i = 0; i < childMasks.Length; i++)
+            {
+                Mask mask = childMasks[i];
+                if (mask == null || SuppressedSmallMapMasks.Contains(mask))
+                {
+                    continue;
+                }
+
+                SuppressedSmallMapMasks.Add(mask);
+                SuppressedSmallMapMaskStates.Add(mask.showMaskGraphic);
+                if (mask.showMaskGraphic)
+                {
+                    mask.showMaskGraphic = false;
+                }
+            }
+        }
+
         private static void RenderRadarFrame(
             Vector3 arenaCenter,
             float halfSpanMeters,
@@ -374,6 +564,7 @@ namespace ValheimDeathrun.UI
             }
 
             Array.Copy(BackgroundTemplate, PixelBuffer, PixelBuffer.Length);
+            DrawModeArenaSchematic(DeathrunStateMachine.CurrentMode);
 
             float safeSpan = halfSpanMeters > 1f ? halfSpanMeters : DefaultRadarHalfSpanMeters;
 
@@ -474,6 +665,95 @@ namespace ValheimDeathrun.UI
             _radarTex.Apply(false, false);
         }
 
+        private static void DrawModeArenaSchematic(DeathrunGameMode mode)
+        {
+            switch (mode)
+            {
+                case DeathrunGameMode.DraugrSiege:
+                    // Square stone bastion courtyard interior (X: 46..81, Y: 48..79)
+                    DrawFilledRectMasked(46, 48, 81, 79, BastionFloorFillColor);
+
+                    // South Draugr breach causeway extending south from the gatehouse
+                    DrawFilledRectMasked(60, 16, 67, 48, BastionCausewayFillColor);
+                    DrawFilledRectMasked(59, 16, 59, 47, BastionCausewayCurbColor);
+                    DrawFilledRectMasked(68, 16, 68, 47, BastionCausewayCurbColor);
+
+                    // 2px stone bastion perimeter walls with 4m south gatehouse breach gap (x = 60..67)
+                    DrawFilledRectMasked(45, 79, 82, 80, BastionWallColor); // North curtain
+                    DrawFilledRectMasked(45, 47, 59, 48, BastionWallColor); // South-west curtain
+                    DrawFilledRectMasked(68, 47, 82, 48, BastionWallColor); // South-east curtain
+                    DrawFilledRectMasked(45, 47, 46, 80, BastionWallColor); // West curtain
+                    DrawFilledRectMasked(81, 47, 82, 80, BastionWallColor); // East curtain
+
+                    // 4 corner bastion towers + south gatehouse towers
+                    DrawFilledRectMasked(44, 46, 47, 49, BastionWallColor);
+                    DrawFilledRectMasked(80, 46, 83, 49, BastionWallColor);
+                    DrawFilledRectMasked(44, 78, 47, 81, BastionWallColor);
+                    DrawFilledRectMasked(80, 78, 83, 81, BastionWallColor);
+                    DrawFilledRectMasked(58, 46, 60, 49, BastionWallColor);
+                    DrawFilledRectMasked(67, 46, 69, 49, BastionWallColor);
+
+                    // Central golden Aegis Pyre beacon on courtyard dais (north of center)
+                    DrawRing(64, 66, 5, AegisPyreAuraColor);
+                    DrawDisc(64, 66, 3, DarkOutlineColor);
+                    DrawDiamond(64, 66, 2, AegisPyreGoldColor);
+                    SetPixelMasked(64, 66, AegisPyreCoreColor);
+                    break;
+
+                case DeathrunGameMode.RunicSpleef:
+                case DeathrunGameMode.KnockbackDerby:
+                case DeathrunGameMode.HotPotato:
+                    // Circular pale-icy archipelago rink disc + concentric tier & perimeter rings
+                    DrawDisc(64, 64, 34, RinkIceFillColor);
+                    DrawRing(64, 64, 22, RinkInnerRingColor);
+                    DrawRing(64, 64, 34, RinkBoundaryColor);
+                    DrawRing(64, 64, 35, RinkBoundaryColor);
+
+                    // 4 corner frost-obelisk watchtower markers at NE / NW / SE / SW
+                    DrawObeliskMarker(37, 37);
+                    DrawObeliskMarker(90, 37);
+                    DrawObeliskMarker(37, 90);
+                    DrawObeliskMarker(90, 90);
+                    break;
+
+                default:
+                    // Loki's Gauntlet: north-south stone viaduct corridor deck + Loki east catwalk strip
+                    DrawFilledRectMasked(57, 14, 70, 113, GauntletDeckFillColor);
+                    DrawFilledRectMasked(57, 14, 57, 113, GauntletDeckEdgeColor);
+                    DrawFilledRectMasked(70, 14, 70, 113, GauntletDeckEdgeColor);
+                    for (int y = 24; y <= 104; y += 16)
+                    {
+                        DrawFilledRectMasked(58, y, 69, y, GauntletRibColor);
+                    }
+
+                    // Parallel Loki Trickster side catwalk strip on east flank
+                    DrawFilledRectMasked(77, 20, 82, 107, LokiCatwalkFillColor);
+                    DrawFilledRectMasked(77, 20, 77, 107, LokiCatwalkEdgeColor);
+                    DrawFilledRectMasked(82, 20, 82, 107, LokiCatwalkEdgeColor);
+                    DrawFilledRectMasked(77, 20, 82, 20, LokiCatwalkEdgeColor);
+                    DrawFilledRectMasked(77, 107, 82, 107, LokiCatwalkEdgeColor);
+                    break;
+            }
+        }
+
+        private static void DrawObeliskMarker(int cx, int cy)
+        {
+            DrawDisc(cx, cy, 3, DarkOutlineColor);
+            DrawDiamond(cx, cy, 2, ObeliskMarkerColor);
+            SetPixelMasked(cx, cy, LocalPlayerWhiteColor);
+        }
+
+        private static void DrawFilledRectMasked(int minX, int minY, int maxX, int maxY, Color32 color)
+        {
+            for (int y = minY; y <= maxY; y++)
+            {
+                for (int x = minX; x <= maxX; x++)
+                {
+                    SetPixelMasked(x, y, color);
+                }
+            }
+        }
+
         private static Color32[] BuildBackgroundTemplate()
         {
             var buf = new Color32[RadarTextureSize * RadarTextureSize];
@@ -486,22 +766,53 @@ namespace ValheimDeathrun.UI
                     float distSq = dx * dx + dy * dy;
                     int idx = y * RadarTextureSize + x;
 
-                    if (distSq > RadarOuterRadiusSq)
+                    if (distSq > RadarOuterRadius * RadarOuterRadius)
                     {
                         buf[idx] = OuterMaskColor;
                         continue;
                     }
 
                     float dist = (float)Math.Sqrt(distSq);
-                    if (dist >= 60.2f)
+                    if (dist >= 62.3f)
                     {
-                        buf[idx] = BezelColor;
+                        // Smooth anti-aliased outer bronze shadow rim fading to transparent corners
+                        float alphaT = Clamp01((RadarOuterRadius - dist) / 1.2f);
+                        buf[idx] = new Color32(
+                            OuterBezelShadowColor.r,
+                            OuterBezelShadowColor.g,
+                            OuterBezelShadowColor.b,
+                            (byte)Math.Round(OuterBezelShadowColor.a * alphaT));
                     }
-                    else if (Math.Abs(dist - 20f) <= 0.65f || Math.Abs(dist - 40f) <= 0.65f)
+                    else if (dist >= 60.6f)
+                    {
+                        // Hammered-bronze outer compass ring with directional top-left metallic sheen
+                        float sheen = Clamp01(0.5f + ((-dx + dy) / (2f * 62f)));
+                        float ridge = 1f - Math.Abs(((dist - 61.45f) / 0.85f));
+                        float mix = Clamp01((sheen * 0.65f) + (ridge * 0.35f));
+                        buf[idx] = LerpColor32(BezelBronzeDarkColor, BezelBronzeLightColor, mix);
+                    }
+                    else if (dist >= 59.5f)
+                    {
+                        // Recessed charred-oak/iron ring groove
+                        buf[idx] = BezelGrooveColor;
+                    }
+                    else if (dist >= 58.0f)
+                    {
+                        // Inner hammered-gold compass lip
+                        float lipT = Clamp01((dist - 58.0f) / 1.5f);
+                        buf[idx] = LerpColor32(BezelBronzeDarkColor, BezelInnerLipColor, lipT);
+                    }
+                    else if (dist >= 57.1f)
+                    {
+                        // Soft anti-aliased transition from inner bezel lip into slate compass interior
+                        float edgeT = Clamp01((dist - 57.1f) / 0.9f);
+                        buf[idx] = LerpColor32(BackgroundColor, BezelBronzeDarkColor, edgeT);
+                    }
+                    else if (Math.Abs(dist - 20f) <= 0.6f || Math.Abs(dist - 40f) <= 0.6f)
                     {
                         buf[idx] = RangeRingColor;
                     }
-                    else if (x == 64 || y == 64)
+                    else if (x == 63 || x == 64 || y == 63 || y == 64)
                     {
                         buf[idx] = CrosshairColor;
                     }
@@ -512,14 +823,92 @@ namespace ValheimDeathrun.UI
                 }
             }
 
-            // North compass tick at top of circular bezel
-            for (int y = 120; y <= 125; y++)
+            // Cardinal gold compass ticks (N / E / S / W) etched cleanly on the bronze bezel
+            // North pointer chevron (prominent bright gold at top, symmetric around x = 63.5)
+            for (int y = 117; y <= 125; y++)
             {
-                buf[y * RadarTextureSize + 63] = NorthTickColor;
-                buf[y * RadarTextureSize + 64] = NorthTickColor;
+                int halfW = y <= 121 ? 2 : (y <= 123 ? 1 : 0);
+                int minCore = 63 - halfW;
+                int maxCore = 64 + halfW;
+                for (int px = minCore - 1; px <= maxCore + 1; px++)
+                {
+                    if (px >= 0 && px < RadarTextureSize)
+                    {
+                        bool isCore = px >= minCore && px <= maxCore;
+                        buf[y * RadarTextureSize + px] = isCore ? NorthTickColor : DarkOutlineColor;
+                    }
+                }
+            }
+
+            // South cardinal gold tick
+            for (int y = 2; y <= 8; y++)
+            {
+                buf[y * RadarTextureSize + 62] = DarkOutlineColor;
+                buf[y * RadarTextureSize + 63] = CardinalTickColor;
+                buf[y * RadarTextureSize + 64] = CardinalTickColor;
+                buf[y * RadarTextureSize + 65] = DarkOutlineColor;
+            }
+
+            // East cardinal gold tick
+            for (int x = 119; x <= 125; x++)
+            {
+                buf[62 * RadarTextureSize + x] = DarkOutlineColor;
+                buf[63 * RadarTextureSize + x] = CardinalTickColor;
+                buf[64 * RadarTextureSize + x] = CardinalTickColor;
+                buf[65 * RadarTextureSize + x] = DarkOutlineColor;
+            }
+
+            // West cardinal gold tick
+            for (int x = 2; x <= 8; x++)
+            {
+                buf[62 * RadarTextureSize + x] = DarkOutlineColor;
+                buf[63 * RadarTextureSize + x] = CardinalTickColor;
+                buf[64 * RadarTextureSize + x] = CardinalTickColor;
+                buf[65 * RadarTextureSize + x] = DarkOutlineColor;
+            }
+
+            // 45-degree intercardinal bronze compass studs (NE, NW, SE, SW)
+            const float diagOffset = 43.0f; // ~60.8px radius
+            int[] signs = { -1, 1 };
+            for (int si = 0; si < signs.Length; si++)
+            {
+                for (int sj = 0; sj < signs.Length; sj++)
+                {
+                    int rx = (int)Math.Round(RadarCenterCoord + signs[si] * diagOffset);
+                    int ry = (int)Math.Round(RadarCenterCoord + signs[sj] * diagOffset);
+                    for (int oy = -1; oy <= 1; oy++)
+                    {
+                        for (int ox = -1; ox <= 1; ox++)
+                        {
+                            int px = rx + ox;
+                            int py = ry + oy;
+                            if (px >= 0 && px < RadarTextureSize && py >= 0 && py < RadarTextureSize)
+                            {
+                                buf[py * RadarTextureSize + px] = (ox == 0 && oy == 0) ? BezelRivetColor : DarkOutlineColor;
+                            }
+                        }
+                    }
+                }
             }
 
             return buf;
+        }
+
+        private static float Clamp01(float v)
+        {
+            if (v < 0f) return 0f;
+            if (v > 1f) return 1f;
+            return v;
+        }
+
+        private static Color32 LerpColor32(Color32 a, Color32 b, float t)
+        {
+            float clamped = Clamp01(t);
+            return new Color32(
+                (byte)Math.Round(a.r + (b.r - a.r) * clamped),
+                (byte)Math.Round(a.g + (b.g - a.g) * clamped),
+                (byte)Math.Round(a.b + (b.b - a.b) * clamped),
+                (byte)Math.Round(a.a + (b.a - a.a) * clamped));
         }
 
         private static void DrawLocalPlayerArrow(int cx, int cy, float yawDeg)
@@ -714,6 +1103,8 @@ namespace ValheimDeathrun.UI
                 EnforceRadarRawImageLock(__instance.m_mapImageSmall);
                 SuppressVanillaBiomeText(__instance);
                 SuppressVanillaSmallPins(__instance);
+                SuppressVanillaWindMarker(__instance);
+                SuppressVanillaSmallMapFrames(__instance);
             }
         }
 

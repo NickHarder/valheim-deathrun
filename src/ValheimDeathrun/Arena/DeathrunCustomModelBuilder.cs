@@ -226,17 +226,17 @@ namespace ValheimDeathrun.Arena
             {
                 go.name = resolvedName;
 
-                // Subtle cool-emerald rim light so the carved horned motif, glowing emerald rune band,
-                // and +X wrought-iron pull lever read razor-sharp even in coastal catwalk shadow.
+                // Tight cool-emerald accent light centered snugly inside the lower emerald rune belt
+                // so ONLY the rune belt glows while the forged-iron lever box and wood stay rich & crisp.
                 var rimLightObj = new GameObject("Deathrun_LokiPedestal_EmeraldRimLight");
                 rimLightObj.hideFlags = HideFlags.HideAndDontSave;
                 rimLightObj.transform.SetParent(go.transform, false);
-                rimLightObj.transform.localPosition = new Vector3(0.45f, 1.05f, 0.35f);
+                rimLightObj.transform.localPosition = new Vector3(0.0f, 0.56f, 0.0f);
                 Light rimLight = rimLightObj.AddComponent<Light>();
                 rimLight.type = LightType.Point;
                 rimLight.color = new Color(0.28f, 0.95f, 0.62f);
-                rimLight.range = 2.4f;
-                rimLight.intensity = 1.15f;
+                rimLight.range = 1.30f;
+                rimLight.intensity = 0.48f;
                 rimLight.shadows = LightShadows.None;
             }
 

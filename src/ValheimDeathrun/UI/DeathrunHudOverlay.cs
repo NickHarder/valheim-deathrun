@@ -111,6 +111,7 @@ namespace ValheimDeathrun.UI
         private static float _hotPotatoFuseMaxSec = 14f;
         private static bool _hotPotatoSmokeJukeReady = true;
         private static int _hotPotatoCycleIndex;
+        private static int _siegeAegisPyreIntegrityPct = 100;
 
         // Dirty-checked cached HUD header state (DR-6)
         private static DeathrunGameMode _cachedHeaderMode = (DeathrunGameMode)(-1);
@@ -138,6 +139,7 @@ namespace ValheimDeathrun.UI
         private static int _cachedSubBasalt = -1;
         private static int _cachedSubPbDeltaDeci = int.MinValue;
         private static int _cachedSubNails = -1;
+        private static int _cachedSubPyrePct = -1;
         private static bool _cachedSubDomeEnabled;
         private static UndeadClass _cachedSubUndeadClass = (UndeadClass)(-1);
         private static int _cachedSubAvailBombs = -1;
@@ -542,6 +544,16 @@ namespace ValheimDeathrun.UI
             _hotPotatoCycleIndex = Mathf.Max(0, cycleIndex);
         }
 
+        public static void SetSiegeAegisPyreIntegrity(int integrityPercent)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            _siegeAegisPyreIntegrityPct = Mathf.Clamp(integrityPercent, 0, 100);
+        }
+
         private static void ResetModeTransientStates()
         {
             _spleefChiselCooldownSec = 0f;
@@ -553,6 +565,7 @@ namespace ValheimDeathrun.UI
             _hotPotatoFuseMaxSec = 14f;
             _hotPotatoSmokeJukeReady = true;
             _hotPotatoCycleIndex = 0;
+            _siegeAegisPyreIntegrityPct = 100;
         }
 
         internal static Matrix4x4 BeginGuiScale(out float vw, out float vh)
@@ -938,6 +951,9 @@ namespace ValheimDeathrun.UI
                 : int.MinValue;
 
             int nails = DeathrunStateMachine.LocalNailsRemaining;
+            int pyrePct = mode == DeathrunGameMode.DraugrSiege
+                ? (phase == DeathrunPhase.Fortify ? 100 : Mathf.Clamp(_siegeAegisPyreIntegrityPct, 0, 100))
+                : 100;
             bool domeEnabled = DeathrunBalanceConfig.Current.EnableSiegeShieldGeneratorDome;
             UndeadClass undeadClass = DeathrunStateMachine.LocalUndeadClass;
 
@@ -963,6 +979,7 @@ namespace ValheimDeathrun.UI
                 basalt == _cachedSubBasalt &&
                 pbDeltaDeci == _cachedSubPbDeltaDeci &&
                 nails == _cachedSubNails &&
+                pyrePct == _cachedSubPyrePct &&
                 domeEnabled == _cachedSubDomeEnabled &&
                 undeadClass == _cachedSubUndeadClass &&
                 availBombs == _cachedSubAvailBombs &&
@@ -990,6 +1007,7 @@ namespace ValheimDeathrun.UI
             _cachedSubBasalt = basalt;
             _cachedSubPbDeltaDeci = pbDeltaDeci;
             _cachedSubNails = nails;
+            _cachedSubPyrePct = pyrePct;
             _cachedSubDomeEnabled = domeEnabled;
             _cachedSubUndeadClass = undeadClass;
             _cachedSubAvailBombs = availBombs;
@@ -1042,11 +1060,11 @@ namespace ValheimDeathrun.UI
                     }
                     else if (domeEnabled)
                     {
-                        _cachedSubCueText = $"{nails} Nails  •  Fortify the Palisade & Defend the Aegis Pyre";
+                        _cachedSubCueText = $"{nails} Nails  •  Aegis Pyre {pyrePct}%  •  Fortify & Hold the Gate";
                     }
                     else
                     {
-                        _cachedSubCueText = $"{nails} Nails  •  Fortify the Palisade & Defend the Aegis Pyre  •  {aliveCount} Alive";
+                        _cachedSubCueText = $"{nails} Nails  •  Aegis Pyre {pyrePct}%  •  Fortify & Hold the Gate  •  {aliveCount} Alive";
                     }
                     break;
 
@@ -1546,7 +1564,7 @@ namespace ValheimDeathrun.UI
                     }
                 }
 
-                string name = r.IsBot ? r.DisplayName + " [BOT]" : (r.DisplayName ?? string.Empty);
+                string name = string.IsNullOrEmpty(r.DisplayName) ? (r.IsBot ? "Ulfgar" : string.Empty) : r.DisplayName;
                 string status = r.Extracted ? "EXTRACTED" : (r.IsAlive ? "ALIVE" : "OUT");
                 string modeStat;
                 if (mode == DeathrunGameMode.DraugrSiege)
@@ -1733,6 +1751,7 @@ namespace ValheimDeathrun.UI
             _cachedSubBasalt = -1;
             _cachedSubPbDeltaDeci = int.MinValue;
             _cachedSubNails = -1;
+            _cachedSubPyrePct = -1;
             _cachedSubDomeEnabled = false;
             _cachedSubUndeadClass = (UndeadClass)(-1);
             _cachedSubAvailBombs = -1;
