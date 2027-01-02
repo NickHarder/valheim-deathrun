@@ -18,8 +18,8 @@ namespace ValheimDeathrun.Arena
     {
         private Light _fireLight;
         private Light _aegisLight;
-        private float _baseFireIntensity = 2.25f;
-        private float _baseAegisIntensity = 1.05f;
+        private float _baseFireIntensity = 2.10f;
+        private float _baseAegisIntensity = 0.85f;
         private float _phaseOffset;
 
         public void Initialize(Light fireLight, Light aegisLight, float baseFireIntensity, float baseAegisIntensity)
@@ -42,13 +42,13 @@ namespace ValheimDeathrun.Arena
             if (_fireLight != null)
             {
                 float wave = (Mathf.Sin(t * 7.3f) * 0.12f) + (Mathf.Sin(t * 17.9f) * 0.07f);
-                _fireLight.intensity = Mathf.Max(1.2f, _baseFireIntensity * (1f + wave));
+                _fireLight.intensity = Mathf.Max(1.25f, _baseFireIntensity * (1f + wave));
             }
 
             if (_aegisLight != null)
             {
                 float shimmer = Mathf.Sin(t * 3.1f) * 0.16f;
-                _aegisLight.intensity = Mathf.Max(0.45f, _baseAegisIntensity * (1f + shimmer));
+                _aegisLight.intensity = Mathf.Max(0.42f, _baseAegisIntensity * (1f + shimmer));
             }
         }
     }
@@ -108,10 +108,10 @@ namespace ValheimDeathrun.Arena
             new Color(0.35f, 0.85f, 1.0f, 1f) * 0.45f;
 
         private static readonly Color GlacierIceArcticTint =
-            new Color(0.86f, 0.96f, 1.0f, 1f);
+            new Color(0.93f, 0.98f, 1.0f, 1f);
 
         private static readonly Color GlacierIceFrostTopTint =
-            new Color(0.92f, 0.97f, 1.0f, 1f);
+            new Color(0.96f, 0.99f, 1.0f, 1f);
 
         private static readonly Color PendulumAxeArchEmissionColor =
             new Color(0.22f, 1.0f, 0.48f, 1f) * 1.85f;
@@ -208,15 +208,39 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            return TryInstantiateModel(
+            string resolvedName = string.IsNullOrWhiteSpace(instanceName)
+                ? "Deathrun_LokiPedestal"
+                : instanceName.Trim();
+
+            GameObject go = TryInstantiateModel(
                 LokiPedestalModelId,
                 LokiPedestalTemplatePrefab,
                 LokiPedestalEmissionColor,
                 worldPos,
                 worldRot,
                 localScale ?? Vector3.one,
-                string.IsNullOrEmpty(instanceName) ? "Deathrun_LokiPedestal" : instanceName,
+                resolvedName,
                 parent);
+
+            if (go != null)
+            {
+                go.name = resolvedName;
+
+                // Subtle cool-emerald rim light so the carved horned motif, glowing emerald rune band,
+                // and +X wrought-iron pull lever read razor-sharp even in coastal catwalk shadow.
+                var rimLightObj = new GameObject("Deathrun_LokiPedestal_EmeraldRimLight");
+                rimLightObj.hideFlags = HideFlags.HideAndDontSave;
+                rimLightObj.transform.SetParent(go.transform, false);
+                rimLightObj.transform.localPosition = new Vector3(0.45f, 1.05f, 0.35f);
+                Light rimLight = rimLightObj.AddComponent<Light>();
+                rimLight.type = LightType.Point;
+                rimLight.color = new Color(0.28f, 0.95f, 0.62f);
+                rimLight.range = 2.4f;
+                rimLight.intensity = 1.15f;
+                rimLight.shadows = LightShadows.None;
+            }
+
+            return go;
         }
 
         public static string GetGlacierFloeModelId(int variantIndex)
@@ -343,9 +367,9 @@ namespace ValheimDeathrun.Arena
             fireLightObj.transform.localPosition = new Vector3(0f, 2.35f, 0f);
             Light fireLight = fireLightObj.AddComponent<Light>();
             fireLight.type = LightType.Point;
-            fireLight.color = new Color(1.0f, 0.56f, 0.18f);
-            fireLight.range = 14.0f;
-            fireLight.intensity = 2.25f;
+            fireLight.color = new Color(1.0f, 0.54f, 0.18f);
+            fireLight.range = 14.5f;
+            fireLight.intensity = 2.10f;
             fireLight.shadows = LightShadows.None;
 
             var aegisLightObj = new GameObject("Deathrun_SiegeAegisPyre_AegisLight");
@@ -356,11 +380,11 @@ namespace ValheimDeathrun.Arena
             aegisLight.type = LightType.Point;
             aegisLight.color = new Color(0.28f, 0.84f, 1.0f);
             aegisLight.range = 7.5f;
-            aegisLight.intensity = 1.05f;
+            aegisLight.intensity = 0.85f;
             aegisLight.shadows = LightShadows.None;
 
             SiegePyreFlickerLight flicker = go.AddComponent<SiegePyreFlickerLight>();
-            flicker.Initialize(fireLight, aegisLight, 2.25f, 1.05f);
+            flicker.Initialize(fireLight, aegisLight, 2.10f, 0.85f);
 
             return go;
         }
@@ -406,7 +430,9 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            var go = new GameObject(string.IsNullOrEmpty(instanceName) ? modelId : instanceName);
+            string resolvedName = string.IsNullOrWhiteSpace(instanceName) ? modelId : instanceName.Trim();
+            var go = new GameObject(resolvedName);
+            go.name = resolvedName;
             go.hideFlags = HideFlags.HideAndDontSave;
 
             if (parent != null)
@@ -511,11 +537,15 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
+            bool isGlacierFloe = IsGlacierFloeModelId(modelId);
             Texture2D albedoTex = LoadEmbeddedTexture(modelId + "_albedo.png", linear: false);
             Texture2D normalTex = LoadEmbeddedTexture(modelId + "_normal.png", linear: true);
-            Texture2D emissionTex = LoadEmbeddedTexture(modelId + "_emission.png", linear: false);
+            // Skip pure-black _emission.png GPU textures on all 5 deathrun_glacier_floe* models
+            Texture2D emissionTex = isGlacierFloe
+                ? null
+                : LoadEmbeddedTexture(modelId + "_emission.png", linear: false);
 
-            Material mat = IsGlacierFloeModelId(modelId)
+            Material mat = isGlacierFloe
                 ? BuildGlacierIceMaterial(modelId, templatePrefabName, albedoTex, normalTex, emissionTex, emissionColor)
                 : BuildClonedPieceMaterial(modelId, templatePrefabName, albedoTex, normalTex, emissionTex, emissionColor);
 
@@ -598,7 +628,7 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: linear)
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: true, linear: linear)
             {
                 name = fileName,
                 hideFlags = HideFlags.HideAndDontSave
@@ -610,9 +640,10 @@ namespace ValheimDeathrun.Arena
                 return null;
             }
 
-            tex.filterMode = FilterMode.Point;
+            tex.filterMode = FilterMode.Trilinear;
+            tex.anisoLevel = 4;
             tex.wrapMode = TextureWrapMode.Repeat;
-            tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
             return tex;
         }
 
@@ -761,17 +792,34 @@ namespace ValheimDeathrun.Arena
                 mat.SetFloat("_ValueNoise", 0f);
             }
 
-            if (emissionTex != null && mat.HasProperty("_EmissionMap"))
+            if (emissionTex != null)
             {
-                mat.SetTexture("_EmissionMap", emissionTex);
-            }
+                if (mat.HasProperty("_EmissionMap"))
+                {
+                    mat.SetTexture("_EmissionMap", emissionTex);
+                }
 
-            if (mat.HasProperty("_EmissionColor"))
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.SetColor("_EmissionColor", emissionColor);
+                }
+
+                mat.EnableKeyword("_EMISSION");
+            }
+            else
             {
-                mat.SetColor("_EmissionColor", emissionColor);
-            }
+                if (mat.HasProperty("_EmissionMap"))
+                {
+                    mat.SetTexture("_EmissionMap", null);
+                }
 
-            mat.EnableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.SetColor("_EmissionColor", Color.black);
+                }
+
+                mat.DisableKeyword("_EMISSION");
+            }
         }
 
         private static Material FindLiveValheimIceDonorMaterial()
@@ -899,17 +947,34 @@ namespace ValheimDeathrun.Arena
                 mat.SetFloat("_ValueNoise", 0f);
             }
 
-            if (emissionTex != null && mat.HasProperty("_EmissionMap"))
+            if (emissionTex != null)
             {
-                mat.SetTexture("_EmissionMap", emissionTex);
-            }
+                if (mat.HasProperty("_EmissionMap"))
+                {
+                    mat.SetTexture("_EmissionMap", emissionTex);
+                }
 
-            if (mat.HasProperty("_EmissionColor"))
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.SetColor("_EmissionColor", emissionColor);
+                }
+
+                mat.EnableKeyword("_EMISSION");
+            }
+            else
             {
-                mat.SetColor("_EmissionColor", emissionColor);
-            }
+                if (mat.HasProperty("_EmissionMap"))
+                {
+                    mat.SetTexture("_EmissionMap", null);
+                }
 
-            mat.EnableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.SetColor("_EmissionColor", Color.black);
+                }
+
+                mat.DisableKeyword("_EMISSION");
+            }
             return mat;
         }
 

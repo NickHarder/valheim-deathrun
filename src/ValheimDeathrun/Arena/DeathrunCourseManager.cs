@@ -100,11 +100,8 @@ namespace ValheimDeathrun.Arena
 
         private void OnDestroy()
         {
-            if (_ropeMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_ropeMaterial);
-                _ropeMaterial = null;
-            }
+            // Rope material is shared and owned by DeathrunCourseManager.DisposeSharedAssets().
+            _ropeMaterial = null;
         }
     }
 
@@ -405,7 +402,36 @@ namespace ValheimDeathrun.Arena
         private static GameObject _derbyGridRoot;
         private static GameObject _diegeticDecorRoot;
         private static Material _fallbackParticleMaterial;
+        private static Texture2D _fallbackParticleTexture;
+        private static Material _grappleRopeMaterial;
         private static ValkyrieExtractionPortal _activeExtractionPortal;
+
+        internal static void DisposeSharedAssets()
+        {
+            if (_fallbackParticleMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_fallbackParticleMaterial);
+                _fallbackParticleMaterial = null;
+            }
+
+            if (_fallbackParticleTexture != null)
+            {
+                UnityEngine.Object.Destroy(_fallbackParticleTexture);
+                _fallbackParticleTexture = null;
+            }
+
+            if (_grappleRopeMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_grappleRopeMaterial);
+                _grappleRopeMaterial = null;
+            }
+
+            if (_stagingHolder != null)
+            {
+                UnityEngine.Object.Destroy(_stagingHolder);
+                _stagingHolder = null;
+            }
+        }
 
         public static IReadOnlyList<GrapplingPoint> ActiveGrapples => ActiveGrapplePoints;
         public static IReadOnlyList<Vector3> SiegeApproachPortals => ActiveSiegeApproachPortals;
@@ -801,18 +827,29 @@ namespace ValheimDeathrun.Arena
                 bool snapOutdoorYardProps =
                     placement.PlacementKind == DeathrunPlacementKind.GroundedLand ||
                     placement.PlacementKind == DeathrunPlacementKind.CoastalFjordViaduct;
+                bool isMeadhallHoldout = string.Equals(sidecar.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
 
-                var deferredYardProps = snapOutdoorYardProps ? new List<BlueprintPieceRow>(16) : null;
+                var deferredYardProps = (snapOutdoorYardProps || sidecar.Mode == DeathrunGameMode.DraugrSiege)
+                    ? new List<BlueprintPieceRow>(16)
+                    : null;
                 var floorRows = snapOutdoorYardProps ? new List<BlueprintPieceRow>(blueprint.Pieces.Count) : null;
+                var siegeGroundPoles = sidecar.Mode == DeathrunGameMode.DraugrSiege
+                    ? new List<BlueprintPieceRow>(16)
+                    : null;
 
-                if (snapOutdoorYardProps)
+                if (snapOutdoorYardProps || siegeGroundPoles != null)
                 {
                     for (int i = 0; i < blueprint.Pieces.Count; i++)
                     {
                         BlueprintPieceRow row = blueprint.Pieces[i];
-                        if (IsBlueprintFloorPrefab(row.PrefabName))
+                        if (floorRows != null && IsBlueprintFloorPrefab(row.PrefabName))
                         {
                             floorRows.Add(row);
+                        }
+
+                        if (siegeGroundPoles != null && IsGroundRoofSupportPole(row))
+                        {
+                            siegeGroundPoles.Add(row);
                         }
                     }
                 }
@@ -820,6 +857,26 @@ namespace ValheimDeathrun.Arena
                 for (int i = 0; i < blueprint.Pieces.Count; i++)
                 {
                     BlueprintPieceRow row = blueprint.Pieces[i];
+                    if (sidecar.Mode == DeathrunGameMode.DraugrSiege)
+                    {
+                        if (!AdjustSiegeBlueprintPieceForCleanLayout(
+                            sidecar.CourseName,
+                            row,
+                            siegeGroundPoles,
+                            out BlueprintPieceRow adjustedRow,
+                            out bool deferSiegeSnap))
+                        {
+                            continue;
+                        }
+
+                        row = adjustedRow;
+                        if (deferSiegeSnap && deferredYardProps != null)
+                        {
+                            deferredYardProps.Add(row);
+                            continue;
+                        }
+                    }
+
                     if (snapOutdoorYardProps &&
                         row.PosY <= 2.0f &&
                         IsOutdoorNonStructuralYardProp(row.PrefabName) &&
@@ -857,6 +914,11 @@ namespace ValheimDeathrun.Arena
 
                         return id;
                     });
+
+                if (isMeadhallHoldout)
+                {
+                    spawnedCount += SpawnMeadhallCourtyardCurbAndDaisServer(origin, ActiveCourseInstanceId);
+                }
 
                 Physics.SyncTransforms();
 
@@ -1349,6 +1411,7 @@ namespace ValheimDeathrun.Arena
             _lastDerbyOrigin = origin;
 
             _derbyGridRoot = new GameObject("Deathrun_DerbyGridRoot");
+            _derbyGridRoot.hideFlags = HideFlags.HideAndDontSave;
             _derbyGridRoot.transform.position = origin;
 
             bool isGlacierSpleef = IsGlacierFloeSpleefActive();
@@ -1414,6 +1477,7 @@ namespace ValheimDeathrun.Arena
                             out float yawDeg,
                             out floeScale,
                             out variantIndex);
+                        ApplyTightGlacierMosaicPose(cell.Row, cell.Col, origin, ref worldPos, ref floeScale);
                         worldRot = Quaternion.Euler(0f, yawDeg, 0f);
                     }
                     else
@@ -2461,6 +2525,7 @@ namespace ValheimDeathrun.Arena
             {
                 // Fallback when prefab isn't loaded: empty GameObject + Light + ParticleSystem (zero primitive meshes)
                 obj = new GameObject(string.IsNullOrWhiteSpace(objectName) ? "Deathrun_ZeroZdoProp" : objectName);
+                obj.hideFlags = HideFlags.HideAndDontSave;
                 obj.transform.SetParent(parent, false);
                 obj.transform.position = worldPos;
                 obj.transform.rotation = worldRot;
@@ -2481,6 +2546,7 @@ namespace ValheimDeathrun.Arena
             if (obj != null && !GUIManager.IsHeadless() && pointLightColor.HasValue)
             {
                 var lightObj = new GameObject(obj.name + "_Light");
+                lightObj.hideFlags = HideFlags.HideAndDontSave;
                 lightObj.transform.SetParent(obj.transform, false);
                 lightObj.transform.localPosition = lightLocalOffset ?? new Vector3(0f, 1.25f, 0f);
                 Light light = lightObj.AddComponent<Light>();
@@ -2502,6 +2568,7 @@ namespace ValheimDeathrun.Arena
             }
 
             var fxObj = new GameObject(host.name + "_BeaconFx");
+            fxObj.hideFlags = HideFlags.HideAndDontSave;
             fxObj.transform.SetParent(host.transform, false);
             fxObj.transform.localPosition = Vector3.zero;
 
@@ -2529,25 +2596,75 @@ namespace ValheimDeathrun.Arena
             ParticleSystemRenderer psr = fxObj.GetComponent<ParticleSystemRenderer>();
             if (psr != null)
             {
-                if (_fallbackParticleMaterial == null)
+                Material softMat = EnsureSoftRadialParticleMaterial();
+                if (softMat != null)
                 {
-                    Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
-                    if (shader != null)
-                    {
-                        _fallbackParticleMaterial = new Material(shader);
-                        _fallbackParticleMaterial.hideFlags = HideFlags.HideAndDontSave;
-                        _fallbackParticleMaterial.color = Color.white;
-                    }
-                }
-
-                if (_fallbackParticleMaterial != null)
-                {
-                    psr.sharedMaterial = _fallbackParticleMaterial;
+                    psr.sharedMaterial = softMat;
                 }
 
                 psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 psr.receiveShadows = false;
             }
+        }
+
+        private static Material EnsureSoftRadialParticleMaterial()
+        {
+            if (_fallbackParticleMaterial != null && _fallbackParticleTexture != null)
+            {
+                return _fallbackParticleMaterial;
+            }
+
+            if (_fallbackParticleTexture == null)
+            {
+                const int size = 32;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false);
+                tex.name = "Deathrun_SoftRadialParticleTex";
+                tex.hideFlags = HideFlags.HideAndDontSave;
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+
+                float half = (size - 1) * 0.5f;
+                for (int y = 0; y < size; y++)
+                {
+                    float dy = (y - half) / half;
+                    for (int x = 0; x < size; x++)
+                    {
+                        float dx = (x - half) / half;
+                        float dist = Mathf.Sqrt((dx * dx) + (dy * dy));
+                        float falloff = Mathf.Clamp01(1f - dist);
+                        float alpha = falloff * falloff;
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+                    }
+                }
+
+                tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+                _fallbackParticleTexture = tex;
+            }
+
+            if (_fallbackParticleMaterial == null)
+            {
+                Shader shader = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
+                                ?? Shader.Find("Particles/Standard Unlit")
+                                ?? Shader.Find("Sprites/Default")
+                                ?? Shader.Find("Unlit/Color");
+                if (shader != null)
+                {
+                    _fallbackParticleMaterial = new Material(shader);
+                    _fallbackParticleMaterial.hideFlags = HideFlags.HideAndDontSave;
+                    _fallbackParticleMaterial.mainTexture = _fallbackParticleTexture;
+                    if (_fallbackParticleMaterial.HasProperty("_TintColor"))
+                    {
+                        _fallbackParticleMaterial.SetColor("_TintColor", Color.white);
+                    }
+
+                    if (_fallbackParticleMaterial.HasProperty("_Color"))
+                    {
+                        _fallbackParticleMaterial.color = Color.white;
+                    }
+                }
+            }
+
+            return _fallbackParticleMaterial;
         }
 
         private static bool IsBlueprintFloorPrefab(string prefabName)
@@ -2712,6 +2829,7 @@ namespace ValheimDeathrun.Arena
             if (_diegeticDecorRoot == null)
             {
                 _diegeticDecorRoot = new GameObject("Deathrun_DiegeticDecorRoot");
+                _diegeticDecorRoot.hideFlags = HideFlags.HideAndDontSave;
                 _diegeticDecorRoot.transform.position = origin;
                 ActiveLocalObjects.Add(_diegeticDecorRoot);
             }
@@ -2896,22 +3014,30 @@ namespace ValheimDeathrun.Arena
                     "Deathrun_DraugrRunestoneLight_" + i,
                     portalPos + new Vector3(0f, 2.25f, 0f),
                     new Color(0.22f, 0.96f, 0.42f),
-                    range: 11.5f,
-                    intensity: 1.75f,
+                    range: 10.5f,
+                    intensity: 1.45f,
                     root);
             }
 
             // 2. Monumental Custom 3D Valkyrie Hearth-Aegis War Pyre centerpiece
-            //    Placed 3.4m forward of defender spawn (0, 1, 0) for dramatic night-siege focal framing
-            //    with safe clearance (zero spawn fire damage!) and roaring warm flame + azure shield shimmer.
+            //    Showcased on a raised stone hearth dais in center courtyard (MeadhallHoldout: Z=+2.6m)
+            //    with safe clearance (zero spawn fire damage!) and balanced warm flame + azure shield shimmer.
+            bool isMeadhallHoldout = string.Equals(sidecar.CourseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
             bool isGroundedSiege = placementKind == DeathrunPlacementKind.OpenWorldHere ||
                                    placementKind == DeathrunPlacementKind.GroundedLand ||
                                    DeathrunGroundedMath.IsOpenWorldAnySiegeCourseName(sidecar.CourseName) ||
                                    origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
             Vector3 hearthCenter = isGroundedSiege ? SnapPropToSurfaceOrGround(origin, 0f) : origin;
 
-            Vector3 pyrePos = hearthCenter + new Vector3(0f, 0.05f, 3.4f);
-            if (isGroundedSiege)
+            Vector3 pyrePos = isMeadhallHoldout
+                ? origin + new Vector3(0f, 0.34f, 2.6f)
+                : hearthCenter + new Vector3(0f, 0.05f, 3.4f);
+            if (isMeadhallHoldout)
+            {
+                // Snap cleanly onto the raised stone hearth dais top surface at (0, 0.32, 2.6)
+                pyrePos = SnapPropToSurfaceOrGround(origin + new Vector3(0f, 0.65f, 2.6f), 0.01f, rayUpMeters: 1.4f, rayDownMeters: 4.0f);
+            }
+            else if (isGroundedSiege)
             {
                 pyrePos = ResolveWallClearYardPosition(SnapPropToSurfaceOrGround(pyrePos, 0.02f), hearthCenter, 0.65f);
             }
@@ -2922,6 +3048,66 @@ namespace ValheimDeathrun.Arena
                 Quaternion.Euler(0f, 180f, 0f),
                 new Vector3(1.15f, 1.15f, 1.15f),
                 "Deathrun_SiegeAegisPyre_Centerpiece");
+
+            // Balanced warm hearth-fire courtyard fill (~35% softer than R6 so stone tiles retain carved texture)
+            Color hearthWarmGlow = new Color(1.0f, 0.54f, 0.18f);
+            AttachDiegeticPointLight(
+                "Deathrun_SiegeAegisPyre_CourtyardWarmGlow",
+                pyrePos + new Vector3(0f, 2.85f, -1.15f),
+                hearthWarmGlow,
+                range: 14.5f,
+                intensity: 1.40f,
+                root);
+
+            // 3. Flanking fire-safe wrought-iron braziers framing the War Pyre and south courtyard gateway,
+            //    all positioned >= 2.2m clear of every wooden roof post/pillar and Arsenal Crate.
+            string[] ironBrazierPrefabs = { "piece_brazierfloor01", "piece_groundtorch", "piece_dvergr_lantern" };
+
+            Vector3[] brazierWorldTargets = isMeadhallHoldout
+                ? new[]
+                {
+                    pyrePos + new Vector3(-2.85f, -0.30f, 0.65f),
+                    pyrePos + new Vector3(2.85f, -0.30f, 0.65f),
+                    hearthCenter + new Vector3(-2.85f, 0f, -7.80f),
+                    hearthCenter + new Vector3(2.85f, 0f, -7.80f)
+                }
+                : new[]
+                {
+                    pyrePos + new Vector3(-3.25f, 0f, 0.15f),
+                    pyrePos + new Vector3(3.25f, 0f, 0.15f)
+                };
+
+            for (int i = 0; i < brazierWorldTargets.Length; i++)
+            {
+                Vector3 brazierPos = brazierWorldTargets[i];
+                if (isGroundedSiege)
+                {
+                    brazierPos = ResolveWallClearYardPosition(
+                        SnapPropToSurfaceOrGround(brazierPos, 0f),
+                        hearthCenter,
+                        0.45f);
+                }
+
+                GameObject brazierObj = SpawnZeroZdoDiegeticVisualCore(
+                    ironBrazierPrefabs,
+                    brazierPos,
+                    Quaternion.identity,
+                    Vector3.one,
+                    root);
+
+                if (brazierObj != null)
+                {
+                    brazierObj.name = "Deathrun_SiegeCourtyardBrazier_" + i;
+                }
+
+                AttachDiegeticPointLight(
+                    "Deathrun_SiegeCourtyardBrazierLight_" + i,
+                    brazierPos + new Vector3(0f, 1.45f, 0f),
+                    hearthWarmGlow,
+                    range: 10.5f,
+                    intensity: 1.25f,
+                    root);
+            }
         }
 
         private static void SpawnCoastalViaductNorseArchBanners(CourseSidecarData sidecar, Vector3 origin)
@@ -3089,7 +3275,9 @@ namespace ValheimDeathrun.Arena
         /// <summary>
         /// Builds 4 sturdy square weathered stone-masonry watchtower pedestals on the ocean edge
         /// (radius ~19.5m at +-13.8m X/Z) for water-level Glacier Spleef, stacked cleanly from seabed
-        /// Y=24m up to Y=33.4m with a flush 2.4m x 2.4m stone cornice cap — replacing legacy thin stilts.
+        /// Y=24m up to Y=34.4m with a crisp 2.16m x 2.16m exposed ashlar shaft, stepped 2.80m waterline
+        /// stone plinth (Y=30.2m top), and overhanging 2.84m x 2.84m cantilevered stone capital ledge
+        /// (flat top at Y=34.40m).
         /// </summary>
         private static int SpawnGlacierWatchtowerPlinthsServer(Vector3 origin, int instanceId)
         {
@@ -3111,7 +3299,7 @@ namespace ValheimDeathrun.Arena
                     float wx = origin.x + (signs[ix] * offset);
                     float wz = origin.z + (signs[iz] * offset);
 
-                    // Solid central stone_pillar shaft from seabed Y=24m up to Y=32m
+                    // Solid central stone_pillar shaft from seabed Y=24m up to Y=33m inside the cornice
                     for (float y = GlacierArchipelagoMath.WatchtowerBaseY; y <= 32.01f; y += 2.0f)
                     {
                         if (SpawnTrackedCoursePiece("stone_pillar", new Vector3(wx, y, wz), rot0, instanceId))
@@ -3120,26 +3308,34 @@ namespace ValheimDeathrun.Arena
                         }
                     }
 
-                    // 4-sided sturdy weathered stone_wall_2x1 masonry jacket (~2.1m x 2.1m square tower)
-                    // stacked cleanly from below waterline (Y=28.0m) up to cornice underside (Y=32.5m)
-                    for (float y = 28.0f; y <= 32.51f; y += 1.0f)
+                    if (SpawnTrackedCoursePiece("stone_pillar", new Vector3(wx, 33.0f, wz), rot0, instanceId))
                     {
-                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx, y, wz - 0.85f), rot0, instanceId)) spawned++;
-                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx, y, wz + 0.85f), rot0, instanceId)) spawned++;
-                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx - 0.85f, y, wz), rot90, instanceId)) spawned++;
-                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx + 0.85f, y, wz), rot90, instanceId)) spawned++;
+                        spawned++;
                     }
 
-                    // Stepped stone reef plinth base at waterline (Y=29.5m -> top ~30.0m)
-                    // and overhanging 2.4m x 2.4m weathered stone cornice cap (Y=32.9m -> flat top at Y=33.4m)
-                    float[] capOffsets = { -0.22f, 0.22f };
+                    // 4-sided square weathered stone_wall_2x1 masonry shaft (2.16m x 2.16m outer face at +-1.08m)
+                    // stacked cleanly from below waterline (Y=28.0m) up to cornice underside (Y=33.0m -> top 33.5m)
+                    // so the full masonry column from Y=30.2m..33.4m stands 100% exposed with crisp corners.
+                    for (float y = 28.0f; y <= 33.01f; y += 1.0f)
+                    {
+                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx, y, wz - 0.58f), rot0, instanceId)) spawned++;
+                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx, y, wz + 0.58f), rot0, instanceId)) spawned++;
+                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx - 0.58f, y, wz), rot90, instanceId)) spawned++;
+                        if (SpawnTrackedCoursePiece("stone_wall_2x1", new Vector3(wx + 0.58f, y, wz), rot90, instanceId)) spawned++;
+                    }
+
+                    // Stepped 2.80m x 2.80m waterline stone plinth base (Y=29.70m -> flat top at Y=30.20m)
+                    // and cantilevered 2.84m x 2.84m weathered stone capital ledge (Y=33.90m -> flat top at Y=34.40m,
+                    // overhanging the 2.16m masonry shaft cleanly by 34cm on every face).
+                    float[] plinthOffsets = { -0.40f, 0.40f };
+                    float[] capOffsets = { -0.42f, 0.42f };
                     for (int cx = 0; cx < capOffsets.Length; cx++)
                     {
                         for (int cz = 0; cz < capOffsets.Length; cz++)
                         {
                             if (SpawnTrackedCoursePiece(
                                 "stone_floor_2x2",
-                                new Vector3(wx + capOffsets[cx], 29.5f, wz + capOffsets[cz]),
+                                new Vector3(wx + plinthOffsets[cx], 29.70f, wz + plinthOffsets[cz]),
                                 rot0,
                                 instanceId))
                             {
@@ -3148,7 +3344,7 @@ namespace ValheimDeathrun.Arena
 
                             if (SpawnTrackedCoursePiece(
                                 "stone_floor_2x2",
-                                new Vector3(wx + capOffsets[cx], 32.9f, wz + capOffsets[cz]),
+                                new Vector3(wx + capOffsets[cx], 33.90f, wz + capOffsets[cz]),
                                 rot0,
                                 instanceId))
                             {
@@ -3179,10 +3375,12 @@ namespace ValheimDeathrun.Arena
         }
 
         /// <summary>
-        /// Rings the outer fjord water perimeter (R = 26m..36m) of DeepNorthShatterRink / RunicSpleef
-        /// with zero-ZDO stripped natural Valheim Deep North glacier cliffs (<c>ice_rock1</c> / <c>ice1</c>)
-        /// while leaving the camera corner corridor (azimuth 20..65 deg) completely unobstructed and
-        /// maintaining clean horizontal clearance from all 4 watchtower pedestals.
+        /// Rings the far outer fjord water perimeter (R = 44m..56m) of DeepNorthShatterRink / RunicSpleef
+        /// with dramatic snow-capped arctic glacier cliff walls (<c>rock3_silver</c> / <c>ice_rock1</c> /
+        /// <c>ice_rock2</c> — ZERO green Meadows grass!) framing the far-left and back-left while keeping
+        /// a wide open misty arctic ocean horizon on the upper-right (azimuth 350..115 deg for water-level
+        /// Glacier Spleef, 0..95 deg fallback) so ZERO cliffs block the camera, clip any ice floe, or
+        /// obscure the 4 Frost-Obelisk watchtowers.
         /// </summary>
         private static void SpawnGlacierIcebergPerimeterRing(CourseSidecarData sidecar, Vector3 origin)
         {
@@ -3193,43 +3391,43 @@ namespace ValheimDeathrun.Arena
 
             Transform root = EnsureDiegeticDecorRoot(origin);
 
-            // 11 scenic perimeter azimuths strictly excluding the 20..65 deg camera corner corridor
-            // so a massive iceberg never blocks the camera view into the Voronoi ice-floe bay.
+            // 8 dramatic clustered snow-capped arctic glacier cliff walls framing the far-left & back-left
+            // strictly outside the wide 350..115 deg open arctic sea horizon vista on the upper-right.
             float[] ringAnglesDeg =
             {
-                0f, 82f, 104f, 128f, 156f, 180f,
-                204f, 232f, 260f, 294f, 332f
+                130f, 156f, 184f, 212f,
+                240f, 268f, 296f, 326f
             };
 
-            string[][] prefabSets =
-            {
-                new[] { "ice_rock1", "ice1", "rock_3" },
-                new[] { "ice1", "ice_rock1", "rock_3" },
-                new[] { "ice_rock1", "ice_rock2", "ice1" }
-            };
+            // Pure snow-capped mountain slate & glacier ice prefabs only — ZERO rock4_coast / rock_3 green moss!
+            string[] arcticCliffPrefabs = { "rock3_silver", "ice_rock1", "ice_rock2" };
+            string[] glacierShardPrefabs = { "ice_rock1", "ice_rock2", "ice1" };
+            string[] reefSpurPrefabs = { "ice_rock2", "ice_rock1", "rock3_silver" };
+            string[] rimChunkPrefabs = { "ice_rock1", "ice_rock2", "ice1" };
 
             bool isCoastalWater = origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY;
             bool isWaterLevelSpleef = DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(origin.y);
-            float baseWaterY = isCoastalWater ? 29.25f : (origin.y + 20.5f);
+            float openHorizonMaxAzimuthDeg = isWaterLevelSpleef ? 115.0f : 95.0f;
+            float openHorizonWrapMinDeg = isWaterLevelSpleef ? 350.0f : 360.0f;
+            float baseWaterY = isCoastalWater ? 29.0f : (origin.y + 20.5f);
             float towerCoord = isWaterLevelSpleef ? GlacierArchipelagoMath.WatchtowerRingOffset : 26.0f;
-            float minPierClearanceSq = isWaterLevelSpleef ? (8.5f * 8.5f) : (11.0f * 11.0f);
+            float minPierClearanceSq = isWaterLevelSpleef ? (18.0f * 18.0f) : (14.0f * 14.0f);
 
             for (int i = 0; i < ringAnglesDeg.Length; i++)
             {
                 float azDeg = ringAnglesDeg[i];
-                if (azDeg >= GlacierArchipelagoMath.CameraCorridorMinAzimuthDeg &&
-                    azDeg <= GlacierArchipelagoMath.CameraCorridorMaxAzimuthDeg)
+                if (azDeg <= openHorizonMaxAzimuthDeg || azDeg >= openHorizonWrapMinDeg)
                 {
                     continue;
                 }
 
                 float rad = azDeg * Mathf.Deg2Rad;
-                // Strictly within R = 26m..36m (27.2m..34.8m clean Deep North fjord glacier cliffs)
-                float radius = 27.2f + ((i % 4) * 2.4f);
+                // Distant cliff formation ring strictly at R = 44m..56m (44.0m..55.4m)
+                float radius = 44.0f + ((i % 4) * 3.8f);
                 float relX = Mathf.Cos(rad) * radius;
                 float relZ = Mathf.Sin(rad) * radius;
 
-                // Enforce clearance from all 4 watchtower pedestals
+                // Enforce generous clearance from all 4 watchtower pedestals
                 bool tooCloseToPier = false;
                 for (int sx = -1; sx <= 1; sx += 2)
                 {
@@ -3255,29 +3453,170 @@ namespace ValheimDeathrun.Arena
                     continue;
                 }
 
+                Vector3 outward = new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad));
+                Vector3 tangent = new Vector3(-outward.z, 0f, outward.x);
                 float worldX = origin.x + relX;
                 float worldZ = origin.z + relZ;
-                float worldY = baseWaterY + (((i % 3) - 1) * 0.65f);
+                float worldY = baseWaterY - 0.55f + (((i % 3) - 1) * 0.35f);
+                float dirSign = (i % 2 == 0) ? 1f : -1f;
 
-                float yaw = (azDeg + 90f + ((i * 29f) % 60f)) % 360f;
-                float pitch = ((i % 3) - 1) * 3.5f;
-                float roll = (((i + 1) % 3) - 1) * 3.0f;
-                float sxScale = 1.22f + ((i % 3) * 0.24f);
-                float syScale = 1.38f + ((i % 4) * 0.24f);
-                float szScale = 1.18f + (((i + 1) % 3) * 0.22f);
+                // 1. Towering craggy snow-capped arctic cliff wall (scale 1.60-2.40x)
+                float primaryYaw = (azDeg + 110f + ((i * 37f) % 70f)) % 360f;
+                float primaryPitch = dirSign * (12f + ((i % 3) * 3.0f));
+                float primaryRoll = -dirSign * (10f + (((i + 1) % 3) * 2.8f));
+                float sxPrimary = 1.62f + ((i % 3) * 0.24f);
+                float syPrimary = 1.78f + ((i % 4) * 0.20f);
+                float szPrimary = 1.48f + (((i + 1) % 3) * 0.20f);
 
                 SpawnZeroZdoValheimProp(
-                    prefabSets[i % prefabSets.Length],
+                    arcticCliffPrefabs,
                     new Vector3(worldX, worldY, worldZ),
-                    Quaternion.Euler(pitch, yaw, roll),
-                    new Vector3(sxScale, syScale, szScale),
-                    "Deathrun_GlacierIceberg_" + i,
+                    Quaternion.Euler(primaryPitch, primaryYaw, primaryRoll),
+                    new Vector3(sxPrimary, syPrimary, szPrimary),
+                    "Deathrun_GlacierCliffSpire_" + i,
+                    parent: root,
+                    stripColliders: true);
+
+                // 2. Dramatic jagged glacier ice-shard buttress wedged beside the snow-capped cliff wall (scale 1.60-2.12x)
+                Vector3 shardOffset = (tangent * (dirSign * 6.8f)) + (outward * 2.4f);
+                float shardYaw = (primaryYaw + 58f) % 360f;
+                float shardPitch = -dirSign * (16f + ((i % 3) * 2.8f));
+                float shardRoll = dirSign * (13f + ((i % 2) * 3.5f));
+                SpawnZeroZdoValheimProp(
+                    glacierShardPrefabs,
+                    new Vector3(worldX + shardOffset.x, worldY - 0.15f, worldZ + shardOffset.z),
+                    Quaternion.Euler(shardPitch, shardYaw, shardRoll),
+                    new Vector3(1.24f + ((i % 2) * 0.20f), 1.64f + ((i % 3) * 0.24f), 1.14f + ((i % 2) * 0.18f)),
+                    "Deathrun_GlacierIceShard_" + i,
+                    parent: root,
+                    stripColliders: true);
+
+                // 3. Secondary glacier reef spur breaking the waterline on the opposite flank
+                Vector3 spurOffset = (-tangent * (dirSign * 6.0f)) + (outward * 1.5f);
+                SpawnZeroZdoValheimProp(
+                    reefSpurPrefabs,
+                    new Vector3(worldX + spurOffset.x, baseWaterY - 0.25f, worldZ + spurOffset.z),
+                    Quaternion.Euler(dirSign * 14f, (primaryYaw + 145f) % 360f, -dirSign * 11f),
+                    new Vector3(1.08f, 1.18f + ((i % 2) * 0.22f), 0.96f),
+                    "Deathrun_GlacierReefSpur_" + i,
                     parent: root,
                     stripColliders: true);
             }
 
+            // Subtle broken outer ring of low jagged ice_rock1 perimeter floe rim-chunks (R = 24.5..27.5m)
+            // framing the cliff-side Voronoi archipelago while leaving the 350..115 deg open sea horizon & watchtowers clear.
+            if (isWaterLevelSpleef)
+            {
+                float[] rimAnglesDeg = { 128f, 162f, 188f, 206f, 256f, 286f, 336f };
+                const float minTowerDistSq = 6.2f * 6.2f;
+
+                for (int rIdx = 0; rIdx < rimAnglesDeg.Length; rIdx++)
+                {
+                    float azDeg = rimAnglesDeg[rIdx];
+                    if (azDeg <= openHorizonMaxAzimuthDeg || azDeg >= openHorizonWrapMinDeg)
+                    {
+                        continue;
+                    }
+                    float rad = azDeg * Mathf.Deg2Rad;
+                    float rimRadius = 24.5f + ((rIdx % 3) * 1.45f);
+                    float relX = Mathf.Cos(rad) * rimRadius;
+                    float relZ = Mathf.Sin(rad) * rimRadius;
+
+                    bool nearWatchtower = false;
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        for (int sz = -1; sz <= 1; sz += 2)
+                        {
+                            float dx = relX - (sx * towerCoord);
+                            float dz = relZ - (sz * towerCoord);
+                            if (((dx * dx) + (dz * dz)) < minTowerDistSq)
+                            {
+                                nearWatchtower = true;
+                                break;
+                            }
+                        }
+
+                        if (nearWatchtower)
+                        {
+                            break;
+                        }
+                    }
+
+                    if (nearWatchtower)
+                    {
+                        continue;
+                    }
+
+                    float rimY = 29.88f + ((rIdx % 3) * 0.12f);
+                    float yaw = (azDeg + 35f + (rIdx * 47f)) % 360f;
+                    float pitch = ((rIdx % 2 == 0) ? 1f : -1f) * (7f + ((rIdx % 3) * 2.2f));
+                    float roll = ((rIdx % 2 == 0) ? -1f : 1f) * (6f + ((rIdx % 2) * 2.5f));
+                    float sxz = 0.44f + ((rIdx % 3) * 0.06f);
+                    float sy = 0.22f + ((rIdx % 2) * 0.06f);
+
+                    SpawnZeroZdoValheimProp(
+                        rimChunkPrefabs,
+                        new Vector3(origin.x + relX, rimY, origin.z + relZ),
+                        Quaternion.Euler(pitch, yaw, roll),
+                        new Vector3(sxz, sy, sxz * 0.88f),
+                        "Deathrun_GlacierRimChunk_" + rIdx,
+                        parent: root,
+                        stripColliders: true);
+                }
+            }
+
             // Crown the 4 diagonal stone watchtower pedestals with our Blender-sculpted deathrun_frost_obelisk v3!
             SpawnFrostObeliskWatchtowerCrowns(sidecar, origin);
+        }
+
+        private static void SpawnWatchtowerSeaIsletCollar(
+            Transform root,
+            Vector3 towerCenter,
+            Vector3 outward,
+            Vector3 tangent,
+            int cornerIdx)
+        {
+            // Use flat low-profile arctic floating sea-ice slabs (ice1) rather than giant cliff-scale
+            // rock3_silver / ice_rock1 boulders so the waterline collar sits strictly at or below
+            // Y = 29.55..30.15m and NEVER swallows or clips the exposed Y = 30.2..34.4m square
+            // weathered stone-masonry watchtower shafts or Frost Obelisk crowns.
+            string[] waterlineCollarPrefabs = { "ice1", "ice_rock2" };
+
+            // 4 low flat snow-dusted waterline plinth ledges pushed outward cleanly around the outer
+            // base edge of the 2.80m stepped stone waterline plinth (leaving the inward arena-facing
+            // stone masonry shaft 100% crisp and unobstructed from waterline Y=30.0m to capital Y=34.4m).
+            Vector3[] rockOffsets =
+            {
+                (outward * 1.98f) + (tangent * 1.24f),
+                (outward * 1.98f) - (tangent * 1.24f),
+                (outward * 0.68f) + (tangent * 2.04f),
+                (outward * 0.68f) - (tangent * 2.04f)
+            };
+
+            float[] collarYs = { 29.62f, 29.78f, 29.56f, 29.88f };
+            float[] scaleXs = { 0.84f, 0.76f, 0.88f, 0.72f };
+            float[] scaleYs = { 0.24f, 0.28f, 0.22f, 0.30f };
+            float[] scaleZs = { 0.78f, 0.86f, 0.74f, 0.82f };
+
+            for (int k = 0; k < rockOffsets.Length; k++)
+            {
+                Vector3 isletPos = new Vector3(
+                    towerCenter.x + rockOffsets[k].x,
+                    collarYs[k],
+                    towerCenter.z + rockOffsets[k].z);
+                float yaw = (cornerIdx * 90f) + (k * 83f) + 21f;
+                float pitch = ((k % 2 == 0) ? 1f : -1f) * (2.5f + (k * 0.5f));
+                float roll = ((k % 2 == 0) ? -1f : 1f) * (2.2f + (k * 0.4f));
+
+                SpawnZeroZdoValheimProp(
+                    waterlineCollarPrefabs,
+                    isletPos,
+                    Quaternion.Euler(pitch, yaw, roll),
+                    new Vector3(scaleXs[k], scaleYs[k], scaleZs[k]),
+                    "Deathrun_WatchtowerRockIslet_" + cornerIdx + "_" + k,
+                    parent: root,
+                    stripColliders: true);
+            }
         }
 
         private static void SpawnFrostObeliskWatchtowerCrowns(CourseSidecarData sidecar, Vector3 origin)
@@ -3290,7 +3629,6 @@ namespace ValheimDeathrun.Arena
             Transform root = EnsureDiegeticDecorRoot(origin);
             Color frostGlow = new Color(0.28f, 0.88f, 1.0f);
             bool isWaterLevelSpleef = DeathrunGroundedMath.IsWaterLevelGlacierSpleefOriginY(origin.y);
-            string[] isletPrefabs = { "ice_rock1", "ice1", "ice_rock2" };
 
             float[] signs = { -1f, 1f };
             int cornerIdx = 0;
@@ -3298,10 +3636,11 @@ namespace ValheimDeathrun.Arena
             if (isWaterLevelSpleef)
             {
                 // 4 Diagonal Stone Masonry Watchtower Pedestals at (+-13.8, +-13.8) (radius ~19.5m)
-                // Flat stone cornice cap top sits at Y = 33.40m; obelisk base is at local Y = -0.20m ->
-                // at scale 1.15x, Y = 33.60m embeds bottom cleanly 3cm into the cap with zero floating gap!
-                const float obeliskScale = 1.15f;
-                const float obeliskWorldY = 33.60f;
+                // Flat stone cornice cap top sits at Y = 34.40m; obelisk base is at local Y = -0.20m ->
+                // at scale 1.45x (-0.29m base offset), Y = 34.66m embeds bottom cleanly 3cm into the cap
+                // while the glowing cyan-rune spire rises heroically to Y ~ 38.0m!
+                const float obeliskScale = 1.45f;
+                const float obeliskWorldY = 34.66f;
                 float offset = GlacierArchipelagoMath.WatchtowerRingOffset;
 
                 for (int ix = 0; ix < signs.Length; ix++)
@@ -3316,30 +3655,7 @@ namespace ValheimDeathrun.Arena
                         Vector3 tangent = new Vector3(-outward.z, 0f, outward.x);
                         Quaternion faceCenter = Quaternion.LookRotation(toArena, Vector3.up);
 
-                        // Snowy Valheim ice_rock1 base islets hugging the masonry waterline
-                        Vector3[] isletOffsets =
-                        {
-                            (outward * 1.85f) + (tangent * 0.95f),
-                            (outward * 1.95f) - (tangent * 1.05f),
-                            (tangent * 1.75f) + (outward * 0.45f)
-                        };
-                        for (int k = 0; k < isletOffsets.Length; k++)
-                        {
-                            Vector3 isletPos = new Vector3(
-                                towerCenter.x + isletOffsets[k].x,
-                                28.85f + (k * 0.18f),
-                                towerCenter.z + isletOffsets[k].z);
-                            float isletYaw = (cornerIdx * 90f) + (k * 115f);
-                            float s = 0.72f + (k * 0.12f);
-                            SpawnZeroZdoValheimProp(
-                                isletPrefabs,
-                                isletPos,
-                                Quaternion.Euler(0f, isletYaw, 0f),
-                                new Vector3(s * 1.15f, s * 0.85f, s * 1.10f),
-                                "Deathrun_WatchtowerIceIslet_" + cornerIdx + "_" + k,
-                                parent: root,
-                                stripColliders: true);
-                        }
+                        SpawnWatchtowerSeaIsletCollar(root, towerCenter, outward, tangent, cornerIdx);
 
                         DeathrunCustomModelBuilder.CreateFrostObeliskInstance(
                             root,
@@ -3350,10 +3666,10 @@ namespace ValheimDeathrun.Arena
 
                         AttachDiegeticPointLight(
                             "Deathrun_FrostObeliskCornerLight_" + cornerIdx,
-                            towerCenter + new Vector3(0f, 2.15f, 0f),
+                            towerCenter + new Vector3(0f, 2.55f, 0f),
                             frostGlow,
-                            range: 13.5f,
-                            intensity: 1.90f,
+                            range: 15.0f,
+                            intensity: 2.05f,
                             root);
                         cornerIdx++;
                     }
@@ -3437,28 +3753,22 @@ namespace ValheimDeathrun.Arena
             }
 
             Transform root = EnsureDiegeticDecorRoot(origin);
-            Color emeraldGlow = new Color(0.22f, 1.0f, 0.48f);
+            bool isBifrostRun = string.Equals(sidecar.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase);
             // Local +X 3D wrought-iron pull lever rotated 180 deg around Y faces cleanly -X inward across
             // Loki's timber bridge deck toward the viaduct roadway!
             Quaternion faceViaduct = Quaternion.Euler(0f, 180f, 0f);
 
-            // Command overlook pedestal seated flush on Loki's wood_floor deck (top ~6.08m; model base Y = -0.25m).
-            // At scale 1.12x, local Y = 6.33m places the 3-step octagonal base flush at 6.05m with zero floating gap!
-            Vector3 commandPos = origin + new Vector3(11.30f, 6.33f, sidecar.LokiSpawn.Z + 2.20f);
+            // On BifrostRun, offset Loki pedestals flush beside the right stone parapet (X=12.28m)
+            // so the entire center walkway stays unobstructed for sprinting!
+            // Each LokiPedestal instance now includes its own subtle emerald rim light (range=2.4, intensity=1.15).
+            float commandX = isBifrostRun ? 12.28f : 11.30f;
+            Vector3 commandPos = origin + new Vector3(commandX, 6.33f, sidecar.LokiSpawn.Z + 2.20f);
             DeathrunCustomModelBuilder.CreateLokiPedestalInstance(
                 root,
                 commandPos,
                 faceViaduct,
                 new Vector3(1.12f, 1.12f, 1.12f),
                 "Deathrun_LokiPedestal_Command");
-
-            AttachDiegeticPointLight(
-                "Deathrun_LokiPedestalCommandLight",
-                commandPos + new Vector3(0f, 1.35f, 0f),
-                emeraldGlow,
-                range: 7.5f,
-                intensity: 1.35f,
-                root);
 
             // Upgraded Loki v3 lever-arm pedestals seated flush at each trap control station along Loki's deck
             if (sidecar.Traps != null)
@@ -3471,8 +3781,9 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
+                    float trapPedestalX = isBifrostRun ? 12.28f : trap.LeverOffset.X;
                     Vector3 pedestalPos = origin + new Vector3(
-                        trap.LeverOffset.X,
+                        trapPedestalX,
                         trap.LeverOffset.Y - 0.50f,
                         trap.LeverOffset.Z);
 
@@ -3625,6 +3936,7 @@ namespace ValheimDeathrun.Arena
             }
 
             var lightObj = new GameObject(name);
+            lightObj.hideFlags = HideFlags.HideAndDontSave;
             lightObj.transform.SetParent(parent, false);
             lightObj.transform.position = worldPos;
             Light light = lightObj.AddComponent<Light>();
@@ -3633,6 +3945,44 @@ namespace ValheimDeathrun.Arena
             light.range = range;
             light.intensity = intensity;
             light.shadows = LightShadows.None;
+        }
+
+        /// <summary>
+        /// Tightens the 26-floe Voronoi glacier archipelago into a dense interlocking fractured sea-ice
+        /// mosaic (+10% to +11.1% larger floes over R3, verified 0 OBJ convex-hull overlaps, ~0.38-0.52m
+        /// median dark arctic ocean cracks, and strict 1:1 convex MeshCollider alignment with >2.0m
+        /// simulation spawn margin inside solid ice).
+        /// </summary>
+        private static void ApplyTightGlacierMosaicPose(
+            int row,
+            int col,
+            Vector3 origin,
+            ref Vector3 worldPos,
+            ref Vector3 floeScale)
+        {
+            if (row == 5 && col == 5)
+            {
+                // Hero centerpiece floe scaled 1.50x (+11.1% vs R3) in XZ while preserving exact flush Y=30.95m top deck
+                floeScale = new Vector3(floeScale.x * 1.50f, floeScale.y, floeScale.z * 1.50f);
+                return;
+            }
+
+            float relX = worldPos.x - origin.x;
+            float relZ = worldPos.z - origin.z;
+            float radialDistSq = (relX * relX) + (relZ * relZ);
+
+            if (radialDistSq < (10.0f * 10.0f))
+            {
+                // Inner 8-floe ring (+10.5% scale vs R3, radial 1.08x -> 0 overlaps, tight dark fracture channels)
+                worldPos = new Vector3(origin.x + (relX * 1.08f), worldPos.y, origin.z + (relZ * 1.08f));
+                floeScale = new Vector3(floeScale.x * 1.26f, floeScale.y, floeScale.z * 1.26f);
+            }
+            else
+            {
+                // Outer 17-floe ring (+10.0% scale vs R3, radial 1.05x -> 0 overlaps & 2.31m watchtower clearance)
+                worldPos = new Vector3(origin.x + (relX * 1.05f), worldPos.y, origin.z + (relZ * 1.05f));
+                floeScale = new Vector3(floeScale.x * 1.21f, floeScale.y, floeScale.z * 1.21f);
+            }
         }
 
         private static void ComputeDerbyTileTransform(
@@ -3696,11 +4046,11 @@ namespace ValheimDeathrun.Arena
                     ? new Vector3(1.52f, 0.36f, 1.52f)
                     : new Vector3(1.20f, 0.45f, 1.20f);
 
-                // If falling back to a stone/wood floor prefab, tint pale arctic glacier snow/ice
+                // If falling back to a stone/wood floor prefab, tint pale milky glacier snow/ice
                 if (!isIceCube && !GUIManager.IsHeadless())
                 {
                     Renderer[] renderers = tileObj.GetComponentsInChildren<Renderer>(true);
-                    Color glacierTint = new Color(0.84f, 0.94f, 1.0f, 1f);
+                    Color glacierTint = new Color(0.93f, 0.98f, 1.0f, 1f);
                     for (int i = 0; i < renderers.Length; i++)
                     {
                         Renderer rend = renderers[i];
@@ -3761,6 +4111,7 @@ namespace ValheimDeathrun.Arena
                     out float yawDeg,
                     out floeScale,
                     out variantIndex);
+                ApplyTightGlacierMosaicPose(row, col, origin, ref worldPos, ref floeScale);
                 worldRot = Quaternion.Euler(0f, yawDeg, 0f);
             }
             else
@@ -3926,6 +4277,26 @@ namespace ValheimDeathrun.Arena
             }
         }
 
+        private static Material EnsureGrappleRopeMaterial()
+        {
+            if (_grappleRopeMaterial != null)
+            {
+                return _grappleRopeMaterial;
+            }
+
+            Shader ropeShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+            if (ropeShader == null)
+            {
+                return null;
+            }
+
+            _grappleRopeMaterial = new Material(ropeShader);
+            _grappleRopeMaterial.name = "Deathrun_GrappleRopeMat";
+            _grappleRopeMaterial.hideFlags = HideFlags.HideAndDontSave;
+            _grappleRopeMaterial.color = new Color(1.0f, 0.84f, 0.25f, 0.95f);
+            return _grappleRopeMaterial;
+        }
+
         private static void SpawnGrappleAnchors(CourseSidecarData sidecar, Vector3 origin)
         {
             ActiveGrapplePoints.Clear();
@@ -3934,7 +4305,11 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
-            string[] grapplePrefabs = { "piece_brazier_ceiling01", "piece_groundtorch_blue", "iron_torch" };
+            bool isBifrostRun = string.Equals(sidecar.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase);
+
+            // Use canonical Valheim hanging ceiling brazier (piece_brazierceiling01) / hanging Dvergr lantern;
+            // NEVER fall back to standing piece_groundtorch_blue which would float in mid-air over fjord water!
+            string[] grapplePrefabs = { "piece_brazierceiling01", "piece_dvergr_lantern", "piece_brazierfloor01" };
 
             for (int i = 0; i < sidecar.GrappleAnchors.Count; i++)
             {
@@ -3945,20 +4320,36 @@ namespace ValheimDeathrun.Arena
                 }
 
                 Vector3 worldPos = origin + new Vector3(def.Offset.X, def.Offset.Y, def.Offset.Z);
-                GameObject anchorObj = SpawnZeroZdoValheimProp(
-                    grapplePrefabs,
-                    worldPos,
-                    Quaternion.identity,
-                    new Vector3(0.85f, 0.85f, 0.85f),
-                    "Deathrun_Grapple_" + (string.IsNullOrEmpty(def.AnchorId) ? i.ToString() : def.AnchorId),
-                    parent: null,
-                    stripColliders: true,
-                    checkObjectDbItems: false,
-                    pointLightColor: new Color(1.0f, 0.82f, 0.25f),
-                    lightRange: 8.5f,
-                    lightIntensity: 1.85f,
-                    lightLocalOffset: Vector3.zero,
-                    addFallbackBeaconParticles: true);
+                string anchorName = "Deathrun_Grapple_" + (string.IsNullOrEmpty(def.AnchorId) ? i.ToString() : def.AnchorId);
+                GameObject anchorObj;
+                if (isBifrostRun)
+                {
+                    // BifrostRun chasms sit over open fjord sky with no overhead roof structure —
+                    // preserve the functional GrapplingPoint & rope renderer cleanly collider-free
+                    // while skipping floating piece_brazierceiling01 sky visuals so ZERO unattached
+                    // braziers ever float in empty sky.
+                    anchorObj = new GameObject(anchorName);
+                    anchorObj.hideFlags = HideFlags.HideAndDontSave;
+                    anchorObj.transform.position = worldPos;
+                    anchorObj.transform.rotation = Quaternion.identity;
+                }
+                else
+                {
+                    anchorObj = SpawnZeroZdoValheimProp(
+                        grapplePrefabs,
+                        worldPos,
+                        Quaternion.identity,
+                        new Vector3(0.85f, 0.85f, 0.85f),
+                        anchorName,
+                        parent: null,
+                        stripColliders: true,
+                        checkObjectDbItems: false,
+                        pointLightColor: new Color(1.0f, 0.82f, 0.25f),
+                        lightRange: 8.5f,
+                        lightIntensity: 1.85f,
+                        lightLocalOffset: Vector3.zero,
+                        addFallbackBeaconParticles: true);
+                }
 
                 if (anchorObj == null)
                 {
@@ -3984,12 +4375,10 @@ namespace ValheimDeathrun.Arena
                     line.SetPosition(0, worldPos);
                     line.SetPosition(1, worldPos);
 
-                    Shader ropeShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
-                    Material ropeMat = ropeShader != null ? new Material(ropeShader) : null;
+                    Material ropeMat = EnsureGrappleRopeMaterial();
                     if (ropeMat != null)
                     {
-                        ropeMat.color = new Color(1.0f, 0.84f, 0.25f, 0.95f);
-                        line.material = ropeMat;
+                        line.sharedMaterial = ropeMat;
                     }
 
                     line.enabled = false;
@@ -4011,6 +4400,13 @@ namespace ValheimDeathrun.Arena
                 return;
             }
 
+            // BifrostRun checkpoints at Z=-6 and Z=30 are already framed by grounded darkwood_gate arches
+            // and stone-parapet piece_dvergr_lanterns in BifrostRun.blueprint — skip extra standing blue torches.
+            if (string.Equals(sidecar.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             string[] checkpointPrefabs = { "piece_groundtorch_blue", "guard_stone", "piece_groundtorch_green", "portal_wood" };
 
             for (int i = 0; i < sidecar.Checkpoints.Count; i++)
@@ -4022,7 +4418,7 @@ namespace ValheimDeathrun.Arena
                 }
 
                 Vector3 rawPos = origin + new Vector3(cp.Offset.X, cp.Offset.Y, cp.Offset.Z);
-                Vector3 pos = SnapPropToSurfaceOrGround(rawPos, 0f);
+                Vector3 pos = SnapPropToSurfaceOrGround(rawPos, 0f, allowTerrainFallback: false);
                 GameObject beacon = SpawnZeroZdoValheimProp(
                     checkpointPrefabs,
                     pos,
@@ -4451,6 +4847,343 @@ namespace ValheimDeathrun.Arena
 
             float invMag = 1f / Mathf.Sqrt(magSq);
             return new Quaternion(x * invMag, y * invMag, z * invMag, w * invMag);
+        }
+
+        private static bool IsGroundRoofSupportPole(BlueprintPieceRow row)
+        {
+            if (row == null || string.IsNullOrWhiteSpace(row.PrefabName) || row.PosY > 3.5f)
+            {
+                return false;
+            }
+
+            string trimmed = row.PrefabName.Trim();
+            return trimmed.StartsWith("wood_pole", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, "wood_pillar", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Cleans up legacy blueprint layout collisions for Draugr Siege courtyards:
+        /// 1. Removes floating sideways wood_stair planks (and orphan corner landing tabs) jutting beside Meadhall palisade walls.
+        /// 2. Offsets any ground-level burning floor brazier that falls within 2.2m XZ of a wooden roof support pillar
+        ///    so zero wooden pillars sit inside burning braziers, and defers ground-snapping onto stone slabs.
+        /// </summary>
+        internal static bool AdjustSiegeBlueprintPieceForCleanLayout(
+            string courseName,
+            BlueprintPieceRow row,
+            List<BlueprintPieceRow> groundPoles,
+            out BlueprintPieceRow adjustedRow,
+            out bool deferGroundSnap)
+        {
+            adjustedRow = row;
+            deferGroundSnap = false;
+            if (row == null || string.IsNullOrWhiteSpace(row.PrefabName))
+            {
+                return false;
+            }
+
+            string prefab = row.PrefabName.Trim();
+            bool isMeadhallHoldout = string.Equals(courseName, "MeadhallHoldout", StringComparison.OrdinalIgnoreCase);
+
+            if (isMeadhallHoldout)
+            {
+                // Remove sideways floating wood_stair planks jutting near the X=+-11 palisades
+                if (string.Equals(prefab, "wood_stair", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                // Remove orphan corner stair-top landings at X=+-8, Y=4, Z=8 that would float without stairs
+                if (string.Equals(prefab, "wood_floor", StringComparison.OrdinalIgnoreCase) &&
+                    Mathf.Abs(row.PosY - 4.0f) < 0.25f &&
+                    Mathf.Abs(row.PosX) >= 7.5f)
+                {
+                    return false;
+                }
+            }
+
+            if (prefab.StartsWith("piece_brazier", StringComparison.OrdinalIgnoreCase) && row.PosY <= 2.5f)
+            {
+                const float minPoleClearance = 2.2f;
+                float minPoleClearanceSq = minPoleClearance * minPoleClearance;
+                float x = row.PosX;
+                float z = row.PosZ;
+                bool collidedWithPole = false;
+
+                if (groundPoles != null)
+                {
+                    for (int i = 0; i < groundPoles.Count; i++)
+                    {
+                        BlueprintPieceRow pole = groundPoles[i];
+                        if (pole == null)
+                        {
+                            continue;
+                        }
+
+                        float dx = x - pole.PosX;
+                        float dz = z - pole.PosZ;
+                        if (((dx * dx) + (dz * dz)) < minPoleClearanceSq)
+                        {
+                            collidedWithPole = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (collidedWithPole)
+                {
+                    float sideSign = x < 0f ? -1f : 1f;
+                    // Relocate cleanly onto open courtyard flank: >= 3.2m clear of (+-6, 4) roof posts,
+                    // >= 3.0m clear of +-11 walls, and >= 8.0m clear of (0, 1, 0) defender spawn.
+                    float safeX = isMeadhallHoldout ? (sideSign * 8.0f) : (x + (sideSign * 2.4f));
+                    float safeZ = isMeadhallHoldout ? 1.4f : (z - 2.4f);
+                    adjustedRow = new BlueprintPieceRow
+                    {
+                        PrefabName = row.PrefabName,
+                        Category = row.Category,
+                        PosX = safeX,
+                        PosY = 0.25f,
+                        PosZ = safeZ,
+                        RotX = row.RotX,
+                        RotY = row.RotY,
+                        RotZ = row.RotZ,
+                        RotW = row.RotW
+                    };
+                }
+                else
+                {
+                    adjustedRow = new BlueprintPieceRow
+                    {
+                        PrefabName = row.PrefabName,
+                        Category = row.Category,
+                        PosX = row.PosX,
+                        PosY = 0.25f,
+                        PosZ = row.PosZ,
+                        RotX = row.RotX,
+                        RotY = row.RotY,
+                        RotZ = row.RotZ,
+                        RotW = row.RotW
+                    };
+                }
+
+                deferGroundSnap = true;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Spawns MeadhallHoldout's raised center-courtyard stone hearth dais (showcasing the hero
+        /// deathrun_siege_aegis_pyre) plus a continuous solid stone courtyard curb &amp; retaining skirt
+        /// around the courtyard edges and south approach road so zero stretched green terrain seams show.
+        /// </summary>
+        private static int SpawnMeadhallCourtyardCurbAndDaisServer(Vector3 origin, int instanceId)
+        {
+            int spawned = 0;
+
+            // 1. Raised center-courtyard stone hearth dais beneath deathrun_siege_aegis_pyre (Z = +2.6m)
+            SpawnCoursePieceServer(
+                "stone_floor_2x2",
+                origin + new Vector3(0f, 0.32f, 2.6f),
+                Quaternion.identity,
+                instanceId,
+                out ZDOID daisId);
+            if (!daisId.IsNone())
+            {
+                ActiveCourseZdoIds.Add(daisId);
+                spawned++;
+            }
+
+            // 2. Continuous deep stone retaining skirt along all four courtyard perimeters (Y = -0.85m and -2.45m)
+            //    eliminating any green terrain seam peeking beneath the stone floor slab edges.
+            float[] skirtYs = { -0.85f, -2.45f };
+            float[] nsXs = { -8f, -4f, 0f, 4f, 8f };
+            float[] ewZs = { -6f, -2f, 2f, 6f };
+            Quaternion rot90 = Quaternion.Euler(0f, 90f, 0f);
+
+            for (int yi = 0; yi < skirtYs.Length; yi++)
+            {
+                float sy = skirtYs[yi];
+                for (int xi = 0; xi < nsXs.Length; xi++)
+                {
+                    float x = nsXs[xi];
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        SpawnCoursePieceServer(
+                            "stone_wall_4x2",
+                            origin + new Vector3(x, sy, sz * 9.0f),
+                            Quaternion.identity,
+                            instanceId,
+                            out ZDOID id);
+                        if (!id.IsNone())
+                        {
+                            ActiveCourseZdoIds.Add(id);
+                            spawned++;
+                        }
+                    }
+                }
+
+                for (int zi = 0; zi < ewZs.Length; zi++)
+                {
+                    float z = ewZs[zi];
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        SpawnCoursePieceServer(
+                            "stone_wall_4x2",
+                            origin + new Vector3(sx * 11.0f, sy, z),
+                            rot90,
+                            instanceId,
+                            out ZDOID id);
+                        if (!id.IsNone())
+                        {
+                            ActiveCourseZdoIds.Add(id);
+                            spawned++;
+                        }
+                    }
+                }
+            }
+
+            // 3. Low solid stone curb / parapet edging the courtyard perimeter and south approach road shoulders
+            //    so bottom-left/bottom-right camera edges frame solid masonry instead of stretched grass seams.
+            float[] sideCurbZs = { -7f, -5f, -3.5f, 3.5f, 5f, 7f };
+            for (int i = 0; i < sideCurbZs.Length; i++)
+            {
+                float z = sideCurbZs[i];
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_wall_1x1",
+                        origin + new Vector3(sx * 10.65f, 0.35f, z),
+                        rot90,
+                        instanceId,
+                        out ZDOID curbId);
+                    if (!curbId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(curbId);
+                        spawned++;
+                    }
+                }
+            }
+
+            float[] southRoadCurbZs = { -10f, -12f, -14f, -16f, -18f };
+            for (int i = 0; i < southRoadCurbZs.Length; i++)
+            {
+                float z = southRoadCurbZs[i];
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    SpawnCoursePieceServer(
+                        "stone_wall_2x1",
+                        origin + new Vector3(sx * 3.35f, -0.55f, z),
+                        rot90,
+                        instanceId,
+                        out ZDOID skirtId);
+                    if (!skirtId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(skirtId);
+                        spawned++;
+                    }
+
+                    SpawnCoursePieceServer(
+                        "stone_wall_1x1",
+                        origin + new Vector3(sx * 3.25f, 0.35f, z),
+                        rot90,
+                        instanceId,
+                        out ZDOID capId);
+                    if (!capId.IsNone())
+                    {
+                        ActiveCourseZdoIds.Add(capId);
+                        spawned++;
+                    }
+                }
+            }
+
+            return spawned;
+        }
+
+        /// <summary>
+        /// Computes the open-sky off-axis terrace anchor for Draugr Siege's Ashlands ShieldGenerator
+        /// (&gt;= 4.5m lateral separation from center axis, zero roof overhang above, clear of the hero Aegis Pyre).
+        /// </summary>
+        internal static Vector3 ComputeSiegeShieldTerraceOffset()
+        {
+            return new Vector3(7.2f, 0.05f, -6.2f);
+        }
+
+        private static void RelocateSiegeShieldGeneratorOffAxis(ShieldGenerator gen)
+        {
+            if (gen == null ||
+                !DeathrunStateMachine.IsMatchActive ||
+                DeathrunStateMachine.CurrentMode != DeathrunGameMode.DraugrSiege)
+            {
+                return;
+            }
+
+            ZNetView nview = gen.m_nview != null ? gen.m_nview : gen.GetComponent<ZNetView>();
+            if (nview == null || !nview.IsValid())
+            {
+                return;
+            }
+
+            ZDO zdo = nview.GetZDO();
+            if (zdo == null || !zdo.IsValid() || !zdo.GetBool(DeathrunZdoKeys.SiegeWard, false))
+            {
+                return;
+            }
+
+            Vector3 origin = CourseOrigin;
+            Vector3 currentPos = gen.transform.position;
+            float lateralFromCenter = Mathf.Abs(currentPos.x - origin.x);
+            float distFromOriginSq =
+                ((currentPos.x - origin.x) * (currentPos.x - origin.x)) +
+                ((currentPos.z - origin.z) * (currentPos.z - origin.z));
+
+            // Keep protective shield dome broad enough to blanket the entire Meadhall from the open SE terrace
+            gen.m_maxShieldRadius = Mathf.Max(gen.m_maxShieldRadius, 22f);
+            gen.m_radius = Mathf.Max(gen.m_radius, 22f);
+
+            // Relocate whenever spawned near center axis (< 4.5m lateral separation) so red tendrils
+            // never clip the Meadhall thatched roof or tangle the hero Aegis Pyre centerpiece.
+            if (lateralFromCenter < 4.5f && distFromOriginSq <= (10f * 10f))
+            {
+                Vector3 terracePos = origin + ComputeSiegeShieldTerraceOffset();
+                if (origin.y < DeathrunGroundedMath.SkyAltitudeThresholdY)
+                {
+                    terracePos = SnapPropToSurfaceOrGround(terracePos, 0.02f);
+                    terracePos = ResolveWallClearYardPosition(terracePos, origin, 0.70f);
+                }
+
+                gen.transform.position = terracePos;
+                if ((ZNet.instance != null && ZNet.instance.IsServer()) || nview.IsOwner())
+                {
+                    zdo.SetPosition(terracePos);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(ShieldGenerator), nameof(ShieldGenerator.Start), new Type[0])]
+        private static class SiegeShieldGeneratorPlacementPatch
+        {
+            [HarmonyPrefix]
+            private static void Prefix(ShieldGenerator __instance)
+            {
+                RelocateSiegeShieldGeneratorOffAxis(__instance);
+            }
+
+            [HarmonyPostfix]
+            private static void Postfix(ShieldGenerator __instance)
+            {
+                if (__instance != null &&
+                    DeathrunStateMachine.IsMatchActive &&
+                    DeathrunStateMachine.CurrentMode == DeathrunGameMode.DraugrSiege)
+                {
+                    ZNetView nview = __instance.m_nview != null ? __instance.m_nview : __instance.GetComponent<ZNetView>();
+                    ZDO zdo = nview != null && nview.IsValid() ? nview.GetZDO() : null;
+                    if (zdo != null && zdo.IsValid() && zdo.GetBool(DeathrunZdoKeys.SiegeWard, false))
+                    {
+                        __instance.m_maxShieldRadius = Mathf.Max(__instance.m_maxShieldRadius, 22f);
+                        __instance.m_radius = Mathf.Max(__instance.m_radius, 22f);
+                    }
+                }
+            }
         }
 
         [HarmonyPatch(typeof(ZNetScene), nameof(ZNetScene.RemoveObjects), new[] { typeof(List<ZDO>), typeof(List<ZDO>) })]

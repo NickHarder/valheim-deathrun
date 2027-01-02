@@ -436,7 +436,8 @@ namespace ValheimDeathrun.Tests
             }
 
             // BifrostRun: zero blackmarble_* floating disks/caps/columns, zero sideways woodwall slabs,
-            // cohesive wood_floor bridge deck flanked by weathered stone_wall_1x1 parapets & wood_beam guard rails
+            // zero stray floating West Spectator Balcony pillars (X <= -10),
+            // cohesive wood_floor bridge deck flanked by continuous 2m stone_wall_1x1 parapets & wood_beam guard rails
             ParsedBlueprint bifrostBp = CourseValidationEngine.ParseBlueprint(
                 File.ReadAllText(Path.Combine(coursesDir, "BifrostRun.blueprint"), Encoding.UTF8),
                 "BifrostRun");
@@ -444,12 +445,34 @@ namespace ValheimDeathrun.Tests
                 p.PrefabName.StartsWith("blackmarble_", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(bifrostBp.Pieces, p =>
                 string.Equals(p.PrefabName, "woodwall", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(bifrostBp.Pieces, p => p.PosX <= -10f);
             Assert.Contains(bifrostBp.Pieces, p =>
                 string.Equals(p.PrefabName, "wood_floor", StringComparison.OrdinalIgnoreCase));
             Assert.Contains(bifrostBp.Pieces, p =>
                 string.Equals(p.PrefabName, "stone_wall_1x1", StringComparison.OrdinalIgnoreCase));
             Assert.Contains(bifrostBp.Pieces, p =>
                 string.Equals(p.PrefabName, "wood_beam", StringComparison.OrdinalIgnoreCase));
+
+            // Continuous 2m-stepped stone_wall_1x1 parapets & wood_beam rails along Loki's bridge (Z=-46..42)
+            for (int z = -46; z <= 42; z += 2)
+            {
+                Assert.Contains(bifrostBp.Pieces, p =>
+                    string.Equals(p.PrefabName, "stone_wall_1x1", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(p.PosX - 8.7f) < 0.05f &&
+                    Math.Abs(p.PosZ - z) < 0.05f);
+                Assert.Contains(bifrostBp.Pieces, p =>
+                    string.Equals(p.PrefabName, "stone_wall_1x1", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(p.PosX - 13.3f) < 0.05f &&
+                    Math.Abs(p.PosZ - z) < 0.05f);
+                Assert.Contains(bifrostBp.Pieces, p =>
+                    string.Equals(p.PrefabName, "wood_beam", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(p.PosX - 9.1f) < 0.05f &&
+                    Math.Abs(p.PosZ - z) < 0.05f);
+                Assert.Contains(bifrostBp.Pieces, p =>
+                    string.Equals(p.PrefabName, "wood_beam", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(p.PosX - 12.9f) < 0.05f &&
+                    Math.Abs(p.PosZ - z) < 0.05f);
+            }
 
             // DeepNorthShatterRink: zero floating darkwood/overhang clutter on South bastion,
             // all 4 corner watchtowers & 4 cardinal buttresses cleanly capped with stone_pillar
@@ -570,6 +593,237 @@ namespace ValheimDeathrun.Tests
                 .ToHashSet(StringComparer.Ordinal);
             Assert.Contains("Minimap.m_pinRootSmall", restoreFields);
             Assert.Contains("Minimap.m_pinNameRootSmall", restoreFields);
+        }
+
+        [Fact]
+        public void Round2VisualFixes_HudKeyCodeFormatting_GlacierWatchtowersAndPerimeter_AndCleanTrapRigs()
+        {
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            // 1. DEF-10D & DEF-11C: DeathrunHudOverlay.FormatKeyCode maps KeyCode.Semicolon (59) -> ";"
+            //    and DrawHotkeyStrip/DrawSpectatorBanner call FormatKeyCode (never raw "Semicolon"),
+            //    while DrawReticleHint renders in the bottom action bar instead of dead center.
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
+            Assert.NotNull(hudType);
+
+            MethodDefinition? formatKeyMethod = hudType!.Methods.FirstOrDefault(m => m.Name == "FormatKeyCode");
+            Assert.NotNull(formatKeyMethod);
+            Assert.True(formatKeyMethod!.HasBody);
+
+            var formatKeyStrings = formatKeyMethod.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains(";", formatKeyStrings);
+            Assert.DoesNotContain("Semicolon", formatKeyStrings);
+
+            // Unity KeyCode.Semicolon == 59 (ASCII ';') must appear in FormatKeyCode switch/compare
+            bool checksSemicolonKeyCode = formatKeyMethod.Body.Instructions.Any(i =>
+                (i.OpCode == OpCodes.Ldc_I4_S && i.Operand is sbyte sb && sb == 59) ||
+                (i.OpCode == OpCodes.Ldc_I4 && i.Operand is int iv && iv == 59) ||
+                (i.OpCode == OpCodes.Switch));
+            Assert.True(checksSemicolonKeyCode, "DeathrunHudOverlay.FormatKeyCode must explicitly map KeyCode.Semicolon (59) to \";\".");
+
+            foreach (string hudMethodName in new[] { "DrawHotkeyStrip", "DrawSpectatorBanner" })
+            {
+                MethodDefinition? m = hudType.Methods.FirstOrDefault(x => x.Name == hudMethodName);
+                Assert.NotNull(m);
+                Assert.True(m!.HasBody);
+                var calls = m.Body.Instructions
+                    .Select(i => i.Operand)
+                    .OfType<MethodReference>()
+                    .Select(r => r.Name)
+                    .ToHashSet(StringComparer.Ordinal);
+                Assert.Contains("FormatKeyCode", calls);
+
+                var strings = m.Body.Instructions
+                    .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                    .Select(i => (string)i.Operand)
+                    .ToList();
+                Assert.DoesNotContain(strings, s => s.IndexOf("Semicolon", StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+
+            MethodDefinition? reticleHintMethod = hudType.Methods.FirstOrDefault(m => m.Name == "DrawReticleHint");
+            Assert.NotNull(reticleHintMethod);
+            var reticleFloats = reticleHintMethod!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(64f, reticleFloats);
+            Assert.DoesNotContain(28f, reticleFloats);
+
+            // 2. DEF-11A & DEF-11B: Glacier perimeter pushed to >= 44m with 0..95 deg open horizon,
+            //    watchtower crowns use 1.45x obelisks and ZERO giant ice_rock1 clumps at watchtower bases.
+            TypeDefinition? courseMgr = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCourseManager");
+            Assert.NotNull(courseMgr);
+
+            MethodDefinition? perimeterMethod = courseMgr!.Methods.FirstOrDefault(m => m.Name == "SpawnGlacierIcebergPerimeterRing");
+            Assert.NotNull(perimeterMethod);
+            var perimeterFloats = perimeterMethod!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(44f, perimeterFloats);
+            Assert.Contains(95f, perimeterFloats);
+
+            MethodDefinition? crownsMethod = courseMgr.Methods.FirstOrDefault(m => m.Name == "SpawnFrostObeliskWatchtowerCrowns");
+            Assert.NotNull(crownsMethod);
+            var crownStrings = crownsMethod!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.DoesNotContain("ice_rock1", crownStrings);
+
+            var crownFloats = crownsMethod.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(1.45f, crownFloats);
+            Assert.Contains(34.66f, crownFloats);
+
+            // 3. DEF-10B & DEF-10C: TrapController uses horizontal wood_floor for DrawbridgeDrop (no vertical piece_drawbridge)
+            //    and LokiTrapLever exposes UseCustomPedestalVisual to suppress redundant vanilla green crystal blobs.
+            TypeDefinition? trapCtrl = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.TrapController");
+            Assert.NotNull(trapCtrl);
+            MethodDefinition? spawnRig = trapCtrl!.Methods.FirstOrDefault(m => m.Name == "SpawnTrapRigServer");
+            Assert.NotNull(spawnRig);
+            var rigStrings = spawnRig!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.DoesNotContain("piece_drawbridge", rigStrings);
+            Assert.Contains("wood_floor", rigStrings);
+
+            TypeDefinition? leverType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.LokiTrapLever");
+            Assert.NotNull(leverType);
+            Assert.Contains(leverType!.Properties, p => p.Name == "UseCustomPedestalVisual");
+
+            // 4. DEF-11B & DEF-10A: DeathrunGroundedLocator enforces >= 110m (115f) warm-land clearance for Glacier Spleef
+            //    and uses weathered stone_wall_4x2 piers for BifrostRun.
+            TypeDefinition? locatorType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunGroundedLocator");
+            Assert.NotNull(locatorType);
+            MethodDefinition? glacierClearance = locatorType!.Methods.FirstOrDefault(m => m.Name == "HasWarmLandWithinGlacierHorizon");
+            Assert.NotNull(glacierClearance);
+            var clearanceFloats = glacierClearance!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(115f, clearanceFloats);
+            Assert.Contains(25f, clearanceFloats);
+        }
+
+        [Fact]
+        public void Round7PolishFixes_SiegeLayoutAndLighting_HudFooterAndScrim_AndCustomModelLightsAndIceTint()
+        {
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            // 1. DeathrunHudOverlay: retire placeholder "Action"/"Secondary"/"[:]" footer text,
+            //    render dark-oak + bronze contextual footer and header legibility scrim.
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
+            Assert.NotNull(hudType);
+
+            MethodDefinition? hotkeyStrip = hudType!.Methods.FirstOrDefault(m => m.Name == "DrawHotkeyStrip");
+            Assert.NotNull(hotkeyStrip);
+            var hotkeyStrings = hotkeyStrip!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToList();
+            Assert.DoesNotContain(hotkeyStrings, s => s.IndexOf("Action", StringComparison.Ordinal) >= 0);
+            Assert.DoesNotContain(hotkeyStrings, s => s.IndexOf("Secondary", StringComparison.Ordinal) >= 0);
+            Assert.DoesNotContain(hotkeyStrings, s => s.IndexOf("[:]", StringComparison.Ordinal) >= 0);
+            Assert.Contains(hotkeyStrings, s => s.IndexOf("Standings", StringComparison.Ordinal) >= 0);
+            Assert.Contains(hotkeyStrings, s => s.IndexOf("Repair Palisade", StringComparison.Ordinal) >= 0);
+            Assert.Contains(hotkeyStrings, s => s.IndexOf("Hearth Dome", StringComparison.Ordinal) >= 0);
+
+            var hotkeyFields = hotkeyStrip.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<FieldReference>()
+                .Select(f => f.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("_footerOakTex", hotkeyFields);
+            Assert.Contains("_bronzeLineTex", hotkeyFields);
+
+            MethodDefinition? topHud = hudType.Methods.FirstOrDefault(m => m.Name == "DrawMinimalTopHud");
+            Assert.NotNull(topHud);
+            var topHudFields = topHud!.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<FieldReference>()
+                .Select(f => f.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("_headerScrimTex", topHudFields);
+
+            // 2. DeathrunCustomModelBuilder: subtle emerald rim light on LokiPedestal (range=2.4, intensity=1.15),
+            //    paler milky glacier ice tint (0.93, 0.98, 1.0), and reduced SiegeAegisPyre lights (2.10, 0.85).
+            TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
+            Assert.NotNull(builderType);
+
+            MethodDefinition? createLoki = builderType!.Methods.FirstOrDefault(m => m.Name == "CreateLokiPedestalInstance");
+            Assert.NotNull(createLoki);
+            var lokiStrings = createLoki!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("Deathrun_LokiPedestal_EmeraldRimLight", lokiStrings);
+
+            var lokiFloats = createLoki.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(2.4f, lokiFloats);
+            Assert.Contains(1.15f, lokiFloats);
+            Assert.Contains(0.28f, lokiFloats);
+            Assert.Contains(0.95f, lokiFloats);
+            Assert.Contains(0.62f, lokiFloats);
+
+            MethodDefinition? builderCctor = builderType.Methods.FirstOrDefault(m => m.Name == ".cctor");
+            Assert.NotNull(builderCctor);
+            var builderCctorFloats = builderCctor!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(0.93f, builderCctorFloats);
+            Assert.Contains(0.98f, builderCctorFloats);
+
+            MethodDefinition? createPyre = builderType.Methods.FirstOrDefault(m => m.Name == "CreateSiegeAegisPyreInstance");
+            Assert.NotNull(createPyre);
+            var pyreFloats = createPyre!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(2.10f, pyreFloats);
+            Assert.Contains(0.85f, pyreFloats);
+            Assert.DoesNotContain(3.15f, pyreFloats);
+
+            // 3. DeathrunCourseManager: Siege layout cleanup (braziers clear of roof pillars, no sideways wood_stair,
+            //    courtyard stone curb + raised hearth dais, off-axis ShieldGenerator >= 4.5m, softened Siege lights).
+            TypeDefinition? courseMgr = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCourseManager");
+            Assert.NotNull(courseMgr);
+
+            Assert.Contains(courseMgr!.Methods, m => m.Name == "AdjustSiegeBlueprintPieceForCleanLayout");
+            Assert.Contains(courseMgr.Methods, m => m.Name == "SpawnMeadhallCourtyardCurbAndDaisServer");
+            Assert.Contains(courseMgr.NestedTypes, nt => nt.Name == "SiegeShieldGeneratorPlacementPatch");
+
+            MethodDefinition? terraceOffset = courseMgr.Methods.FirstOrDefault(m => m.Name == "ComputeSiegeShieldTerraceOffset");
+            Assert.NotNull(terraceOffset);
+            var terraceFloats = terraceOffset!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(7.2f, terraceFloats);
+            Assert.Contains(-6.2f, terraceFloats);
+
+            MethodDefinition? siegeVisuals = courseMgr.Methods.FirstOrDefault(m => m.Name == "SpawnClientSiegeDiegeticVisuals");
+            Assert.NotNull(siegeVisuals);
+            var siegeLightFloats = siegeVisuals!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(1.40f, siegeLightFloats);
+            Assert.Contains(1.25f, siegeLightFloats);
+            Assert.DoesNotContain(2.15f, siegeLightFloats);
+            Assert.DoesNotContain(1.95f, siegeLightFloats);
         }
 
         private static IEnumerable<TypeDefinition> CollectAllTypes(ModuleDefinition module)

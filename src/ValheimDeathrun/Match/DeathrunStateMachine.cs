@@ -336,13 +336,18 @@ namespace ValheimDeathrun.Match
             StopMatchServer(stopReason);
             RestorePrePartyHubBalanceIfNeeded();
 
-            if (!string.IsNullOrWhiteSpace(winnerSummary))
+            bool isSilentReset = stopReason.IndexOf("TrailerDirector", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 stopReason.IndexOf("Reset", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isSilentReset)
             {
-                NotifyLocalBannerAndToast($"Leg Complete: {winnerSummary} — Rotating to next PartyHub game!");
-            }
-            else
-            {
-                NotifyLocalBannerAndToast($"Deathrun Leg Ended ({stopReason}) — Rotating!");
+                if (!string.IsNullOrWhiteSpace(winnerSummary))
+                {
+                    NotifyLocalBannerAndToast($"Leg Complete: {winnerSummary} — Rotating to next PartyHub game!");
+                }
+                else
+                {
+                    NotifyLocalBannerAndToast($"Deathrun Leg Ended ({stopReason}) — Rotating!");
+                }
             }
         }
 

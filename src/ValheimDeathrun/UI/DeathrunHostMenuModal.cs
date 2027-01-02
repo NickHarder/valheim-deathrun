@@ -96,6 +96,36 @@ namespace ValheimDeathrun.UI
 
         private const float VenueReadinessRefreshIntervalSec = 2.0f;
 
+        // Cached static GUILayoutOption[] to eliminate per-frame array allocations in OnGUI (PERF #7)
+        private static readonly GUILayoutOption[] OptExpandWidth = { GUILayout.ExpandWidth(true) };
+        private static readonly GUILayoutOption[] OptExpandHeight = { GUILayout.ExpandHeight(true) };
+        private static readonly GUILayoutOption[] OptExpandWidthH28 = { GUILayout.ExpandWidth(true), GUILayout.Height(28f) };
+        private static readonly GUILayoutOption[] OptExpandWidthH34 = { GUILayout.ExpandWidth(true), GUILayout.Height(34f) };
+        private static readonly GUILayoutOption[] OptExpandWidthH2 = { GUILayout.ExpandWidth(true), GUILayout.Height(2f) };
+        private static readonly GUILayoutOption[] OptH24 = { GUILayout.Height(24f) };
+        private static readonly GUILayoutOption[] OptH26 = { GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] OptH28 = { GUILayout.Height(28f) };
+        private static readonly GUILayoutOption[] OptH30 = { GUILayout.Height(30f) };
+        private static readonly GUILayoutOption[] OptH36 = { GUILayout.Height(36f) };
+        private static readonly GUILayoutOption[] OptW36 = { GUILayout.Width(36f) };
+        private static readonly GUILayoutOption[] OptW38 = { GUILayout.Width(38f) };
+        private static readonly GUILayoutOption[] OptW44 = { GUILayout.Width(44f) };
+        private static readonly GUILayoutOption[] OptW48 = { GUILayout.Width(48f) };
+        private static readonly GUILayoutOption[] OptW68 = { GUILayout.Width(68f) };
+        private static readonly GUILayoutOption[] OptW86 = { GUILayout.Width(86f) };
+        private static readonly GUILayoutOption[] OptW100 = { GUILayout.Width(100f) };
+        private static readonly GUILayoutOption[] OptW105 = { GUILayout.Width(105f) };
+        private static readonly GUILayoutOption[] OptW110 = { GUILayout.Width(110f) };
+        private static readonly GUILayoutOption[] OptW180 = { GUILayout.Width(180f) };
+        private static readonly GUILayoutOption[] OptW185 = { GUILayout.Width(185f) };
+        private static readonly GUILayoutOption[] OptW240 = { GUILayout.Width(240f) };
+        private static readonly GUILayoutOption[] OptW122H26 = { GUILayout.Width(122f), GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] OptW105H22 = { GUILayout.Width(105f), GUILayout.Height(22f) };
+        private static readonly GUILayoutOption[] OptW74H24 = { GUILayout.Width(74f), GUILayout.Height(24f) };
+        private static readonly GUILayoutOption[] OptW105H26 = { GUILayout.Width(105f), GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] OptW205H26 = { GUILayout.Width(205f), GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] OptW210H36 = { GUILayout.Width(210f), GUILayout.Height(36f) };
+
         private static bool _isBlockingInput;
         private static int _activeTab;
         private static DeathrunGameMode _selectedMode = DeathrunGameMode.LokisGauntlet;
@@ -214,6 +244,48 @@ namespace ValheimDeathrun.UI
         {
             IsOpen = false;
             SetInputBlock(false);
+        }
+
+        public static void Dispose()
+        {
+            Close();
+            _statusFeedback = string.Empty;
+            _cachedVenueReadinessLine = string.Empty;
+            _lastVenueReadinessRefreshTime = -999f;
+            _windowStyle = null;
+            _sectionStyle = null;
+            _headerStyle = null;
+            _headerShadowStyle = null;
+            _subHeaderStyle = null;
+            _bodyLabelStyle = null;
+            _oakButtonStyle = null;
+            _tabButtonStyle = null;
+            _tabActiveStyle = null;
+            _startBtnStyle = null;
+            _primaryBtnStyle = null;
+            _dangerBtnStyle = null;
+            _disabledBtnStyle = null;
+            _toggleStyle = null;
+            _textFieldStyle = null;
+            _mutedLabelStyle = null;
+            _valueLabelStyle = null;
+            _mutexOkStyle = null;
+            _mutexWarnStyle = null;
+            DestroyTexture(ref _goldTrimTex);
+            DestroyTexture(ref _bronzeDividerTex);
+            DestroyTexture(ref _windowTex);
+            DestroyTexture(ref _sectionTex);
+            DestroyTexture(ref _tabTex);
+            DestroyTexture(ref _tabHoverTex);
+            DestroyTexture(ref _tabActiveTex);
+            DestroyTexture(ref _startTex);
+            DestroyTexture(ref _startHoverTex);
+            DestroyTexture(ref _primaryTex);
+            DestroyTexture(ref _primaryHoverTex);
+            DestroyTexture(ref _dangerTex);
+            DestroyTexture(ref _dangerHoverTex);
+            DestroyTexture(ref _disabledTex);
+            DestroyTexture(ref _fieldTex);
         }
 
         public static void RefreshAvailableCourses()
@@ -346,11 +418,11 @@ namespace ValheimDeathrun.UI
         {
             GUILayout.BeginHorizontal();
             string title = $"VALHEIM DEATHRUN v{DeathrunConstants.PluginVersion} — HOST & LIVE BALANCE STUDIO";
-            Rect titleRect = GUILayoutUtility.GetRect(560f, 28f, GUILayout.ExpandWidth(true), GUILayout.Height(28f));
+            Rect titleRect = GUILayoutUtility.GetRect(560f, 28f, OptExpandWidthH28);
             GUI.Label(new Rect(titleRect.x + 1.5f, titleRect.y + 1.5f, titleRect.width, titleRect.height), title, _headerShadowStyle);
             GUI.Label(titleRect, title, _headerStyle);
 
-            if (GUILayout.Button("Close [F8/Esc]", _oakButtonStyle, GUILayout.Width(122f), GUILayout.Height(26f)))
+            if (GUILayout.Button("Close [F8/Esc]", _oakButtonStyle, OptW122H26))
             {
                 Close();
             }
@@ -360,7 +432,7 @@ namespace ValheimDeathrun.UI
         private static void DrawGoldDivider(float width)
         {
             GUILayout.Space(3f);
-            Rect lineRect = GUILayoutUtility.GetRect(width, 2f, GUILayout.ExpandWidth(true), GUILayout.Height(2f));
+            Rect lineRect = GUILayoutUtility.GetRect(width, 2f, OptExpandWidthH2);
             if (_bronzeDividerTex != null)
             {
                 GUI.DrawTexture(new Rect(lineRect.x, lineRect.y, lineRect.width, 1f), _bronzeDividerTex);
@@ -382,7 +454,10 @@ namespace ValheimDeathrun.UI
             }
             else if (DeathrunStateMachine.IsMatchActive)
             {
-                summary = $"ACTIVE: {DeathrunStateMachine.CurrentMode} | Course: {DeathrunStateMachine.ActiveCourseName} | Phase: {DeathrunStateMachine.CurrentPhase} ({DeathrunStateMachine.PhaseRemainingSec:0.0}s) | Mutex: {owner}";
+                string modeLabel = DeathrunHudOverlay.FormatModeDisplayName(DeathrunStateMachine.CurrentMode);
+                string courseLabel = DeathrunHudOverlay.FormatCourseDisplayName(DeathrunStateMachine.ActiveCourseName);
+                string phaseLabel = DeathrunHudOverlay.FormatCourseDisplayName(DeathrunStateMachine.CurrentPhase.ToString());
+                summary = $"ACTIVE: {modeLabel} | Course: {courseLabel} | Phase: {phaseLabel} ({DeathrunStateMachine.PhaseRemainingSec:0.0}s) | Mutex: {owner}";
                 style = _mutexOkStyle;
             }
             else
@@ -404,7 +479,7 @@ namespace ValheimDeathrun.UI
             for (int i = 0; i < TabTitles.Length; i++)
             {
                 GUIStyle style = _activeTab == i ? _tabActiveStyle : _tabButtonStyle;
-                if (GUILayout.Button(TabTitles[i], style, GUILayout.Height(30f)))
+                if (GUILayout.Button(TabTitles[i], style, OptH30))
                 {
                     _activeTab = i;
                 }
@@ -416,7 +491,7 @@ namespace ValheimDeathrun.UI
         {
             bool canControl = IsLocalHostOrOffline();
 
-            _setupScroll = GUILayout.BeginScrollView(_setupScroll, GUILayout.ExpandHeight(true));
+            _setupScroll = GUILayout.BeginScrollView(_setupScroll, OptExpandHeight);
 
             // Mode Selection (all 5 modes with procedural DeathrunIconAtlas crests)
             GUILayout.BeginVertical(_sectionStyle);
@@ -440,7 +515,7 @@ namespace ValheimDeathrun.UI
             GUILayout.BeginHorizontal();
             GUILayout.Label("Course / Arena Blueprint — Coastal Viaducts, Sea-Coliseums & Grounded Siege", _subHeaderStyle);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Refresh List", _oakButtonStyle, GUILayout.Width(105f), GUILayout.Height(22f)))
+            if (GUILayout.Button("Refresh List", _oakButtonStyle, OptW105H22))
             {
                 RefreshAvailableCourses();
                 _statusFeedback = $"Discovered {DiscoveredCourses.Count} available course(s).";
@@ -457,12 +532,12 @@ namespace ValheimDeathrun.UI
                 ? DeathrunGroundedMath.NormalizePlacementMode(DeathrunConfig.CoursePlacementMode.Value)
                 : DeathrunGroundedMath.PlacementModeGrounded;
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Placement:", _subHeaderStyle, GUILayout.Width(86f));
+            GUILayout.Label("Placement:", _subHeaderStyle, OptW86);
             for (int i = 0; i < PlacementModeOptions.Length; i++)
             {
                 string opt = PlacementModeOptions[i];
                 bool selected = string.Equals(activePlacement, opt, StringComparison.OrdinalIgnoreCase);
-                if (GUILayout.Button(opt, selected ? _tabActiveStyle : _tabButtonStyle, GUILayout.Height(26f)))
+                if (GUILayout.Button(opt, selected ? _tabActiveStyle : _tabButtonStyle, OptH26))
                 {
                     if (canControl && DeathrunConfig.CoursePlacementMode != null)
                     {
@@ -487,11 +562,11 @@ namespace ValheimDeathrun.UI
 
             // 1-Click Open-World & Real Valheim Village Siege Launchers
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Defend Right Here (Open-World Siege)", _primaryBtnStyle, GUILayout.Height(30f)))
+            if (GUILayout.Button("Defend Right Here (Open-World Siege)", _primaryBtnStyle, OptH30))
             {
                 RunHostOrRemoteCommand(new[] { "here" });
             }
-            if (GUILayout.Button("Real Valheim Village Siege", _primaryBtnStyle, GUILayout.Height(30f)))
+            if (GUILayout.Button("Real Valheim Village Siege", _primaryBtnStyle, OptH30))
             {
                 RunHostOrRemoteCommand(new[] { "village" });
             }
@@ -516,14 +591,14 @@ namespace ValheimDeathrun.UI
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Name:", _bodyLabelStyle, GUILayout.Width(48f));
-            _captureCourseName = GUILayout.TextField(_captureCourseName ?? string.Empty, 32, _textFieldStyle, GUILayout.Width(185f));
+            GUILayout.Label("Name:", _bodyLabelStyle, OptW48);
+            _captureCourseName = GUILayout.TextField(_captureCourseName ?? string.Empty, 32, _textFieldStyle, OptW185);
             GUILayout.Space(8f);
-            GUILayout.Label("Mode:", _bodyLabelStyle, GUILayout.Width(44f));
+            GUILayout.Label("Mode:", _bodyLabelStyle, OptW44);
             for (int i = 0; i < CaptureModeTokens.Length; i++)
             {
                 GUIStyle st = _captureModeIndex == i ? _tabActiveStyle : _tabButtonStyle;
-                if (GUILayout.Button(CaptureModeTokens[i], st, GUILayout.Width(74f), GUILayout.Height(24f)))
+                if (GUILayout.Button(CaptureModeTokens[i], st, OptW74H24))
                 {
                     _captureModeIndex = i;
                     captureToken = CaptureModeTokens[i];
@@ -533,9 +608,9 @@ namespace ValheimDeathrun.UI
             GUILayout.FlexibleSpace();
             GUI.enabled = isServerOrSolo;
             string captureBtnText = isServerOrSolo ? "Capture" : "Capture (Host / Server only)";
-            float captureBtnWidth = isServerOrSolo ? 105f : 205f;
+            GUILayoutOption[] captureBtnOpts = isServerOrSolo ? OptW105H26 : OptW205H26;
             GUIStyle captureBtnStyle = isServerOrSolo ? _primaryBtnStyle : _disabledBtnStyle;
-            if (GUILayout.Button(captureBtnText, captureBtnStyle, GUILayout.Width(captureBtnWidth), GUILayout.Height(26f)) && isServerOrSolo)
+            if (GUILayout.Button(captureBtnText, captureBtnStyle, captureBtnOpts) && isServerOrSolo)
             {
                 _statusFeedback = DeathrunStateMachine.ExecuteCaptureFromUi(_captureCourseName, captureToken);
                 RefreshAvailableCourses();
@@ -605,13 +680,13 @@ namespace ValheimDeathrun.UI
             GUILayout.Label("Match Controls", _subHeaderStyle);
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button($"START {_selectedMode.ToString().ToUpperInvariant()}", _startBtnStyle, GUILayout.Height(36f)))
+            if (GUILayout.Button($"START {DeathrunHudOverlay.FormatModeDisplayName(_selectedMode).ToUpperInvariant()}", _startBtnStyle, OptH36))
             {
                 string modeArg = ModeToCommandToken(_selectedMode);
                 RunHostOrRemoteCommand(new[] { "start", modeArg, _selectedCourse, _selectedBotCount.ToString(CultureInfo.InvariantCulture) });
             }
 
-            if (GUILayout.Button("STOP MATCH & RESTORE", _dangerBtnStyle, GUILayout.Width(210f), GUILayout.Height(36f)))
+            if (GUILayout.Button("STOP MATCH & RESTORE", _dangerBtnStyle, OptW210H36))
             {
                 RunHostOrRemoteCommand(new[] { "stop" });
             }
@@ -620,15 +695,15 @@ namespace ValheimDeathrun.UI
             GUILayout.Space(6f);
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Practice: Solo Runner vs AI Loki", _oakButtonStyle, GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Solo Runner vs AI Loki", _oakButtonStyle, OptH28))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "runner", _selectedMode == DeathrunGameMode.LokisGauntlet ? _selectedCourse : "BifrostRun" });
             }
-            if (GUILayout.Button("Practice: Solo Loki vs AI Runners", _oakButtonStyle, GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Solo Loki vs AI Runners", _oakButtonStyle, OptH28))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "loki", _selectedMode == DeathrunGameMode.LokisGauntlet ? _selectedCourse : "BifrostRun" });
             }
-            if (GUILayout.Button("Practice: Draugr Siege", _oakButtonStyle, GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Draugr Siege", _oakButtonStyle, OptH28))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "siege" });
             }
@@ -637,15 +712,15 @@ namespace ValheimDeathrun.UI
             GUILayout.Space(4f);
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Practice: Knockback Derby", _oakButtonStyle, GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Knockback Derby", _oakButtonStyle, OptH28))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "derby" });
             }
-            if (GUILayout.Button("Practice: Runic Spleef", _oakButtonStyle, GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Runic Spleef", _oakButtonStyle, OptH28))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "spleef" });
             }
-            if (GUILayout.Button("Practice: Hot Potato", _oakButtonStyle, GUILayout.Height(28f)))
+            if (GUILayout.Button("Practice: Hot Potato", _oakButtonStyle, OptH28))
             {
                 RunHostOrRemoteCommand(new[] { "practice", "hotpotato" });
             }
@@ -657,7 +732,7 @@ namespace ValheimDeathrun.UI
                 string freeRunLabel = DeathrunStateMachine.IsFreeRunActive
                     ? "Free-Run: ENABLED (Click to Disable)"
                     : "Declare Loki Free-Run (Disables Traps)";
-                if (GUILayout.Button(freeRunLabel, DeathrunStateMachine.IsFreeRunActive ? _tabActiveStyle : _oakButtonStyle, GUILayout.Height(28f)))
+                if (GUILayout.Button(freeRunLabel, DeathrunStateMachine.IsFreeRunActive ? _tabActiveStyle : _oakButtonStyle, OptH28))
                 {
                     RunHostOrRemoteCommand(new[] { "freerun" });
                 }
@@ -686,12 +761,12 @@ namespace ValheimDeathrun.UI
             for (int i = 0; i < DeathrunProfileManager.BuiltInPresetNames.Length; i++)
             {
                 string preset = DeathrunProfileManager.BuiltInPresetNames[i];
-                if (GUILayout.Button(preset, _oakButtonStyle, GUILayout.Height(24f)))
+                if (GUILayout.Button(preset, _oakButtonStyle, OptH24))
                 {
                     RunHostOrRemoteCommand(new[] { "profile", "load", preset });
                 }
             }
-            if (GUILayout.Button("Reset Defaults", _dangerBtnStyle, GUILayout.Height(24f)))
+            if (GUILayout.Button("Reset Defaults", _dangerBtnStyle, OptH24))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "reset" });
             }
@@ -699,17 +774,17 @@ namespace ValheimDeathrun.UI
 
             GUILayout.Space(4f);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Custom Profile:", _bodyLabelStyle, GUILayout.Width(105f));
-            _profileNameInput = GUILayout.TextField(_profileNameInput ?? string.Empty, 32, _textFieldStyle, GUILayout.Width(180f));
-            if (GUILayout.Button("Save Profile", _primaryBtnStyle, GUILayout.Width(110f)))
+            GUILayout.Label("Custom Profile:", _bodyLabelStyle, OptW105);
+            _profileNameInput = GUILayout.TextField(_profileNameInput ?? string.Empty, 32, _textFieldStyle, OptW180);
+            if (GUILayout.Button("Save Profile", _primaryBtnStyle, OptW110))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "save", _profileNameInput });
             }
-            if (GUILayout.Button("Load Profile", _oakButtonStyle, GUILayout.Width(110f)))
+            if (GUILayout.Button("Load Profile", _oakButtonStyle, OptW110))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "load", _profileNameInput });
             }
-            if (GUILayout.Button("List Profiles", _oakButtonStyle, GUILayout.Width(110f)))
+            if (GUILayout.Button("List Profiles", _oakButtonStyle, OptW110))
             {
                 RunHostOrRemoteCommand(new[] { "profile", "list" });
             }
@@ -718,7 +793,7 @@ namespace ValheimDeathrun.UI
 
             GUILayout.Space(6f);
 
-            _balanceScroll = GUILayout.BeginScrollView(_balanceScroll, GUILayout.ExpandHeight(true));
+            _balanceScroll = GUILayout.BeginScrollView(_balanceScroll, OptExpandHeight);
 
             // Section 0: Valheim 1.0 Twists & Polish (Track 3 & 4 Toggles)
             GUILayout.BeginVertical(_sectionStyle);
@@ -742,16 +817,16 @@ namespace ValheimDeathrun.UI
             DrawIntStepperRow("Siege Einherjar Defender Guards", bal.SiegeEinherjarCount, 0, 2, 1, isHost, v => ApplyBalanceChange(b => b.SiegeEinherjarCount = v));
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Wave 4 Forsaken Herald Boss Prefab", _bodyLabelStyle, GUILayout.ExpandWidth(true));
+            GUILayout.Label("Wave 4 Forsaken Herald Boss Prefab", _bodyLabelStyle, OptExpandWidth);
             GUI.enabled = isHost;
             bool isEikthyr = !string.Equals(bal.SiegeWave4HeraldPrefab, "Abomination", StringComparison.OrdinalIgnoreCase);
             GUIStyle eikthyrStyle = !isHost ? _disabledBtnStyle : (isEikthyr ? _tabActiveStyle : _tabButtonStyle);
             GUIStyle abomStyle = !isHost ? _disabledBtnStyle : (!isEikthyr ? _tabActiveStyle : _tabButtonStyle);
-            if (GUILayout.Button("Eikthyr", eikthyrStyle, GUILayout.Width(100f)))
+            if (GUILayout.Button("Eikthyr", eikthyrStyle, OptW100))
             {
                 ApplyBalanceChange(b => b.SiegeWave4HeraldPrefab = "Eikthyr");
             }
-            if (GUILayout.Button("Abomination", abomStyle, GUILayout.Width(100f)))
+            if (GUILayout.Button("Abomination", abomStyle, OptW100))
             {
                 ApplyBalanceChange(b => b.SiegeWave4HeraldPrefab = "Abomination");
             }
@@ -821,7 +896,7 @@ namespace ValheimDeathrun.UI
 
         private static void DrawLeaderboardsAndControlsTab()
         {
-            _leaderboardScroll = GUILayout.BeginScrollView(_leaderboardScroll, GUILayout.ExpandHeight(true));
+            _leaderboardScroll = GUILayout.BeginScrollView(_leaderboardScroll, OptExpandHeight);
 
             // Speedrun PB Table
             GUILayout.BeginVertical(_sectionStyle);
@@ -835,7 +910,7 @@ namespace ValheimDeathrun.UI
                 {
                     string course = gauntletCourses[i];
                     bool selected = string.Equals(_leaderboardCourse, course, StringComparison.OrdinalIgnoreCase);
-                    if (GUILayout.Button(course, selected ? _tabActiveStyle : _tabButtonStyle, GUILayout.Height(24f)))
+                    if (GUILayout.Button(DeathrunHudOverlay.FormatCourseDisplayName(course), selected ? _tabActiveStyle : _tabButtonStyle, OptH24))
                     {
                         _leaderboardCourse = course;
                     }
@@ -846,7 +921,7 @@ namespace ValheimDeathrun.UI
             List<PersonalBestEntry> pbs = DeathrunStateMachine.GetCourseLeaderboard(_leaderboardCourse);
             if (pbs.Count == 0)
             {
-                GUILayout.Label($"No recorded Personal Bests on {_leaderboardCourse} yet. Finish a Loki's Gauntlet run to set a record!", _mutedLabelStyle);
+                GUILayout.Label($"No recorded Personal Bests on {DeathrunHudOverlay.FormatCourseDisplayName(_leaderboardCourse)} yet. Finish a Loki's Gauntlet run to set a record!", _mutedLabelStyle);
             }
             else
             {
@@ -854,9 +929,9 @@ namespace ValheimDeathrun.UI
                 {
                     PersonalBestEntry e = pbs[i];
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label($"#{i + 1}", _subHeaderStyle, GUILayout.Width(36f));
-                    GUILayout.Label(e.DisplayName, _bodyLabelStyle, GUILayout.Width(240f));
-                    GUILayout.Label(FormatSplitTime(e.BestTimeSec), _valueLabelStyle, GUILayout.Width(110f));
+                    GUILayout.Label($"#{i + 1}", _subHeaderStyle, OptW36);
+                    GUILayout.Label(e.DisplayName, _bodyLabelStyle, OptW240);
+                    GUILayout.Label(FormatSplitTime(e.BestTimeSec), _valueLabelStyle, OptW110);
                     GUILayout.Label(e.RecordedUtc, _mutedLabelStyle);
                     GUILayout.EndHorizontal();
                 }
@@ -869,10 +944,10 @@ namespace ValheimDeathrun.UI
             GUILayout.BeginVertical(_sectionStyle);
             GUILayout.Label("4 Conflict-Free Default Hotkeys (Zero Overlap With PropHunt / TTT / Flood)", _subHeaderStyle);
 
-            string menuKey = DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value.ToString() : "F8";
-            string scoreKey = DeathrunConfig.ScoreboardKey != null ? DeathrunConfig.ScoreboardKey.Value.ToString() : "F9";
-            string actionKey = DeathrunConfig.ActionKey != null ? DeathrunConfig.ActionKey.Value.ToString() : "L";
-            string secondaryKey = DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value.ToString() : "Semicolon";
+            string menuKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.MenuKey != null ? DeathrunConfig.MenuKey.Value : KeyCode.F8);
+            string scoreKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.ScoreboardKey != null ? DeathrunConfig.ScoreboardKey.Value : KeyCode.F9);
+            string actionKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.ActionKey != null ? DeathrunConfig.ActionKey.Value : KeyCode.L);
+            string secondaryKey = DeathrunHudOverlay.FormatKeyCode(DeathrunConfig.SecondaryKey != null ? DeathrunConfig.SecondaryKey.Value : KeyCode.Semicolon);
 
             DrawHotkeyLine($"[{menuKey}]", "Host Setup & Live Balance Studio Modal (this menu)");
             DrawHotkeyLine($"[{scoreKey}]", "Toggle Live Match Scoreboard & Speedrun Splits overlay");
@@ -899,7 +974,7 @@ namespace ValheimDeathrun.UI
                     string course = courses[i];
                     bool selected = string.Equals(_selectedCourse, course, StringComparison.OrdinalIgnoreCase);
                     GUIStyle st = selected ? _tabActiveStyle : _tabButtonStyle;
-                    if (GUILayout.Button(course, st, GUILayout.Height(28f)))
+                    if (GUILayout.Button(DeathrunHudOverlay.FormatCourseDisplayName(course), st, OptH28))
                     {
                         _selectedCourse = course;
                     }
@@ -912,7 +987,7 @@ namespace ValheimDeathrun.UI
         {
             GUILayout.BeginHorizontal();
             GUI.enabled = enabled;
-            bool next = GUILayout.Toggle(value, " " + label, _toggleStyle, GUILayout.ExpandWidth(true));
+            bool next = GUILayout.Toggle(value, " " + label, _toggleStyle, OptExpandWidth);
             GUI.enabled = true;
             if (enabled && next != value)
             {
@@ -924,7 +999,7 @@ namespace ValheimDeathrun.UI
         private static void DrawHotkeyLine(string keyLabel, string description)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(keyLabel, _valueLabelStyle, GUILayout.Width(105f));
+            GUILayout.Label(keyLabel, _valueLabelStyle, OptW105);
             GUILayout.Label(description, _mutedLabelStyle);
             GUILayout.EndHorizontal();
         }
@@ -932,7 +1007,7 @@ namespace ValheimDeathrun.UI
         private static void DrawModeChoiceButton(string label, DeathrunGameMode mode, string defaultCourse)
         {
             GUIStyle st = _selectedMode == mode ? _tabActiveStyle : _tabButtonStyle;
-            Rect btnRect = GUILayoutUtility.GetRect(120f, 34f, GUILayout.ExpandWidth(true), GUILayout.Height(34f));
+            Rect btnRect = GUILayoutUtility.GetRect(120f, 34f, OptExpandWidthH34);
             bool clicked = GUI.Button(btnRect, "       " + label, st);
             DeathrunIconAtlas.DrawIcon(
                 new Rect(btnRect.x + 6f, btnRect.y + 4f, 26f, 26f),
@@ -955,18 +1030,18 @@ namespace ValheimDeathrun.UI
             Action<int> onChanged)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _bodyLabelStyle, GUILayout.ExpandWidth(true));
+            GUILayout.Label(label, _bodyLabelStyle, OptExpandWidth);
             bool canDec = enabled && value > min;
             GUI.enabled = canDec;
-            if (GUILayout.Button("[-]", canDec ? _oakButtonStyle : _disabledBtnStyle, GUILayout.Width(38f)))
+            if (GUILayout.Button("[-]", canDec ? _oakButtonStyle : _disabledBtnStyle, OptW38))
             {
                 onChanged(Mathf.Clamp(value - step, min, max));
             }
             GUI.enabled = true;
-            GUILayout.Label(value.ToString(CultureInfo.InvariantCulture), _valueLabelStyle, GUILayout.Width(68f));
+            GUILayout.Label(value.ToString(CultureInfo.InvariantCulture), _valueLabelStyle, OptW68);
             bool canInc = enabled && value < max;
             GUI.enabled = canInc;
-            if (GUILayout.Button("[+]", canInc ? _oakButtonStyle : _disabledBtnStyle, GUILayout.Width(38f)))
+            if (GUILayout.Button("[+]", canInc ? _oakButtonStyle : _disabledBtnStyle, OptW38))
             {
                 onChanged(Mathf.Clamp(value + step, min, max));
             }
@@ -984,19 +1059,19 @@ namespace ValheimDeathrun.UI
             Action<float> onChanged)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _bodyLabelStyle, GUILayout.ExpandWidth(true));
+            GUILayout.Label(label, _bodyLabelStyle, OptExpandWidth);
             bool canDec = enabled && value > min + 0.0001f;
             GUI.enabled = canDec;
-            if (GUILayout.Button("[-]", canDec ? _oakButtonStyle : _disabledBtnStyle, GUILayout.Width(38f)))
+            if (GUILayout.Button("[-]", canDec ? _oakButtonStyle : _disabledBtnStyle, OptW38))
             {
                 float next = Mathf.Round((value - step) * 1000f) / 1000f;
                 onChanged(Mathf.Clamp(next, min, max));
             }
             GUI.enabled = true;
-            GUILayout.Label(value.ToString("0.##", CultureInfo.InvariantCulture), _valueLabelStyle, GUILayout.Width(68f));
+            GUILayout.Label(value.ToString("0.##", CultureInfo.InvariantCulture), _valueLabelStyle, OptW68);
             bool canInc = enabled && value < max - 0.0001f;
             GUI.enabled = canInc;
-            if (GUILayout.Button("[+]", canInc ? _oakButtonStyle : _disabledBtnStyle, GUILayout.Width(38f)))
+            if (GUILayout.Button("[+]", canInc ? _oakButtonStyle : _disabledBtnStyle, OptW38))
             {
                 float next = Mathf.Round((value + step) * 1000f) / 1000f;
                 onChanged(Mathf.Clamp(next, min, max));
@@ -1427,6 +1502,15 @@ namespace ValheimDeathrun.UI
 
             tex.Apply();
             return tex;
+        }
+
+        private static void DestroyTexture(ref Texture2D tex)
+        {
+            if (tex != null)
+            {
+                UnityEngine.Object.Destroy(tex);
+                tex = null;
+            }
         }
     }
 }

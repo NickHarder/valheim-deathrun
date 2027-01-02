@@ -151,6 +151,11 @@ namespace ValheimDeathrun.Arena
                 return "Piece_grausten_wall_2x2";
             }
 
+            if (string.Equals(t, "BifrostRun", StringComparison.OrdinalIgnoreCase))
+            {
+                return "stone_wall_4x2";
+            }
+
             if (t.IndexOf("Bifrost", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 t.IndexOf("Mistlands", StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -1015,6 +1020,65 @@ namespace ValheimDeathrun.Arena
             return false;
         }
 
+        private static bool HasWarmLandWithinGlacierHorizon(
+            WorldGenerator wg,
+            float cx,
+            float cz,
+            out float maxWaterY115)
+        {
+            maxWaterY115 = wg != null ? wg.GetHeight(cx, cz) : 0f;
+            if (wg == null)
+            {
+                return false;
+            }
+
+            // Strictly enforce >= 110m clearance (45m / 80m / 115m rings) from warm/green land
+            // (Meadows, Plains, BlackForest, AshLands) with terrain >= 25m so ZERO green trees or
+            // hills ever peek over the Glacier Spleef horizon.
+            const float warmLandMinHeightY = 25.0f;
+            return HasWarmLandOnGlacierRing(wg, cx, cz, 45f, warmLandMinHeightY, ref maxWaterY115) ||
+                   HasWarmLandOnGlacierRing(wg, cx, cz, 80f, warmLandMinHeightY, ref maxWaterY115) ||
+                   HasWarmLandOnGlacierRing(wg, cx, cz, 115f, warmLandMinHeightY, ref maxWaterY115);
+        }
+
+        private static bool HasWarmLandOnGlacierRing(
+            WorldGenerator wg,
+            float cx,
+            float cz,
+            float radius,
+            float warmLandMinHeightY,
+            ref float maxWaterY)
+        {
+            for (int a = 0; a < 8; a++)
+            {
+                float rad = (a * 45f) * Mathf.Deg2Rad;
+                float sx = cx + (Mathf.Cos(rad) * radius);
+                float sz = cz + (Mathf.Sin(rad) * radius);
+                Heightmap.Biome b = wg.GetBiome(sx, sz);
+                float h = wg.GetHeight(sx, sz);
+
+                if (h > maxWaterY)
+                {
+                    maxWaterY = h;
+                }
+
+                if (IsForbiddenCoastalBiome(b))
+                {
+                    return true;
+                }
+
+                bool isArcticOrOcean = b == Heightmap.Biome.Ocean ||
+                                       b == Heightmap.Biome.DeepNorth ||
+                                       b == Heightmap.Biome.Mountain;
+                if (!isArcticOrOcean && h >= warmLandMinHeightY)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static bool TryFindCoastalFjordSite(
             bool isDerbyColiseum,
             bool isGlacierSpleef,
@@ -1032,6 +1096,9 @@ namespace ValheimDeathrun.Arena
             float footHalfX = isDerbyColiseum ? 28f : 16f;
             float footHalfZ = isDerbyColiseum ? 28f : 50f;
             float footStep = isDerbyColiseum ? 14f : 16f;
+            bool preferBlackForestCoast = !isDerbyColiseum &&
+                                          (string.IsNullOrWhiteSpace(courseName) ||
+                                           string.Equals(courseName.Trim(), "BifrostRun", StringComparison.OrdinalIgnoreCase));
 
             float bestScore = -1e9f;
             float bestX = 0f;
@@ -1073,6 +1140,13 @@ namespace ValheimDeathrun.Arena
                         continue;
                     }
 
+                    float maxHorizonWaterY115 = maxWaterY;
+                    if (isGlacierSpleef && HasWarmLandWithinGlacierHorizon(wg, wx, wz, out maxHorizonWaterY115))
+                    {
+                        // Reject any site with Meadows/Plains/BlackForest/AshLands within 115m
+                        continue;
+                    }
+
                     EvaluateCoastalRing(
                         wg,
                         wx,
@@ -1082,17 +1156,39 @@ namespace ValheimDeathrun.Arena
                         out int totalSamples,
                         out float avgShoreY,
                         out float ringBiomeBonus,
-                        out bool hasForbiddenShore);
+                        out bool hasForbiddenShore,
+                        out int blackForestShoreCount,
+                        out int plainsShoreCount,
+                        out int warmLandShoreCount,
+                        out int arcticShoreCount);
                     if (hasForbiddenShore)
                     {
                         continue;
                     }
 
                     float baseScore;
-                    if (isGlacierSpleef && scenicCount == 0)
+                    if (isGlacierSpleef)
                     {
-                        // Open arctic Ocean water with zero Swamp/Mistlands is valid & scenic for Glacier Spleef
-                        baseScore = 760f + (Mathf.Min(12f, DeathrunGroundedMath.CoastalWaterMaxHeightY - maxWaterY) * 15f);
+                        // Strongly prefer pure open deep arctic Ocean / DeepNorth with WorldGenerator.GetHeight < 25m
+                        // across +/-115m and ZERO warm green Meadows/Plains shores on the horizon.
+                        if (maxHorizonWaterY115 < 25.0f && warmLandShoreCount == 0)
+                        {
+                            baseScore = 1750f +
+                                        (Mathf.Min(14f, 25.0f - maxHorizonWaterY115) * 18f) +
+                                        (arcticShoreCount * 45f);
+                        }
+                        else if (arcticShoreCount > 0 && warmLandShoreCount == 0)
+                        {
+                            baseScore = 1420f + (arcticShoreCount * 40f);
+                        }
+                        else if (scenicCount == 0)
+                        {
+                            baseScore = 1280f + (Mathf.Min(12f, DeathrunGroundedMath.CoastalWaterMaxHeightY - maxWaterY) * 15f);
+                        }
+                        else
+                        {
+                            baseScore = 520f - (warmLandShoreCount * 110f);
+                        }
                     }
                     else
                     {
@@ -1101,6 +1197,34 @@ namespace ValheimDeathrun.Arena
                             scenicCount,
                             totalSamples,
                             avgShoreY);
+
+                        if (baseScore > 0f && preferBlackForestCoast)
+                        {
+                            // Strongly prefer dramatic Black Forest pine-and-cliff rocky coastlines for BifrostRun
+                            // instead of smooth bald Plains sand or featureless Meadows beaches.
+                            if (blackForestShoreCount > 0)
+                            {
+                                baseScore += (Mathf.Min(blackForestShoreCount, 12) * 85f);
+                                if (blackForestShoreCount >= 3)
+                                {
+                                    baseScore += 520f;
+                                }
+
+                                if (avgShoreY >= 38.0f)
+                                {
+                                    baseScore += Mathf.Min(160f, (avgShoreY - 36.0f) * 12f);
+                                }
+                            }
+                            else
+                            {
+                                baseScore -= 420f;
+                            }
+
+                            if (plainsShoreCount > 0)
+                            {
+                                baseScore -= (plainsShoreCount * 140f);
+                            }
+                        }
                     }
 
                     if (baseScore <= 0f)
@@ -1195,10 +1319,18 @@ namespace ValheimDeathrun.Arena
             out int totalSamples,
             out float avgShoreY,
             out float ringBiomeBonus,
-            out bool hasForbiddenShore)
+            out bool hasForbiddenShore,
+            out int blackForestShoreCount,
+            out int plainsShoreCount,
+            out int warmLandShoreCount,
+            out int arcticShoreCount)
         {
             scenicCount = 0;
             totalSamples = 0;
+            blackForestShoreCount = 0;
+            plainsShoreCount = 0;
+            warmLandShoreCount = 0;
+            arcticShoreCount = 0;
             float shoreSum = 0f;
             float biomeScoreSum = 0f;
             int biomeSampleCount = 0;
@@ -1229,10 +1361,32 @@ namespace ValheimDeathrun.Arena
 
                     float h = wg.GetHeight(sx, sz);
                     totalSamples++;
+                    if (h >= 28.0f &&
+                        (b == Heightmap.Biome.Meadows ||
+                         b == Heightmap.Biome.Plains ||
+                         b == Heightmap.Biome.BlackForest ||
+                         b == Heightmap.Biome.AshLands))
+                    {
+                        warmLandShoreCount++;
+                    }
+
                     if (h >= DeathrunGroundedMath.CoastalShoreMinHeightY)
                     {
                         scenicCount++;
                         shoreSum += h;
+
+                        if (b == Heightmap.Biome.BlackForest)
+                        {
+                            blackForestShoreCount++;
+                        }
+                        else if (b == Heightmap.Biome.Plains)
+                        {
+                            plainsShoreCount++;
+                        }
+                        else if (b == Heightmap.Biome.DeepNorth || b == Heightmap.Biome.Mountain)
+                        {
+                            arcticShoreCount++;
+                        }
                     }
                 }
             }

@@ -84,6 +84,12 @@ namespace ValheimDeathrun.UI
         };
 
         private static readonly GUILayoutOption[] OptIcon54 = { GUILayout.Width(54f), GUILayout.Height(54f) };
+        private static readonly GUILayoutOption[] OptExpandWidthH30 = { GUILayout.ExpandWidth(true), GUILayout.Height(30f) };
+        private static readonly GUILayoutOption[] OptExpandWidthH2 = { GUILayout.ExpandWidth(true), GUILayout.Height(2f) };
+        private static readonly GUILayoutOption[] OptExpandHeight = { GUILayout.ExpandHeight(true) };
+        private static readonly GUILayoutOption[] OptChooseBtn = { GUILayout.Width(118f), GUILayout.Height(58f) };
+        private static readonly GUILayoutOption[] OptRandomizeBtn = { GUILayout.Width(150f), GUILayout.Height(28f) };
+        private static readonly GUILayoutOption[] OptCloseBtn = { GUILayout.Width(120f), GUILayout.Height(28f) };
         private static bool _isBlockingInput;
         private static Vector2 _cardsScroll;
         private static GUIStyle _windowStyle;
@@ -132,6 +138,35 @@ namespace ValheimDeathrun.UI
             IsOpen = false;
             RemainingSec = 0f;
             SetInputBlock(false);
+        }
+
+        public static void Dispose()
+        {
+            Close();
+            SelectedMode = null;
+            _windowStyle = null;
+            _titleStyle = null;
+            _titleShadowStyle = null;
+            _timerStyle = null;
+            _cardBoxStyle = null;
+            _optionTitleStyle = null;
+            _optionTagStyle = null;
+            _optionDescStyle = null;
+            _selectButtonStyle = null;
+            _amberButtonStyle = null;
+            _dangerButtonStyle = null;
+            _disabledButtonStyle = null;
+            DestroyTexture(ref _goldTrimTex);
+            DestroyTexture(ref _bronzeDividerTex);
+            DestroyTexture(ref _bgTex);
+            DestroyTexture(ref _cardTex);
+            DestroyTexture(ref _btnTex);
+            DestroyTexture(ref _btnHoverTex);
+            DestroyTexture(ref _amberBtnTex);
+            DestroyTexture(ref _amberBtnHoverTex);
+            DestroyTexture(ref _dangerBtnTex);
+            DestroyTexture(ref _dangerBtnHoverTex);
+            DestroyTexture(ref _disabledBtnTex);
         }
 
         public static void TickCountdown(float dt)
@@ -199,7 +234,7 @@ namespace ValheimDeathrun.UI
                 GUILayout.BeginArea(new Rect(panelRect.x + 20f, panelRect.y + 16f, panelRect.width - 40f, panelRect.height - 32f));
 
                 const string headerTitle = "VALHALLA END-PORTAL — SELECT 1v1 FINALE DUEL";
-                Rect titleRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 30f, GUILayout.ExpandWidth(true), GUILayout.Height(30f));
+                Rect titleRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 30f, OptExpandWidthH30);
                 GUI.Label(new Rect(titleRect.x + 1.5f, titleRect.y + 1.5f, titleRect.width, titleRect.height), headerTitle, _titleShadowStyle);
                 GUI.Label(titleRect, headerTitle, _titleStyle);
 
@@ -209,7 +244,7 @@ namespace ValheimDeathrun.UI
                     _timerStyle);
 
                 GUILayout.Space(4f);
-                Rect dividerRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 2f, GUILayout.ExpandWidth(true), GUILayout.Height(2f));
+                Rect dividerRect = GUILayoutUtility.GetRect(panelRect.width - 40f, 2f, OptExpandWidthH2);
                 if (_bronzeDividerTex != null)
                 {
                     GUI.DrawTexture(new Rect(dividerRect.x, dividerRect.y, dividerRect.width, 1f), _bronzeDividerTex);
@@ -217,7 +252,7 @@ namespace ValheimDeathrun.UI
 
                 GUILayout.Space(8f);
 
-                _cardsScroll = GUILayout.BeginScrollView(_cardsScroll, GUILayout.ExpandHeight(true));
+                _cardsScroll = GUILayout.BeginScrollView(_cardsScroll, OptExpandHeight);
                 for (int i = 0; i < optionCount; i++)
                 {
                     FinaleOptionInfo opt = AllOptions[i];
@@ -241,7 +276,7 @@ namespace ValheimDeathrun.UI
 
                     bool canVote = RemainingSec > 0.05f;
                     GUI.enabled = canVote;
-                    if (GUILayout.Button("CHOOSE", canVote ? _selectButtonStyle : _disabledButtonStyle, GUILayout.Width(118f), GUILayout.Height(58f)))
+                    if (GUILayout.Button("CHOOSE", canVote ? _selectButtonStyle : _disabledButtonStyle, OptChooseBtn))
                     {
                         SelectOption(opt.Mode);
                     }
@@ -259,14 +294,14 @@ namespace ValheimDeathrun.UI
                 GUILayout.FlexibleSpace();
                 bool canRandomize = RemainingSec > 0.05f;
                 GUI.enabled = canRandomize;
-                if (GUILayout.Button("Randomize Now", canRandomize ? _amberButtonStyle : _disabledButtonStyle, GUILayout.Width(150f), GUILayout.Height(28f)))
+                if (GUILayout.Button("Randomize Now", canRandomize ? _amberButtonStyle : _disabledButtonStyle, OptRandomizeBtn))
                 {
                     int pick = UnityEngine.Random.Range(0, optionCount);
                     SelectOption(AllOptions[pick].Mode);
                 }
                 GUI.enabled = true;
                 GUILayout.Space(12f);
-                if (GUILayout.Button("Close [Esc]", _dangerButtonStyle, GUILayout.Width(120f), GUILayout.Height(28f)))
+                if (GUILayout.Button("Close [Esc]", _dangerButtonStyle, OptCloseBtn))
                 {
                     Close();
                 }
@@ -493,6 +528,15 @@ namespace ValheimDeathrun.UI
 
             tex.Apply();
             return tex;
+        }
+
+        private static void DestroyTexture(ref Texture2D tex)
+        {
+            if (tex != null)
+            {
+                UnityEngine.Object.Destroy(tex);
+                tex = null;
+            }
         }
     }
 }

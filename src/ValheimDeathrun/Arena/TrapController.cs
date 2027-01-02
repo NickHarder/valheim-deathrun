@@ -5,6 +5,7 @@ using UnityEngine;
 using ValheimDeathrun.Combat;
 using ValheimDeathrun.Config;
 using ValheimDeathrun.Core;
+using ValheimDeathrun.UI;
 
 namespace ValheimDeathrun.Arena
 {
@@ -48,6 +49,14 @@ namespace ValheimDeathrun.Arena
         public bool IsActive { get; set; }
         public float CooldownRemaining { get; set; }
         public bool IsSpent { get; set; }
+
+        /// <summary>
+        /// When true (default), Loki's trap station is visually represented by the custom Blender
+        /// <c>deathrun_loki_pedestal</c> v3 model so redundant vanilla plinths, shafts, neon-green
+        /// crystal orbs, and untextured particle squares are suppressed while preserving full
+        /// collider, Hoverable/Interactable, HandlePivot, and subtle state-light glow behavior.
+        /// </summary>
+        public bool UseCustomPedestalVisual { get; set; } = true;
 
         public Transform HandlePivot => _armPivot;
         public float CurrentHandleAngleDeg => _currentAngleDeg;
@@ -162,7 +171,9 @@ namespace ValheimDeathrun.Arena
                 status = "<color=#55FF77>READY</color>";
             }
 
-            return $"{DisplayName} [{Archetype}]\nStatus: {status}\n[<color=yellow><b>E</b></color>] or [<color=yellow><b>L</b></color>] Activate Trap";
+            string cleanName = DeathrunHudOverlay.FormatTrapDisplayName(string.IsNullOrEmpty(DisplayName) ? TrapKey : DisplayName);
+            string cleanArchetype = DeathrunHudOverlay.FormatTrapDisplayName(Archetype.ToString());
+            return $"{cleanName} [{cleanArchetype}]\nStatus: {status}\n[<color=yellow><b>E</b></color>] or [<color=yellow><b>L</b></color>] Activate Trap";
         }
 
         public string GetHoverName() => string.IsNullOrEmpty(DisplayName) ? "Loki Rune Lever" : DisplayName;
@@ -198,10 +209,37 @@ namespace ValheimDeathrun.Arena
             {
                 BoxCollider rootCol = gameObject.AddComponent<BoxCollider>();
                 rootCol.center = new Vector3(0f, 0.65f, 0f);
-                rootCol.size = new Vector3(0.60f, 1.35f, 0.60f);
+                rootCol.size = new Vector3(0.68f, 1.40f, 0.68f);
             }
 
-            // Base Valheim plinth (zero-ZDO stripped)
+            // Unscaled pivot at top of plinth so HandlePivot / spring angle API remains intact
+            var pivotObj = new GameObject("LeverHandlePivot");
+            pivotObj.hideFlags = HideFlags.HideAndDontSave;
+            pivotObj.transform.SetParent(transform, false);
+            pivotObj.transform.localPosition = new Vector3(0f, 0.64f, 0f);
+            pivotObj.transform.localRotation = Quaternion.Euler(_currentAngleDeg, 0f, 0f);
+            _armPivot = pivotObj.transform;
+
+            if (UseCustomPedestalVisual)
+            {
+                // Custom Blender deathrun_loki_pedestal v3 owns the visible pedestal, carved runes,
+                // and wrought-iron pull lever; attach ONLY a tight rune-band state Light
+                // (range=1.8f, intensity=0.85f so it illuminates carved runes without painting the right handrail).
+                var glowObj = new GameObject("LeverRuneStateLight");
+                glowObj.hideFlags = HideFlags.HideAndDontSave;
+                glowObj.transform.SetParent(transform, false);
+                glowObj.transform.localPosition = new Vector3(0f, 0.85f, 0f);
+                Light cleanLight = glowObj.AddComponent<Light>();
+                cleanLight.type = LightType.Point;
+                cleanLight.color = new Color(0.22f, 0.95f, 0.45f);
+                cleanLight.range = 1.8f;
+                cleanLight.intensity = 0.85f;
+                cleanLight.shadows = LightShadows.None;
+                _stateLight = cleanLight;
+                return;
+            }
+
+            // Fallback non-custom vanilla plinth (zero-ZDO stripped)
             string plinthPrefabName;
             GameObject plinth = TrapController.TryInstantiateStrippedVisual(
                 new[] { "stone_pillar", "wood_beam", "piece_groundtorch_wood" },
@@ -228,13 +266,6 @@ namespace ValheimDeathrun.Arena
                     plinth.transform.localScale = new Vector3(0.55f, 0.42f, 0.55f);
                 }
             }
-
-            // Unscaled pivot at top of plinth so X-rotation never shears the handle
-            var pivotObj = new GameObject("LeverHandlePivot");
-            pivotObj.transform.SetParent(transform, false);
-            pivotObj.transform.localPosition = new Vector3(0f, 0.64f, 0f);
-            pivotObj.transform.localRotation = Quaternion.Euler(_currentAngleDeg, 0f, 0f);
-            _armPivot = pivotObj.transform;
 
             // Real stripped Valheim lever / torch arm mounted to the pivoting handle transform
             string handlePrefabName;
@@ -272,6 +303,7 @@ namespace ValheimDeathrun.Arena
             {
                 // Non-primitive LineRenderer fallback handle so the pivot swing remains readable
                 var lineObj = new GameObject("LeverHandleShaftFallback");
+                lineObj.hideFlags = HideFlags.HideAndDontSave;
                 lineObj.transform.SetParent(_armPivot, false);
                 LineRenderer lr = lineObj.AddComponent<LineRenderer>();
                 lr.useWorldSpace = false;
@@ -293,6 +325,7 @@ namespace ValheimDeathrun.Arena
 
             // Glowing rune crown at tip of pivoting arm (stripped Valheim core + Light + ParticleSystem)
             var pommelRoot = new GameObject("LeverRunePommel");
+            pommelRoot.hideFlags = HideFlags.HideAndDontSave;
             pommelRoot.transform.SetParent(_armPivot, false);
             pommelRoot.transform.localPosition = new Vector3(0f, 0.80f, 0f);
 
@@ -377,7 +410,12 @@ namespace ValheimDeathrun.Arena
 
         private Material CreateOwnedMaterial(Color color)
         {
-            Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard") ?? Shader.Find("Hidden/Internal-Colored");
+            Shader shader = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
+                            ?? Shader.Find("Particles/Standard Unlit")
+                            ?? Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Unlit/Color")
+                            ?? Shader.Find("Standard")
+                            ?? Shader.Find("Hidden/Internal-Colored");
             if (shader == null)
             {
                 return null;
@@ -385,7 +423,22 @@ namespace ValheimDeathrun.Arena
 
             var mat = new Material(shader);
             mat.hideFlags = HideFlags.HideAndDontSave;
-            mat.color = color;
+            Texture2D softTex = TrapController.EnsureSoftRadialParticleTexture();
+            if (softTex != null)
+            {
+                mat.mainTexture = softTex;
+            }
+
+            if (mat.HasProperty("_TintColor"))
+            {
+                mat.SetColor("_TintColor", color);
+            }
+
+            if (mat.HasProperty("_Color"))
+            {
+                mat.color = color;
+            }
+
             _ownedMaterials.Add(mat);
             return mat;
         }
@@ -428,7 +481,15 @@ namespace ValheimDeathrun.Arena
             if (_stateLight != null)
             {
                 _stateLight.color = stateColor;
-                _stateLight.intensity = lightIntensity;
+                if (UseCustomPedestalVisual)
+                {
+                    _stateLight.range = 1.8f;
+                    _stateLight.intensity = Mathf.Min(0.85f, lightIntensity * 0.405f);
+                }
+                else
+                {
+                    _stateLight.intensity = lightIntensity;
+                }
             }
 
             if (_stateMotes != null)
@@ -515,7 +576,7 @@ namespace ValheimDeathrun.Arena
             public float CooldownRemaining;
             public float SubTickTimer;
             public float LastLightningVfxTime = -10f;
-            public bool ClientRigCacheSearched;
+            public float NextClientRigSearchTime;
         }
 
         private static readonly List<TrapRuntimeStation> Stations = new List<TrapRuntimeStation>(16);
@@ -814,7 +875,7 @@ namespace ValheimDeathrun.Arena
                 {
                     TrapId = i,
                     Def = def,
-                    LeverWorldPos = origin + new Vector3(def.LeverOffset.X, def.LeverOffset.Y, def.LeverOffset.Z),
+                    LeverWorldPos = ResolveLeverWorldPos(course, def, origin),
                     EffectWorldPos = origin + new Vector3(def.EffectOffset.X, def.EffectOffset.Y, def.EffectOffset.Z)
                 };
 
@@ -860,7 +921,7 @@ namespace ValheimDeathrun.Arena
                 {
                     TrapId = i,
                     Def = def,
-                    LeverWorldPos = origin + new Vector3(def.LeverOffset.X, def.LeverOffset.Y, def.LeverOffset.Z),
+                    LeverWorldPos = ResolveLeverWorldPos(sidecar, def, origin),
                     EffectWorldPos = origin + new Vector3(def.EffectOffset.X, def.EffectOffset.Y, def.EffectOffset.Z)
                 };
 
@@ -1199,9 +1260,23 @@ namespace ValheimDeathrun.Arena
         // Rig Spawning (Server)
         // --------------------------------------------------------------------
 
+        private static Vector3 ResolveLeverWorldPos(CourseSidecarData course, TrapStationDef def, Vector3 origin)
+        {
+            float localX = def.LeverOffset.X;
+            if (course != null && string.Equals(course.CourseName, "BifrostRun", StringComparison.OrdinalIgnoreCase))
+            {
+                // Offset BifrostRun Loki trap levers flush beside the right stone parapet (X=12.28m)
+                // so they align 1:1 with LokiPedestal visuals and leave Loki's center walkway clear.
+                localX = 12.28f;
+            }
+
+            return origin + new Vector3(localX, def.LeverOffset.Y, def.LeverOffset.Z);
+        }
+
         private static LokiTrapLever SpawnLeverObject(TrapRuntimeStation station)
         {
             var leverObj = new GameObject("Deathrun_LokiLever_" + station.TrapId);
+            leverObj.hideFlags = HideFlags.HideAndDontSave;
             leverObj.transform.position = station.LeverWorldPos - new Vector3(0f, 0.55f, 0f);
             leverObj.transform.localScale = Vector3.one;
 
@@ -1212,9 +1287,10 @@ namespace ValheimDeathrun.Arena
             LokiTrapLever lever = leverObj.AddComponent<LokiTrapLever>();
             lever.TrapId = station.TrapId;
             lever.TrapKey = station.Def.TrapId ?? station.TrapId.ToString();
-            lever.DisplayName = string.IsNullOrEmpty(station.Def.DisplayName)
-                ? station.Def.Archetype.ToString()
-                : station.Def.DisplayName;
+            lever.DisplayName = DeathrunHudOverlay.FormatTrapDisplayName(
+                string.IsNullOrEmpty(station.Def.DisplayName)
+                    ? (station.Def.TrapId ?? station.Def.Archetype.ToString())
+                    : station.Def.DisplayName);
             lever.Archetype = station.Def.Archetype;
             lever.ApplyState(false, false, 0f, false);
             return lever;
@@ -1231,20 +1307,23 @@ namespace ValheimDeathrun.Arena
             {
                 case TrapArchetype.DrawbridgeDrop:
                 {
-                    GameObject bridge = SpawnTaggedTrapPrefab(
-                        "piece_drawbridge",
-                        "wood_floor",
-                        station.EffectWorldPos,
-                        Quaternion.identity,
-                        station);
-                    if (bridge != null)
+                    // Spawn flush horizontal wood_floor trapdoor planks seated directly in the runner
+                    // viaduct deck (NOT vertical piece_drawbridge castle doors which tower upward
+                    // into Loki's overlook silhouette when closed!).
+                    Vector3[] deckPlankOffsets =
                     {
-                        Door door = bridge.GetComponentInChildren<Door>();
-                        if (door != null)
-                        {
-                            door.m_canNotBeClosed = false;
-                            door.SetState(0);
-                        }
+                        new Vector3(-1.0f, 0f, 0f),
+                        new Vector3(1.0f, 0f, 0f)
+                    };
+
+                    for (int i = 0; i < deckPlankOffsets.Length; i++)
+                    {
+                        SpawnTaggedTrapPrefab(
+                            "wood_floor",
+                            "stone_floor",
+                            station.EffectWorldPos + deckPlankOffsets[i],
+                            Quaternion.identity,
+                            station);
                     }
                     break;
                 }
@@ -1877,10 +1956,13 @@ namespace ValheimDeathrun.Arena
                 }
             }
 
-            // On remote clients, lazily locate replicated dr_trap_id == trapId pieces once
-            if (station.RigObjects.Count == 0 && !station.ClientRigCacheSearched)
+            // On remote clients, lazily locate replicated dr_trap_id == trapId pieces with a 2.0s retry
+            // until RigObjects.Count > 0 so drawbridges streaming into zone range after the first RPC still bind.
+            const float clientRigRetryIntervalSec = 2.0f;
+            float now = Time.unscaledTime;
+            if (station.RigObjects.Count == 0 && now >= station.NextClientRigSearchTime)
             {
-                station.ClientRigCacheSearched = true;
+                station.NextClientRigSearchTime = now + clientRigRetryIntervalSec;
                 ZNetView[] allViews = UnityEngine.Object.FindObjectsByType<ZNetView>(FindObjectsSortMode.None);
                 float maxDistSq = 18f * 18f;
                 for (int i = 0; i < allViews.Length; i++)
@@ -2153,7 +2235,10 @@ namespace ValheimDeathrun.Arena
             float upwardBoost)
         {
             string causeLabel = station != null && station.Def != null
-                ? (string.IsNullOrEmpty(station.Def.DisplayName) ? station.Def.Archetype.ToString() : station.Def.DisplayName)
+                ? DeathrunHudOverlay.FormatTrapDisplayName(
+                    string.IsNullOrEmpty(station.Def.DisplayName)
+                        ? (station.Def.TrapId ?? station.Def.Archetype.ToString())
+                        : station.Def.DisplayName)
                 : "Loki Trap";
 
             List<Player> players = Player.GetAllPlayers();
@@ -2364,6 +2449,60 @@ namespace ValheimDeathrun.Arena
         }
 
         private static GameObject _visualStagingHolder;
+        private static Texture2D _softRadialParticleTex;
+
+        internal static void DisposeSharedAssets()
+        {
+            if (_softRadialParticleTex != null)
+            {
+                UnityEngine.Object.Destroy(_softRadialParticleTex);
+                _softRadialParticleTex = null;
+            }
+
+            if (_visualStagingHolder != null)
+            {
+                UnityEngine.Object.Destroy(_visualStagingHolder);
+                _visualStagingHolder = null;
+            }
+        }
+
+        internal static Texture2D EnsureSoftRadialParticleTexture()
+        {
+            if (_softRadialParticleTex != null)
+            {
+                return _softRadialParticleTex;
+            }
+
+            if (GUIManager.IsHeadless())
+            {
+                return null;
+            }
+
+            const int size = 32;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false);
+            tex.name = "Deathrun_TrapSoftRadialTex";
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y - half) / half;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dist = Mathf.Sqrt((dx * dx) + (dy * dy));
+                    float falloff = Mathf.Clamp01(1f - dist);
+                    float alpha = falloff * falloff;
+                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+                }
+            }
+
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            _softRadialParticleTex = tex;
+            return _softRadialParticleTex;
+        }
 
         private sealed class TelegraphMaterialCleanup : MonoBehaviour
         {
@@ -2554,12 +2693,18 @@ namespace ValheimDeathrun.Arena
             }
         }
 
-        private static Material CreateTelegraphMaterial(Color color, TelegraphMaterialCleanup cleanup)
+        private static Material CreateTelegraphMaterial(Color color, TelegraphMaterialCleanup cleanup, bool useSoftParticleTexture = false)
         {
-            Shader shader = Shader.Find("Sprites/Default")
-                            ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended")
-                            ?? Shader.Find("Unlit/Color")
-                            ?? Shader.Find("Standard");
+            Shader shader = useSoftParticleTexture
+                ? (Shader.Find("Legacy Shaders/Particles/Alpha Blended")
+                   ?? Shader.Find("Particles/Standard Unlit")
+                   ?? Shader.Find("Sprites/Default")
+                   ?? Shader.Find("Unlit/Color")
+                   ?? Shader.Find("Standard"))
+                : (Shader.Find("Sprites/Default")
+                   ?? Shader.Find("Legacy Shaders/Particles/Alpha Blended")
+                   ?? Shader.Find("Unlit/Color")
+                   ?? Shader.Find("Standard"));
             if (shader == null)
             {
                 return null;
@@ -2567,7 +2712,25 @@ namespace ValheimDeathrun.Arena
 
             var mat = new Material(shader);
             mat.hideFlags = HideFlags.HideAndDontSave;
-            mat.color = color;
+            if (useSoftParticleTexture)
+            {
+                Texture2D softTex = EnsureSoftRadialParticleTexture();
+                if (softTex != null)
+                {
+                    mat.mainTexture = softTex;
+                }
+            }
+
+            if (mat.HasProperty("_TintColor"))
+            {
+                mat.SetColor("_TintColor", color);
+            }
+
+            if (mat.HasProperty("_Color"))
+            {
+                mat.color = color;
+            }
+
             cleanup?.Track(mat);
             return mat;
         }
@@ -2660,7 +2823,7 @@ namespace ValheimDeathrun.Arena
             shape.radius = isThor ? 1.15f : 0.75f;
 
             ParticleSystemRenderer psr = sparksObj.GetComponent<ParticleSystemRenderer>();
-            Material sparkMat = CreateTelegraphMaterial(beaconColor, cleanup);
+            Material sparkMat = CreateTelegraphMaterial(beaconColor, cleanup, useSoftParticleTexture: true);
             if (psr != null && sparkMat != null)
             {
                 psr.sharedMaterial = sparkMat;
