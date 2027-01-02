@@ -45,6 +45,15 @@ namespace ValheimDeathrun.Combat
         private static readonly List<HotPotatoPassArcRunner> ActiveHotPotatoPassArcs = new List<HotPotatoPassArcRunner>(8);
         private static readonly List<Material> OwnedArcadeMaterials = new List<Material>(8);
 
+        private static readonly int SpleefColorPropId = Shader.PropertyToID("_Color");
+        private static readonly int SpleefTintColorPropId = Shader.PropertyToID("_TintColor");
+        private static readonly int SpleefEmissionColorPropId = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color FrostIceShatterColor = new Color(0.68f, 0.90f, 1.0f, 0.85f);
+
+        private static Material _frostShatterParticleMat;
+        private static Texture2D _frostShatterParticleTex;
+        private static MaterialPropertyBlock _frostShatterMpb;
+
         private static GameObject _vfxStagingHolder;
         private static GameObject _hotPotatoCoreRoot;
         private static Transform _hotPotatoCoreVisual;
@@ -422,10 +431,11 @@ namespace ValheimDeathrun.Combat
         }
 
         /// <summary>
-        /// Client-side zero-ZDO RunicSpleef tile warning &amp; crumble sequence:
-        /// <paramref name="warningSec"/> (default 0.55s) of molten orange glow + high-frequency
-        /// XZ jitter (±0.09m) + ±3.5° wobble, then disables colliders and runs a 0.7s accelerating
-        /// tumbling free-fall.
+        /// Client-side zero-ZDO RunicSpleef glacier floe warning &amp; crumble sequence:
+        /// <paramref name="warningSec"/> (default 0.55s) of controlled MaterialPropertyBlock icy-cyan-to-amber
+        /// fissure pulse (&lt;= 0.35 emission, preserving chiseled ice albedo &amp; cracks), unmistakable physical
+        /// instability (7.5° pre-tilt wobble, -0.14m initial dip, ±0.09m lateral shudder), then disables
+        /// colliders, emits translucent frosty cyan-white ice shatter debris, and runs a 0.7s tumbling free-fall.
         /// </summary>
         public static bool HasActiveSpleefCrumbler(GameObject tileGo)
         {
@@ -639,6 +649,13 @@ namespace ValheimDeathrun.Combat
             }
 
             OwnedArcadeMaterials.Clear();
+            _frostShatterParticleMat = null;
+
+            if (_frostShatterParticleTex != null)
+            {
+                UnityEngine.Object.Destroy(_frostShatterParticleTex);
+                _frostShatterParticleTex = null;
+            }
 
             if (_vfxStagingHolder != null)
             {
@@ -1767,14 +1784,148 @@ namespace ValheimDeathrun.Combat
             return mat;
         }
 
+        private static Texture2D EnsureFrostShatterParticleTexture()
+        {
+            if (_frostShatterParticleTex != null)
+            {
+                return _frostShatterParticleTex;
+            }
+
+            const int size = 32;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
+            {
+                name = "Deathrun_FrostShatterShardTex",
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y - half) / half;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    // Faceted elongated crystal diamond silhouette so shards read as crisp ice splinters
+                    float d = (Mathf.Abs(dx) / 0.56f) + (Mathf.Abs(dy) / 0.94f);
+                    float edgeAlpha = Mathf.Clamp01((1.0f - d) * 6.5f);
+                    float facet = (dx < 0.08f && dy > -0.15f) ? 1.0f : 0.84f;
+                    float alpha = edgeAlpha * (0.78f + (0.22f * Mathf.Clamp01(1.0f - d)));
+                    tex.SetPixel(x, y, new Color(facet, Mathf.Min(1f, facet + 0.06f), 1f, alpha));
+                }
+            }
+
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            _frostShatterParticleTex = tex;
+            return tex;
+        }
+
+        private static Material EnsureFrostShatterParticleMaterial()
+        {
+            if (_frostShatterParticleMat != null)
+            {
+                return _frostShatterParticleMat;
+            }
+
+            Material mat = CreateOwnedArcadeMaterial(Color.white, emissive: false);
+            if (mat != null)
+            {
+                mat.name = "Deathrun_FrostShatterParticleMat";
+                mat.mainTexture = EnsureFrostShatterParticleTexture();
+                if (mat.HasProperty(SpleefColorPropId))
+                {
+                    mat.SetColor(SpleefColorPropId, Color.white);
+                }
+            }
+
+            _frostShatterParticleMat = mat;
+            return mat;
+        }
+
+        private static void SpawnFrostIceShatterVfx(Vector3 worldPos)
+        {
+            if (GUIManager.IsHeadless())
+            {
+                return;
+            }
+
+            // Skip vanilla vfx_ice_destroyed / vfx_RockDestroyed smoke/dust billboard prefabs so no
+            // oversized opaque billboard puff can white-out the camera; emit only crisp crystalline
+            // ice shards centered at the floe base position while keeping the plunging floe 100% visible.
+            Material particleMat = EnsureFrostShatterParticleMaterial();
+            if (_frostShatterMpb == null)
+            {
+                _frostShatterMpb = new MaterialPropertyBlock();
+            }
+
+            _frostShatterMpb.Clear();
+            _frostShatterMpb.SetColor(SpleefColorPropId, FrostIceShatterColor);
+            _frostShatterMpb.SetColor(SpleefTintColorPropId, FrostIceShatterColor);
+
+            var burstObj = new GameObject("Deathrun_IceShatterBurst");
+            burstObj.hideFlags = HideFlags.HideAndDontSave;
+            burstObj.transform.position = worldPos;
+            burstObj.transform.rotation = Quaternion.Euler(-90f, 0f, 0f);
+
+            ParticleSystem burstPs = burstObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule bMain = burstPs.main;
+            bMain.loop = false;
+            bMain.duration = 0.35f;
+            bMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.85f);
+            bMain.startSpeed = new ParticleSystem.MinMaxCurve(2.5f, 5.5f);
+            bMain.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.22f);
+            bMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            bMain.gravityModifier = new ParticleSystem.MinMaxCurve(1.4f);
+            bMain.startColor = new ParticleSystem.MinMaxGradient(
+                FrostIceShatterColor,
+                new Color(0.90f, 0.97f, 1.0f, 0.85f));
+            bMain.maxParticles = 32;
+            bMain.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            ParticleSystem.EmissionModule bEmission = burstPs.emission;
+            bEmission.enabled = false;
+
+            ParticleSystem.ShapeModule bShape = burstPs.shape;
+            bShape.enabled = true;
+            bShape.shapeType = ParticleSystemShapeType.Cone;
+            bShape.angle = 65f;
+            bShape.radius = 0.85f;
+
+            ParticleSystemRenderer bPsr = burstObj.GetComponent<ParticleSystemRenderer>();
+            if (bPsr != null)
+            {
+                bPsr.renderMode = ParticleSystemRenderMode.Billboard;
+                bPsr.maxParticleSize = 0.07f;
+                if (particleMat != null)
+                {
+                    bPsr.sharedMaterial = particleMat;
+                }
+
+                bPsr.SetPropertyBlock(_frostShatterMpb);
+                bPsr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                bPsr.receiveShadows = false;
+            }
+
+            burstPs.Emit(24);
+            UnityEngine.Object.Destroy(burstObj, 1.4f);
+        }
+
         private sealed class SpleefTileCrumbleRunner : MonoBehaviour
         {
+            public const float WarningPreTiltDegrees = 7.5f;
+            public const float WarningInitialDipMeters = -0.14f;
+            public const float WarningLateralShudderMeters = 0.09f;
+            public const float MaxWarningEmissionIntensity = 0.35f;
+
             private float _warningSec = 0.55f;
             private float _fallSec = 0.70f;
             private float _elapsed;
             private float _fallElapsed;
             private float _fallVelY;
             private float _seed;
+            private float _tiltSignX = 1f;
+            private float _tiltSignZ = 1f;
             private bool _isFalling;
             private bool _hasNetView;
 
@@ -1785,8 +1936,8 @@ namespace ValheimDeathrun.Combat
             private Vector3 _tumbleAngularVel;
 
             private Renderer[] _renderers;
-            private readonly List<Material> _runtimeMaterials = new List<Material>(4);
-            private readonly List<Color> _originalColors = new List<Color>(4);
+            private Color[] _baseAlbedoColors;
+            private MaterialPropertyBlock _mpb;
 
             public void Begin(float warningSec, float fallSec)
             {
@@ -1806,25 +1957,23 @@ namespace ValheimDeathrun.Combat
                 float s1 = ((hash & 1) == 0) ? 1f : -1f;
                 float s2 = ((hash & 2) == 0) ? 1f : -1f;
                 float s3 = ((hash & 4) == 0) ? 1f : -1f;
+                _tiltSignX = s1;
+                _tiltSignZ = s3;
                 _tumbleAngularVel = new Vector3(175f * s1, 145f * s2, 160f * s3);
                 _driftVelXZ = new Vector3(0.45f * s1, 0f, 0.45f * s3);
 
+                _mpb = new MaterialPropertyBlock();
                 _renderers = GetComponentsInChildren<Renderer>(true);
-                if (_renderers != null)
+                if (_renderers != null && _renderers.Length > 0)
                 {
+                    _baseAlbedoColors = new Color[_renderers.Length];
                     for (int i = 0; i < _renderers.Length; i++)
                     {
                         Renderer rend = _renderers[i];
-                        if (rend == null || rend.sharedMaterial == null)
-                        {
-                            continue;
-                        }
-
-                        var matCopy = new Material(rend.sharedMaterial);
-                        matCopy.hideFlags = HideFlags.HideAndDontSave;
-                        rend.sharedMaterial = matCopy;
-                        _runtimeMaterials.Add(matCopy);
-                        _originalColors.Add(matCopy.HasProperty("_Color") ? matCopy.color : Color.white);
+                        Material shared = rend != null ? rend.sharedMaterial : null;
+                        _baseAlbedoColors[i] = (shared != null && shared.HasProperty(SpleefColorPropId))
+                            ? shared.GetColor(SpleefColorPropId)
+                            : new Color(0.93f, 0.98f, 1.0f, 1f);
                     }
                 }
 
@@ -1844,42 +1993,55 @@ namespace ValheimDeathrun.Combat
                     _elapsed += dt;
                     float u = Mathf.Clamp01(_elapsed / _warningSec);
 
-                    // Molten orange glow ramp
-                    Color moltenTint = Color.Lerp(
-                        new Color(1.0f, 0.56f, 0.12f, 1f),
-                        new Color(1.0f, 0.24f, 0.04f, 1f),
+                    // Controlled icy-cyan-to-amber crack highlight via MaterialPropertyBlock (<= 0.35 emission)
+                    // so the chiseled glacier albedo, fissures, and normal relief stay crisp (never flat unlit washout).
+                    float pulse = 0.5f + (0.5f * Mathf.Sin((_elapsed * 26f) + _seed));
+                    float emissionIntensity = Mathf.Min(
+                        MaxWarningEmissionIntensity,
+                        (0.14f + (0.16f * u)) + (0.05f * pulse));
+                    Color crackHighlight = Color.Lerp(
+                        new Color(0.38f, 0.88f, 1.0f, 1f),
+                        new Color(1.0f, 0.62f, 0.22f, 1f),
                         u);
-                    Color moltenEmission = new Color(1.6f, 0.55f, 0.08f) * (0.35f + (1.25f * u));
+                    Color controlledEmission = crackHighlight * emissionIntensity;
+                    Color subtleAlbedoShift = Color.Lerp(
+                        new Color(0.76f, 0.94f, 1.0f, 1f),
+                        new Color(1.0f, 0.84f, 0.58f, 1f),
+                        u);
 
-                    for (int i = 0; i < _runtimeMaterials.Count; i++)
+                    if (_renderers != null && _mpb != null)
                     {
-                        Material m = _runtimeMaterials[i];
-                        if (m == null)
+                        float albedoBlend = 0.18f + (0.20f * u);
+                        for (int i = 0; i < _renderers.Length; i++)
                         {
-                            continue;
-                        }
+                            Renderer rend = _renderers[i];
+                            if (rend == null)
+                            {
+                                continue;
+                            }
 
-                        if (m.HasProperty("_Color"))
-                        {
-                            m.color = Color.Lerp(_originalColors[i], moltenTint, 0.35f + (0.65f * u));
-                        }
-
-                        if (m.HasProperty("_EmissionColor"))
-                        {
-                            m.EnableKeyword("_EMISSION");
-                            m.SetColor("_EmissionColor", moltenEmission);
+                            Color baseCol = (_baseAlbedoColors != null && i < _baseAlbedoColors.Length)
+                                ? _baseAlbedoColors[i]
+                                : new Color(0.93f, 0.98f, 1.0f, 1f);
+                            _mpb.Clear();
+                            _mpb.SetColor(SpleefColorPropId, Color.Lerp(baseCol, subtleAlbedoShift, albedoBlend));
+                            _mpb.SetColor(SpleefEmissionColorPropId, controlledEmission);
+                            rend.SetPropertyBlock(_mpb);
                         }
                     }
 
-                    // High-freq XZ jitter (±0.09m) + ±3.5° wobble
-                    float jitterAmp = 0.09f * (0.35f + (0.65f * u));
-                    float jx = Mathf.Sin((_elapsed * 82f) + _seed) * jitterAmp;
-                    float jz = Mathf.Cos((_elapsed * 94f) + (_seed * 1.7f)) * jitterAmp;
-                    transform.position = _basePos + new Vector3(jx, 0f, jz);
+                    // Unmistakable physical instability during warning (prominent by Frame 2 +0.30s):
+                    // -0.14m initial dip, ±0.09m lateral shudder, and 7.5° pre-tilt lean + wobble
+                    float dipY = WarningInitialDipMeters * (0.45f + (0.55f * u));
+                    float jitterAmp = WarningLateralShudderMeters * (0.55f + (0.45f * u));
+                    float jx = Mathf.Sin((_elapsed * 78f) + _seed) * jitterAmp;
+                    float jz = Mathf.Cos((_elapsed * 92f) + (_seed * 1.7f)) * jitterAmp;
+                    transform.position = _basePos + new Vector3(jx, dipY, jz);
 
-                    float wobbleAmp = 3.5f * (0.4f + (0.6f * u));
-                    float wx = Mathf.Sin((_elapsed * 56f) + (_seed * 0.7f)) * wobbleAmp;
-                    float wz = Mathf.Cos((_elapsed * 64f) + (_seed * 1.3f)) * wobbleAmp;
+                    float preTiltDeg = WarningPreTiltDegrees * (0.55f + (0.45f * u));
+                    float wobbleAmp = 3.2f * (0.50f + (0.50f * u));
+                    float wx = (_tiltSignX * preTiltDeg) + (Mathf.Sin((_elapsed * 54f) + (_seed * 0.7f)) * wobbleAmp);
+                    float wz = (_tiltSignZ * (preTiltDeg * 0.75f)) + (Mathf.Cos((_elapsed * 62f) + (_seed * 1.3f)) * wobbleAmp);
                     transform.rotation = _baseRot * Quaternion.Euler(wx, 0f, wz);
 
                     if (_elapsed >= _warningSec)
@@ -1944,21 +2106,12 @@ namespace ValheimDeathrun.Combat
                     }
                 }
 
-                SpawnZeroZdoStrippedVfx("vfx_RockDestroyed", _basePos, 1.5f);
+                SpawnFrostIceShatterVfx(_basePos);
             }
 
             private void OnDestroy()
             {
                 ActiveSpleefCrumblers.Remove(this);
-                for (int i = 0; i < _runtimeMaterials.Count; i++)
-                {
-                    if (_runtimeMaterials[i] != null)
-                    {
-                        UnityEngine.Object.Destroy(_runtimeMaterials[i]);
-                    }
-                }
-
-                _runtimeMaterials.Clear();
             }
         }
 

@@ -970,7 +970,10 @@ namespace ValheimDeathrun.Match
                 TickHotPotatoServer(dt, bal);
             }
 
-            DeathrunBotController.TickServer(dt, CurrentPhase, _phaseElapsedSec, bal);
+            float botPhaseElapsed = (CurrentMode == DeathrunGameMode.DraugrSiege && CurrentPhase == DeathrunPhase.Siege)
+                ? Mathf.Max(_phaseElapsedSec, Mathf.Max(0f, bal.SiegeNightDurationSec - PhaseRemainingSec))
+                : _phaseElapsedSec;
+            DeathrunBotController.TickServer(dt, CurrentPhase, botPhaseElapsed, bal);
 
             _stateSyncTimerSec -= dt;
             if (_stateSyncTimerSec <= 0f)
@@ -1086,7 +1089,14 @@ namespace ValheimDeathrun.Match
 
             if (CurrentPhase == DeathrunPhase.Siege)
             {
-                ActiveWaveNumber = DeathrunBotController.ComputeSiegeWaveNumber(_phaseElapsedSec, bal.SiegeNightDurationSec);
+                int prevWave = ActiveWaveNumber;
+                float effectiveElapsed = Mathf.Max(_phaseElapsedSec, Mathf.Max(0f, bal.SiegeNightDurationSec - PhaseRemainingSec));
+                ActiveWaveNumber = DeathrunBotController.ComputeSiegeWaveNumber(effectiveElapsed, bal.SiegeNightDurationSec);
+                if (ActiveWaveNumber != prevWave)
+                {
+                    BroadcastCurrentMatchState();
+                }
+
                 TickPendingUndeadRespawns(dt);
 
                 if (CountAliveHumanByRole(DeathrunRole.Survivor) == 0 && CountAliveByRole(DeathrunRole.Survivor) == 0 && ServerPlayers.Count > 0)

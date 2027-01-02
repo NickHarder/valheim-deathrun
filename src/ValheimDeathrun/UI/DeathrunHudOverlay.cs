@@ -701,13 +701,31 @@ namespace ValheimDeathrun.UI
         /// 2. Single crisp 1-line Warm Parchment (#E8D8B8) drop-shadowed sub-cue directly below.
         /// Zero opaque boxes and zero permanent right-hand panels.
         /// </summary>
+        private static int ResolveActiveSiegeWave(DeathrunGameMode mode, DeathrunPhase phase)
+        {
+            int wave = DeathrunStateMachine.ActiveWaveNumber;
+            if (mode == DeathrunGameMode.DraugrSiege &&
+                phase == DeathrunPhase.Siege &&
+                ZNet.instance != null &&
+                ZNet.instance.IsServer())
+            {
+                int directorWave = DeathrunBotController.CurrentWaveNumber;
+                if (directorWave >= 1 && directorWave <= 4)
+                {
+                    wave = Mathf.Max(wave, directorWave);
+                }
+            }
+
+            return Mathf.Clamp(wave, 1, 4);
+        }
+
         private static void DrawMinimalTopHud(int aliveCount, int localCheckpoint, bool showScoreboard, float vw)
         {
             DeathrunGameMode mode = DeathrunStateMachine.CurrentMode;
             DeathrunPhase phase = DeathrunStateMachine.CurrentPhase;
             DeathrunRole role = DeathrunStateMachine.LocalRole;
             DeathrunFinaleMode finale = DeathrunStateMachine.ActiveFinaleMode;
-            int wave = Mathf.Clamp(DeathrunStateMachine.ActiveWaveNumber, 1, 4);
+            int wave = ResolveActiveSiegeWave(mode, phase);
             int remSec = Mathf.CeilToInt(Mathf.Max(0f, DeathrunStateMachine.PhaseRemainingSec));
             int elapsedSec = Mathf.FloorToInt(Mathf.Max(0f, DeathrunStateMachine.RoundElapsedSec));
             bool freeRun = DeathrunStateMachine.IsFreeRunActive;

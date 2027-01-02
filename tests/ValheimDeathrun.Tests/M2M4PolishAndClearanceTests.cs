@@ -508,6 +508,124 @@ namespace ValheimDeathrun.Tests
             Assert.DoesNotContain(11.98f, pedestalFloats);
         }
 
+        // =========================================================================
+        // 7. M1/M5: Pendulum +-24 deg Clearance, Spleef Ice Crumble Polish,
+        //           Loki Lever Slot Recess, Einherjar Melee Kit & Siege Wave Sync
+        // =========================================================================
+
+        [Fact]
+        public void CompiledMod_M1M5PendulumClearance_SpleefCrumblePolish_LokiSlotRecess_AndSiegeEinherjarWaveSync()
+        {
+            var (modPath, _) = HookCheckTests.LocateArtifacts();
+            using var modAssembly = AssemblyDefinition.ReadAssembly(modPath, new ReaderParameters { ReadSymbols = false });
+
+            // 1. Strip 02: PendulumAxeSwingAnimator uses MaxSwingDegrees = 24f (never 36f)
+            TypeDefinition? pendulumType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.PendulumAxeSwingAnimator");
+            Assert.NotNull(pendulumType);
+
+            FieldDefinition? maxSwingField = pendulumType!.Fields.FirstOrDefault(f => f.Name == "MaxSwingDegrees");
+            Assert.NotNull(maxSwingField);
+            Assert.True(maxSwingField!.IsLiteral);
+            Assert.Equal(24f, Convert.ToSingle(maxSwingField.Constant), 3);
+
+            MethodDefinition? pendulumUpdate = pendulumType.Methods.FirstOrDefault(m => m.Name == "Update");
+            Assert.NotNull(pendulumUpdate);
+            var pendulumFloats = pendulumUpdate!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldc_R4 && i.Operand is float)
+                .Select(i => (float)i.Operand)
+                .ToList();
+            Assert.Contains(24f, pendulumFloats);
+            Assert.DoesNotContain(36f, pendulumFloats);
+
+            // 2. Strip 03: SpleefTileCrumbleRunner uses MaterialPropertyBlock, <= 0.35 emission,
+            //    7.5 deg pre-tilt, -0.14m dip, 0.09m shudder, and frosty cyan-white shatter VFX
+            TypeDefinition? mgmtType = modAssembly.MainModule.GetType("ValheimDeathrun.Combat.DeathrunMovementAndGadgets");
+            Assert.NotNull(mgmtType);
+
+            TypeDefinition? spleefRunner = mgmtType!.NestedTypes.FirstOrDefault(t => t.Name == "SpleefTileCrumbleRunner");
+            Assert.NotNull(spleefRunner);
+            Assert.Equal(7.5f, Convert.ToSingle(spleefRunner!.Fields.First(f => f.Name == "WarningPreTiltDegrees").Constant), 3);
+            Assert.Equal(-0.14f, Convert.ToSingle(spleefRunner.Fields.First(f => f.Name == "WarningInitialDipMeters").Constant), 3);
+            Assert.Equal(0.09f, Convert.ToSingle(spleefRunner.Fields.First(f => f.Name == "WarningLateralShudderMeters").Constant), 3);
+            Assert.Equal(0.35f, Convert.ToSingle(spleefRunner.Fields.First(f => f.Name == "MaxWarningEmissionIntensity").Constant), 3);
+
+            MethodDefinition? spleefBegin = spleefRunner.Methods.FirstOrDefault(m => m.Name == "Begin");
+            MethodDefinition? spleefUpdate = spleefRunner.Methods.FirstOrDefault(m => m.Name == "Update");
+            Assert.NotNull(spleefBegin);
+            Assert.NotNull(spleefUpdate);
+
+            var spleefUpdateCalls = spleefUpdate!.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<MethodReference>()
+                .ToList();
+            Assert.Contains(spleefUpdateCalls, mr => mr.DeclaringType.Name == "MaterialPropertyBlock" && mr.Name == "SetColor");
+            Assert.Contains(spleefUpdateCalls, mr => mr.DeclaringType.Name == "Renderer" && mr.Name == "SetPropertyBlock");
+            Assert.DoesNotContain(spleefBegin!.Body.Instructions, i =>
+                i.OpCode == OpCodes.Newobj &&
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "Material");
+
+            MethodDefinition? frostShatter = mgmtType.Methods.FirstOrDefault(m => m.Name == "SpawnFrostIceShatterVfx");
+            Assert.NotNull(frostShatter);
+            var frostShatterCalls = frostShatter!.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<MethodReference>()
+                .ToList();
+            Assert.Contains(frostShatterCalls, mr => mr.DeclaringType.Name == "Renderer" && mr.Name == "SetPropertyBlock");
+            Assert.DoesNotContain(frostShatterCalls, mr =>
+                IsRendererType(mr.DeclaringType) &&
+                (mr.Name == "get_material" || mr.Name == "get_materials" || mr.Name == "set_material" || mr.Name == "set_materials"));
+
+            // 3. Shot 10: LokiPedestal dark lever pivot slot recess + X = 11.68f alignment
+            TypeDefinition? builderType = modAssembly.MainModule.GetType("ValheimDeathrun.Arena.DeathrunCustomModelBuilder");
+            Assert.NotNull(builderType);
+            MethodDefinition? createLoki = builderType!.Methods.FirstOrDefault(m => m.Name == "CreateLokiPedestalInstance");
+            Assert.NotNull(createLoki);
+            var lokiStrings = createLoki!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("Deathrun_LokiPedestal_LeverSlotRecess", lokiStrings);
+
+            // 4. Shot 12: Einherjar Hearth-Guard equips Viking melee weapon (AxeBlackMetal/SwordBlackmetal + ShieldBlackmetal)
+            //    and DeathrunHudOverlay.ResolveActiveSiegeWave matches server wave (Wave 1/4..4/4)
+            TypeDefinition? botCtrl = modAssembly.MainModule.GetType("ValheimDeathrun.Match.DeathrunBotController");
+            Assert.NotNull(botCtrl);
+            MethodDefinition? assignOutfit = botCtrl!.Methods.FirstOrDefault(m => m.Name == "AssignRoleOutfit");
+            MethodDefinition? tickGuards = botCtrl.Methods.FirstOrDefault(m => m.Name == "TickEinherjarGuards");
+            Assert.NotNull(assignOutfit);
+            Assert.NotNull(tickGuards);
+
+            var outfitStrings = assignOutfit!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("AxeBlackMetal", outfitStrings);
+            Assert.Contains("SwordBlackmetal", outfitStrings);
+            Assert.Contains("ShieldBlackmetal", outfitStrings);
+            Assert.DoesNotContain("BowHuntsman", outfitStrings);
+
+            var guardStrings = tickGuards!.Body.Instructions
+                .Where(i => i.OpCode == OpCodes.Ldstr && i.Operand is string)
+                .Select(i => (string)i.Operand)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("AxeBlackMetal", guardStrings);
+            Assert.Contains("SwordBlackmetal", guardStrings);
+            Assert.Contains("ShieldBlackmetal", guardStrings);
+            Assert.DoesNotContain("BowHuntsman", guardStrings);
+
+            TypeDefinition? hudType = modAssembly.MainModule.GetType("ValheimDeathrun.UI.DeathrunHudOverlay");
+            Assert.NotNull(hudType);
+            MethodDefinition? resolveWave = hudType!.Methods.FirstOrDefault(m => m.Name == "ResolveActiveSiegeWave");
+            Assert.NotNull(resolveWave);
+            var waveCalls = resolveWave!.Body.Instructions
+                .Select(i => i.Operand)
+                .OfType<MethodReference>()
+                .ToList();
+            Assert.Contains(waveCalls, mr => mr.DeclaringType.Name == "DeathrunStateMachine" && mr.Name == "get_ActiveWaveNumber");
+            Assert.Contains(waveCalls, mr => mr.DeclaringType.Name == "DeathrunBotController" && mr.Name == "get_CurrentWaveNumber");
+        }
+
         private static float EstimateWallHalfThicknessMeters(string prefabName)
         {
             string lower = prefabName.ToLowerInvariant();

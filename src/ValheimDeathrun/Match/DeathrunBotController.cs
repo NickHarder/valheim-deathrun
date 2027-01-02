@@ -518,6 +518,7 @@ namespace ValheimDeathrun.Match
                         guard.IsEinherjarGuard = true;
                         guard.PatrolIndex = i * 2;
                         guard.RepairCooldownSec = 3.0f + (i * 2.5f);
+                        guard.YawDeg = 180f;
                         AssignRoleOutfit(guard, DeathrunRole.Survivor, isEinherjar: true, variantIndex: i);
                         AttachPhysicalAvatar(guard);
                         ActiveBots.Add(guard);
@@ -686,6 +687,12 @@ namespace ValheimDeathrun.Match
                     }
                     else if (phase == DeathrunPhase.Fortify || phase == DeathrunPhase.Extraction)
                     {
+                        if (phase == DeathrunPhase.Fortify)
+                        {
+                            CurrentWaveNumber = 1;
+                            _lastAnnouncedWave = 0;
+                        }
+
                         PruneDeadSiegeZdos();
                         TickEinherjarGuards(safeDt, phase);
                     }
@@ -2050,8 +2057,9 @@ namespace ValheimDeathrun.Match
             };
 
             int meleeAxeHash = SafeItemHash("AxeBlackMetal", "AxeIron");
+            int meleeSwordHash = SafeItemHash("SwordBlackmetal", "SwordIron");
             int shieldHash = SafeItemHash("ShieldBlackmetal", "ShieldWood");
-            int bowHash = SafeItemHash("BowHuntsman", "Bow");
+            Vector3 southBreachPos = _courseOrigin + new Vector3(0f, 0f, -9.0f);
 
             for (int i = 0; i < ActiveBots.Count; i++)
             {
@@ -2063,6 +2071,10 @@ namespace ValheimDeathrun.Match
 
                 if (guard.AttackCooldownSec > 0f) guard.AttackCooldownSec = Mathf.Max(0f, guard.AttackCooldownSec - dt);
                 if (guard.RepairCooldownSec > 0f) guard.RepairCooldownSec = Mathf.Max(0f, guard.RepairCooldownSec - dt);
+
+                // Keep Einherjar Hearth-Guards equipped with proper Viking melee weapon + shield in right/left hands
+                guard.WeaponHash = (guard.BotId % 2 == 0) ? meleeAxeHash : meleeSwordHash;
+                guard.ShieldHash = shieldHash;
 
                 // Shallow water recovery for grounded DraugrSiege Hearth-Guards (Y < 29.8f -> 29.6f swim surface uphill to Hearth)
                 bool recoveringFromWater = DeathrunBotNavMath.ComputeWaterRecoverySteer(
@@ -2085,16 +2097,6 @@ namespace ValheimDeathrun.Match
                 }
 
                 bool closeMeleeThreat = threat != null && threatDist <= 6.0f;
-                if (closeMeleeThreat)
-                {
-                    guard.WeaponHash = meleeAxeHash;
-                    guard.ShieldHash = shieldHash;
-                }
-                else if (threatDist > 6.5f)
-                {
-                    guard.WeaponHash = bowHash;
-                    guard.ShieldHash = shieldHash;
-                }
 
                 if (recoveringFromWater)
                 {
@@ -2190,21 +2192,51 @@ namespace ValheimDeathrun.Match
 
                     if (!repairedOrMovingToRepair)
                     {
-                        Vector3 patrolTarget = _courseOrigin + patrolOffsets[guard.PatrolIndex % patrolOffsets.Length];
-                        Vector3 toPatrol = patrolTarget - guard.Position;
-                        toPatrol.y = 0f;
-                        if (toPatrol.magnitude <= 1.2f)
+                        if (isCombatPhase && threat != null)
                         {
-                            guard.PatrolIndex = (guard.PatrolIndex + 1) % patrolOffsets.Length;
-                            ResetStuckTracking(guard);
+                            // Hold the southern breach defense line while facing incoming breach threats cleanly
+                            Vector3 toThreat = threat.transform.position - guard.Position;
+                            toThreat.y = 0f;
+                            Vector3 guardAnchor = _courseOrigin + ((guard.BotId % 2 == 0)
+                                ? new Vector3(-3.0f, 0.5f, -5.2f)
+                                : new Vector3(3.0f, 0.5f, -5.2f));
+                            Vector3 toAnchor = guardAnchor - guard.Position;
+                            toAnchor.y = 0f;
+                            if (toAnchor.magnitude > 1.8f)
+                            {
+                                Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, toAnchor.normalized, dt, allowProgressTracking: true);
+                                guard.Velocity.x = steeredDir.x * (EinherjarMoveSpeed * 0.80f);
+                                guard.Velocity.z = steeredDir.z * (EinherjarMoveSpeed * 0.80f);
+                            }
+                            else
+                            {
+                                guard.Velocity.x = 0f;
+                                guard.Velocity.z = 0f;
+                            }
+
+                            UpdateYawFromVector(guard, toThreat);
                         }
                         else
                         {
-                            Vector3 rawDir = toPatrol.normalized;
-                            Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, rawDir, dt, allowProgressTracking: true);
-                            guard.Velocity.x = steeredDir.x * (EinherjarMoveSpeed * 0.75f);
-                            guard.Velocity.z = steeredDir.z * (EinherjarMoveSpeed * 0.75f);
-                            UpdateYawFromVector(guard, steeredDir);
+                            Vector3 patrolTarget = _courseOrigin + patrolOffsets[guard.PatrolIndex % patrolOffsets.Length];
+                            Vector3 toPatrol = patrolTarget - guard.Position;
+                            toPatrol.y = 0f;
+                            if (toPatrol.magnitude <= 1.2f)
+                            {
+                                guard.PatrolIndex = (guard.PatrolIndex + 1) % patrolOffsets.Length;
+                                ResetStuckTracking(guard);
+                                guard.Velocity.x = 0f;
+                                guard.Velocity.z = 0f;
+                                UpdateYawFromVector(guard, southBreachPos - guard.Position);
+                            }
+                            else
+                            {
+                                Vector3 rawDir = toPatrol.normalized;
+                                Vector3 steeredDir = ApplyObstacleAndUnwedgeSteer(guard, rawDir, dt, allowProgressTracking: true);
+                                guard.Velocity.x = steeredDir.x * (EinherjarMoveSpeed * 0.75f);
+                                guard.Velocity.z = steeredDir.z * (EinherjarMoveSpeed * 0.75f);
+                                UpdateYawFromVector(guard, steeredDir);
+                            }
                         }
                     }
                 }
@@ -3736,7 +3768,9 @@ namespace ValheimDeathrun.Match
                 bot.ChestHash = SafeItemHash("ArmorWolfChest", "ArmorIronChest");
                 bot.LegHash = SafeItemHash("ArmorWolfLegs", "ArmorIronLegs");
                 bot.CapeHash = SafeItemHash("CapeWolf", "CapeDeerHide");
-                bot.WeaponHash = SafeItemHash("BowHuntsman", "Bow");
+                bot.WeaponHash = variantIndex % 2 == 0
+                    ? SafeItemHash("AxeBlackMetal", "AxeIron")
+                    : SafeItemHash("SwordBlackmetal", "SwordIron");
                 bot.ShieldHash = SafeItemHash("ShieldBlackmetal", "ShieldWood");
             }
             else if (role == DeathrunRole.DerbySkater)

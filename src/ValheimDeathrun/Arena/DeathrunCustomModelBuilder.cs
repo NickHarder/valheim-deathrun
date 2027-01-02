@@ -110,12 +110,32 @@ namespace ValheimDeathrun.Arena
             return nearest;
         }
 
-        public void Initialize(Transform leverPivot, Light rimLight, Color baseEmissionColor)
+        public void Initialize(Transform leverPivot, Light rimLight, Color baseEmissionColor, Renderer excludedSlotRecessRenderer = null)
         {
             _leverPivot = leverPivot;
             _rimLight = rimLight;
             _baseEmissionColor = baseEmissionColor;
-            _renderers = GetComponentsInChildren<Renderer>(true);
+
+            Renderer[] allRenderers = GetComponentsInChildren<Renderer>(true);
+            if (excludedSlotRecessRenderer != null && allRenderers != null && allRenderers.Length > 0)
+            {
+                var filtered = new List<Renderer>(allRenderers.Length);
+                for (int i = 0; i < allRenderers.Length; i++)
+                {
+                    Renderer r = allRenderers[i];
+                    if (r != null && r != excludedSlotRecessRenderer)
+                    {
+                        filtered.Add(r);
+                    }
+                }
+
+                _renderers = filtered.ToArray();
+            }
+            else
+            {
+                _renderers = allRenderers;
+            }
+
             if (_mpb == null)
             {
                 _mpb = new MaterialPropertyBlock();
@@ -381,6 +401,8 @@ namespace ValheimDeathrun.Arena
     /// </summary>
     public sealed class PendulumAxeSwingAnimator : MonoBehaviour
     {
+        public const float MaxSwingDegrees = 24f;
+
         public float PhaseOffset { get; set; }
 
         private Transform _swingPivot;
@@ -406,7 +428,7 @@ namespace ValheimDeathrun.Arena
             }
 
             float phase = (Time.time * 2.15f) + PhaseOffset;
-            float angleDeg = Mathf.Sin(phase) * 36f;
+            float angleDeg = Mathf.Sin(phase) * MaxSwingDegrees;
             _swingPivot.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
 
             if (_localSlashCooldownSec > 0f ||
@@ -662,12 +684,15 @@ namespace ValheimDeathrun.Arena
 
         private static Mesh _lokiPedestalBodyMesh;
         private static Mesh _lokiPedestalLeverArmMesh;
+        private static Mesh _lokiPedestalSlotRecessMesh;
+        private static Material _lokiPedestalSlotRecessMat;
         private static Vector3 _lokiPedestalLeverPivotOffset = new Vector3(0.580f, 1.440f, 0f);
         private static bool _lokiPedestalSplitAttempted;
 
         private static Mesh _pendulumArchFrameMesh;
         private static Mesh _pendulumAxeBladeMesh;
         private static bool _pendulumArchSplitAttempted;
+        private const float PendulumObjRestTiltNeutralizeDegrees = -13.5f;
 
         private sealed class CachedCustomModel
         {
@@ -773,6 +798,7 @@ namespace ValheimDeathrun.Arena
                 go.name = resolvedName;
 
                 Transform leverPivotTransform = null;
+                Renderer slotRecessRenderer = null;
                 if (ModelCache.TryGetValue(LokiPedestalModelId, out CachedCustomModel cached) &&
                     cached != null &&
                     cached.Material != null)
@@ -784,6 +810,33 @@ namespace ValheimDeathrun.Arena
                         if (rootMf != null)
                         {
                             rootMf.sharedMesh = _lokiPedestalBodyMesh;
+                        }
+
+                        // Dark recessed mechanical lever slot liner seated flush inside the iron housing bevel
+                        // so the pivot channel retains crisp dark contrast against emerald/gold rune emission.
+                        EnsureLokiPedestalSlotRecessAssets();
+                        if (_lokiPedestalSlotRecessMesh != null && _lokiPedestalSlotRecessMat != null)
+                        {
+                            bool isMonumental = cached.Mesh != null && cached.Mesh.bounds.max.y >= 1.65f;
+                            var slotObj = new GameObject("Deathrun_LokiPedestal_LeverSlotRecess");
+                            slotObj.hideFlags = HideFlags.HideAndDontSave;
+                            slotObj.transform.SetParent(go.transform, false);
+                            slotObj.transform.localPosition = isMonumental
+                                ? new Vector3(0.662f, 1.480f, 0f)
+                                : new Vector3(0.425f, 0.895f, 0f);
+                            slotObj.transform.localRotation = Quaternion.identity;
+                            slotObj.transform.localScale = isMonumental
+                                ? Vector3.one
+                                : new Vector3(0.68f, 0.62f, 0.68f);
+
+                            MeshFilter slotMf = slotObj.AddComponent<MeshFilter>();
+                            slotMf.sharedMesh = _lokiPedestalSlotRecessMesh;
+
+                            MeshRenderer slotMr = slotObj.AddComponent<MeshRenderer>();
+                            slotMr.sharedMaterial = _lokiPedestalSlotRecessMat;
+                            slotMr.shadowCastingMode = ShadowCastingMode.Off;
+                            slotMr.receiveShadows = true;
+                            slotRecessRenderer = slotMr;
                         }
 
                         var pivotObj = new GameObject("Deathrun_LokiPedestal_LeverArmPivot");
@@ -819,7 +872,7 @@ namespace ValheimDeathrun.Arena
                 rimLight.shadows = LightShadows.None;
 
                 LokiPedestalVisualAnimator animator = go.AddComponent<LokiPedestalVisualAnimator>();
-                animator.Initialize(leverPivotTransform, rimLight, LokiPedestalEmissionColor);
+                animator.Initialize(leverPivotTransform, rimLight, LokiPedestalEmissionColor, slotRecessRenderer);
             }
 
             return go;
@@ -935,7 +988,9 @@ namespace ValheimDeathrun.Arena
                     pivotObj.transform.SetParent(go.transform, false);
                     pivotObj.transform.localPosition = new Vector3(0f, 3.55f, 0f);
                     pivotObj.transform.localRotation = Quaternion.identity;
-                    pivotObj.transform.localScale = Vector3.one;
+                    // Uniform 0.86x XY trim around the centered axle ensures +0.22m clean air gap from both stone
+                    // arch pillars at peak +-24 deg swing amplitude with zero silhouette distortion.
+                    pivotObj.transform.localScale = new Vector3(0.86f, 0.86f, 1f);
 
                     MeshFilter bladeMf = pivotObj.AddComponent<MeshFilter>();
                     bladeMf.sharedMesh = _pendulumAxeBladeMesh;
@@ -1129,6 +1184,18 @@ namespace ValheimDeathrun.Arena
                 _lokiPedestalLeverArmMesh = null;
             }
 
+            if (_lokiPedestalSlotRecessMesh != null)
+            {
+                UnityEngine.Object.Destroy(_lokiPedestalSlotRecessMesh);
+                _lokiPedestalSlotRecessMesh = null;
+            }
+
+            if (_lokiPedestalSlotRecessMat != null)
+            {
+                UnityEngine.Object.Destroy(_lokiPedestalSlotRecessMat);
+                _lokiPedestalSlotRecessMat = null;
+            }
+
             _lokiPedestalSplitAttempted = false;
 
             if (_pendulumArchFrameMesh != null)
@@ -1173,6 +1240,126 @@ namespace ValheimDeathrun.Arena
                 out _lokiPedestalLeverArmMesh);
         }
 
+        private static void EnsureLokiPedestalSlotRecessAssets()
+        {
+            if (_lokiPedestalSlotRecessMesh == null)
+            {
+                _lokiPedestalSlotRecessMesh = BuildProceduralBoxMesh(
+                    LokiPedestalModelId + "_SlotRecessMesh",
+                    0.028f,
+                    0.310f,
+                    0.096f);
+            }
+
+            if (_lokiPedestalSlotRecessMat == null)
+            {
+                Shader shader =
+                    Shader.Find("Standard") ??
+                    Shader.Find("Custom/Piece") ??
+                    Shader.Find("Sprites/Default");
+                if (shader != null)
+                {
+                    var mat = new Material(shader)
+                    {
+                        name = LokiPedestalModelId + "_SlotRecessMat",
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+
+                    Color darkRecess = new Color(0.022f, 0.026f, 0.032f, 1f);
+                    if (mat.HasProperty("_Color"))
+                    {
+                        mat.SetColor("_Color", darkRecess);
+                    }
+
+                    if (mat.HasProperty("_Metallic"))
+                    {
+                        mat.SetFloat("_Metallic", 0.15f);
+                    }
+
+                    if (mat.HasProperty("_Glossiness"))
+                    {
+                        mat.SetFloat("_Glossiness", 0.12f);
+                    }
+
+                    if (mat.HasProperty("_EmissionColor"))
+                    {
+                        mat.SetColor("_EmissionColor", Color.black);
+                    }
+
+                    mat.DisableKeyword("_EMISSION");
+                    _lokiPedestalSlotRecessMat = mat;
+                }
+            }
+        }
+
+        private static Mesh BuildProceduralBoxMesh(string meshName, float sizeX, float sizeY, float sizeZ)
+        {
+            float hx = sizeX * 0.5f;
+            float hy = sizeY * 0.5f;
+            float hz = sizeZ * 0.5f;
+
+            var verts = new Vector3[]
+            {
+                // +X face
+                new Vector3( hx, -hy, -hz), new Vector3( hx,  hy, -hz), new Vector3( hx,  hy,  hz), new Vector3( hx, -hy,  hz),
+                // -X face
+                new Vector3(-hx, -hy,  hz), new Vector3(-hx,  hy,  hz), new Vector3(-hx,  hy, -hz), new Vector3(-hx, -hy, -hz),
+                // +Y face
+                new Vector3(-hx,  hy, -hz), new Vector3(-hx,  hy,  hz), new Vector3( hx,  hy,  hz), new Vector3( hx,  hy, -hz),
+                // -Y face
+                new Vector3(-hx, -hy,  hz), new Vector3(-hx, -hy, -hz), new Vector3( hx, -hy, -hz), new Vector3( hx, -hy,  hz),
+                // +Z face
+                new Vector3( hx, -hy,  hz), new Vector3( hx,  hy,  hz), new Vector3(-hx,  hy,  hz), new Vector3(-hx, -hy,  hz),
+                // -Z face
+                new Vector3(-hx, -hy, -hz), new Vector3(-hx,  hy, -hz), new Vector3( hx,  hy, -hz), new Vector3( hx, -hy, -hz)
+            };
+
+            var norms = new Vector3[]
+            {
+                Vector3.right, Vector3.right, Vector3.right, Vector3.right,
+                Vector3.left, Vector3.left, Vector3.left, Vector3.left,
+                Vector3.up, Vector3.up, Vector3.up, Vector3.up,
+                Vector3.down, Vector3.down, Vector3.down, Vector3.down,
+                Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward,
+                Vector3.back, Vector3.back, Vector3.back, Vector3.back
+            };
+
+            var uvs = new Vector2[24];
+            for (int f = 0; f < 6; f++)
+            {
+                int b = f * 4;
+                uvs[b] = new Vector2(0f, 0f);
+                uvs[b + 1] = new Vector2(0f, 1f);
+                uvs[b + 2] = new Vector2(1f, 1f);
+                uvs[b + 3] = new Vector2(1f, 0f);
+            }
+
+            var tris = new int[36];
+            for (int f = 0; f < 6; f++)
+            {
+                int vb = f * 4;
+                int tb = f * 6;
+                tris[tb] = vb;
+                tris[tb + 1] = vb + 1;
+                tris[tb + 2] = vb + 2;
+                tris[tb + 3] = vb;
+                tris[tb + 4] = vb + 2;
+                tris[tb + 5] = vb + 3;
+            }
+
+            var mesh = new Mesh
+            {
+                name = meshName,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         private static void EnsurePendulumAxeSplitMeshes(CachedCustomModel cached)
         {
             if (_pendulumArchSplitAttempted || cached == null || cached.Parsed == null)
@@ -1181,14 +1368,44 @@ namespace ValheimDeathrun.Arena
             }
 
             _pendulumArchSplitAttempted = true;
+            // Capture the full double-headed blade including the outer right crescent tip (|cx| < 1.30, cy < 2.60)
+            // so zero blade triangles remain orphaned on the static stone arch frame.
             BuildPartitionedMeshes(
                 cached.Parsed,
-                (cx, cy, cz) => Mathf.Abs(cx) < 0.92f && cy < 3.42f,
+                (cx, cy, cz) => (Mathf.Abs(cx) < 0.92f && cy < 3.42f) || (Mathf.Abs(cx) < 1.30f && cy < 2.60f),
                 new Vector3(0f, 3.55f, 0f),
                 PendulumAxeArchModelId + "_FrameMesh",
                 PendulumAxeArchModelId + "_AxeBladeMesh",
                 out _pendulumArchFrameMesh,
                 out _pendulumAxeBladeMesh);
+
+            // Neutralize the +13.5 deg baked rest tilt in deathrun_pendulum_axe_arch.obj so the blade hangs
+            // symmetrically vertical at localRotation = identity and swings cleanly +-24 deg without clipping pillars.
+            if (_pendulumAxeBladeMesh != null)
+            {
+                Quaternion restNeutralize = Quaternion.Euler(0f, 0f, PendulumObjRestTiltNeutralizeDegrees);
+                Vector3[] verts = _pendulumAxeBladeMesh.vertices;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    verts[i] = restNeutralize * verts[i];
+                }
+
+                _pendulumAxeBladeMesh.vertices = verts;
+
+                Vector3[] norms = _pendulumAxeBladeMesh.normals;
+                if (norms != null && norms.Length == verts.Length)
+                {
+                    for (int i = 0; i < norms.Length; i++)
+                    {
+                        norms[i] = (restNeutralize * norms[i]).normalized;
+                    }
+
+                    _pendulumAxeBladeMesh.normals = norms;
+                }
+
+                _pendulumAxeBladeMesh.RecalculateBounds();
+                _pendulumAxeBladeMesh.RecalculateTangents();
+            }
         }
 
         private static void BuildPartitionedMeshes(
